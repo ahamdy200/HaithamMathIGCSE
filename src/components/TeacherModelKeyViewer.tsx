@@ -14,13 +14,14 @@ import {
 } from 'lucide-react';
 import { ModelAnswerKeyData } from '../data/modelAnswerKey';
 import { apiUrl } from '../utils/apiBase';
+import { educatorAuthHeaders } from '../utils/educatorApi';
 
 export const TeacherModelKeyViewer: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState(false);
   const [activeKey, setActiveKey] = useState<ModelAnswerKeyData | null>(null);
 
   useEffect(() => {
-    fetch(apiUrl('/api/model-key/active'))
+    fetch(apiUrl('/api/model-key/active'), { headers: educatorAuthHeaders() })
       .then((res) => {
         const ct = res.headers.get('content-type') || '';
         if (res.ok && ct.includes('application/json')) return res.json();
@@ -36,7 +37,10 @@ export const TeacherModelKeyViewer: React.FC = () => {
 
   const handleResetToDefault = async () => {
     try {
-      const res = await fetch(apiUrl('/api/model-key/reset'), { method: 'POST' });
+      const res = await fetch(apiUrl('/api/model-key/reset'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+      });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) {
         const data = await res.json();

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { COURSES, CourseMaterial, CourseVideo } from '../educato/courses';
 import { apiUrl } from '../utils/apiBase';
+import { educatorAuthHeaders } from '../utils/educatorApi';
 import type { CourseMajorFolder } from '../types';
 
 interface CourseMaterialsStudioProps {
@@ -127,7 +128,7 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
     try {
       const res = await fetch(apiUrl(`/api/courses/${selectedCourseId}/materials`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           title: matTitle.trim(),
           category: matCategory,
@@ -173,7 +174,7 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
     try {
       const res = await fetch(apiUrl(`/api/courses/${selectedCourseId}/videos`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           title: vidTitle.trim(),
           youtubeUrl: vidUrl.trim(),
@@ -201,6 +202,7 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
   const handleDeleteMaterial = async (materialId: string) => {
     const res = await fetch(apiUrl(`/api/courses/${selectedCourseId}/materials/${materialId}`), {
       method: 'DELETE',
+      headers: educatorAuthHeaders(),
     });
     if (res.ok) {
       setNotice({ type: 'success', text: 'Uploaded material removed from section.' });
@@ -211,7 +213,7 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
   const handleToggleMaterialVisibility = async (materialId: string, nextHidden: boolean) => {
     const res = await fetch(apiUrl(`/api/courses/${selectedCourseId}/materials/${materialId}`), {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: educatorAuthHeaders(),
       body: JSON.stringify({ hiddenForStudents: nextHidden }),
     });
     if (res.ok) {
@@ -222,6 +224,7 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
   const handleDeleteVideo = async (videoId: string) => {
     const res = await fetch(apiUrl(`/api/courses/${selectedCourseId}/videos/${videoId}`), {
       method: 'DELETE',
+      headers: educatorAuthHeaders(),
     });
     if (res.ok) {
       setNotice({ type: 'success', text: 'Custom video link removed from section.' });

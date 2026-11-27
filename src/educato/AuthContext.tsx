@@ -1,6 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { STUDENTS, PARENTS, TEACHER_ACCOUNT, ASSISTANT_ACCOUNT, DOMAINS } from './students';
-import type { DirectorySeatUser } from '../types';
+import { DOMAINS } from './students';
+import { apiUrl } from '../utils/apiBase';
+import { setEducatorApiToken, clearEducatorApiToken } from '../utils/educatorApi';
+
+export interface LinkedChildSummary {
+  id: number;
+  fullName: string;
+  grade?: string;
+  section?: string;
+}
 
 export interface AuthUser {
   id: number;
@@ -14,12 +22,12 @@ export interface AuthUser {
   linkedStudentId?: number;
   linkedStudentIds?: number[];
   linkedStudentName?: string;
+  linkedChildren?: LinkedChildSummary[];
   parentEmail?: string;
 }
 
 interface AuthContextType {
   user: AuthUser | null;
-  login: (username: string, password: string, domain?: string) => { success: boolean; error?: string };
   loginWithDirectory: (username: string, password: string, domain?: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   isLoading: boolean;
@@ -33,7 +41,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      // Clean up legacy shared localStorage session so separate browser tabs stay isolated
       localStorage.removeItem('educato_user');
       const saved = sessionStorage.getItem('educato_user');
       if (saved) setUser(JSON.parse(saved));
@@ -41,121 +48,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsLoading(false);
   }, []);
 
-  const resolveLocalUser = (username: string, password: string, domain = 'Mr.HaithamHusseinig'): AuthUser | null => {
-    const trimUser = username.trim().toLowerCase();
-    const trimPass = password.trim();
-    const cleanDomain = domain.trim() || DOMAINS[0];
-
-    if (trimUser === TEACHER_ACCOUNT.username && trimPass === TEACHER_ACCOUNT.password) {
-      return {
-        id: 0,
-        domain: cleanDomain,
-        username: TEACHER_ACCOUNT.username,
-        fullName: TEACHER_ACCOUNT.fullName,
-        role: 'teacher',
-      };
-    }
-
-    if (trimUser === ASSISTANT_ACCOUNT.username && trimPass === ASSISTANT_ACCOUNT.password) {
-      return {
-        id: ASSISTANT_ACCOUNT.id,
-        domain: cleanDomain,
-        username: ASSISTANT_ACCOUNT.username,
-        fullName: ASSISTANT_ACCOUNT.fullName,
-        role: 'teacher',
-        isAssistant: true,
-      };
-    }
-
-    const student = STUDENTS.find(
-      (s) => s.username.toLowerCase() === trimUser && s.password === trimPass
-    );
-    if (student) {
-      return {
-        id: student.id,
-        domain: cleanDomain,
-        username: student.username,
-        fullName: student.fullName,
-        role: 'student',
-        grade: student.grade,
-        section: student.section,
-        parentEmail: student.parentEmail || `parent.${student.username}@mrhaithamhusseinig.edu`,
-      };
-    }
-
-    const parent = PARENTS.find(
-      (p) => p.username.toLowerCase() === trimUser && p.password === trimPass
-    );
-    if (parent) {
-      return {
-        id: parent.id,
-        domain: cleanDomain,
-        username: parent.username,
-        fullName: parent.fullName,
-        role: 'parent',
-        grade: parent.grade,
-        section: parent.section,
-        linkedStudentId: parent.linkedStudentId,
-        linkedStudentName: parent.linkedStudentName,
-        parentEmail: parent.email,
-      };
-    }
-
-    return null;
-  };
-
-  const login = (username: string, password: string, domain = 'Mr.HaithamHusseinig') => {
-    const matched = resolveLocalUser(username, password, domain);
-    if (matched) {
-      setUser(matched);
-      try { sessionStorage.setItem('educato_user', JSON.stringify(matched)); } catch {}
-      return { success: true };
-    }
-    return { success: false, error: 'Invalid domain, username, or password' };
-  };
-
   const loginWithDirectory = async (username: string, password: string, domain = 'Mr.HaithamHusseinig') => {
-    const localResult = login(username, password, domain);
-    if (localResult.success) return localResult;
-
+    const cleanDomain = domain.trim() || DOMAINS[0];
     try {
-      const res = await fetch('/api/directory/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          domain: domain.trim() || 'Mr.HaithamHusseinig',
+          domain: cleanDomain,
           username: username.trim(),
           password: password.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data?.user) {
-        const seat: DirectorySeatUser = data.user;
+        const u = data.user;
         const authUser: AuthUser = {
-          id: seat.id,
-          domain: seat.domain,
-          username: seat.username,
-          fullName: seat.fullName,
-          role: seat.role,
-          grade: seat.grade,
-          section: seat.section,
-          linkedStudentId: seat.linkedStudentId,
-          linkedStudentIds: seat.linkedStudentIds,
-          linkedStudentName: seat.linkedStudentName,
-          parentEmail: seat.parentEmail,
+          id: Number(u.id ?? 0),
+          domain: u.domain || cleanDomain,
+          username: u.username,
+          fullName: u.fullName,
+          role: u.role,
+          isAssistant: Boolean(u.isAssistant),
+          grade: u.grade,
+          section: u.section,
+          linkedStudentId: u.linkedStudentId,
+          linkedStudentIds: u.linkedStudentIds,
+          linkedStudentName: u.linkedStudentName,
+          linkedChildren: Array.isArray(u.linkedChildren) ? u.linkedChildren : undefined,
+          parentEmail: u.parentEmail,
         };
+        if (data.educatorToken && authUser.role === 'teacher') {
+          setEducatorApiToken(String(data.educatorToken), false);
+        }
         setUser(authUser);
-        try { sessionStorage.setItem('educato_user', JSON.stringify(authUser)); } catch {}
+        try {
+          sessionStorage.setItem('educato_user', JSON.stringify(authUser));
+        } catch {}
         return { success: true };
       }
       return { success: false, error: data?.error || 'Invalid domain, username, or password' };
     } catch {
-      return { success: false, error: 'Invalid domain, username, or password' };
+      return { success: false, error: 'Unable to reach server for sign-in' };
     }
   };
 
   const logout = () => {
     setUser(null);
+    clearEducatorApiToken();
     try {
       sessionStorage.removeItem('educato_user');
       localStorage.removeItem('educato_user');
@@ -163,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, loginWithDirectory, logout, isLoading }}>
+    <AuthContext.Provider value={{ user, loginWithDirectory, logout, isLoading }}>
       {children}
     </AuthContext.Provider>
   );

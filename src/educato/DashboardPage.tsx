@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { COURSES, Course, CourseEnrollment } from './courses';
 import { STUDENTS, RCIS_CAPACITY } from './students';
 import { apiUrl } from '../utils/apiBase';
+import { educatorAuthHeaders } from '../utils/educatorApi';
 import type { DirectorySeatUser, HomeworkAssignmentRecord, PortalNotification } from '../types';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 
@@ -72,11 +73,12 @@ export function DashboardPage({
   const loadTeacherData = useCallback(async () => {
     if (!isTeacher) return;
     try {
+      const headers = educatorAuthHeaders();
       const [enrRes, subRes, dirRes, outboxRes] = await Promise.all([
-        fetch(apiUrl('/api/enrollments')),
-        fetch(apiUrl('/api/submissions?role=teacher')),
-        fetch(apiUrl('/api/directory/users')),
-        fetch(apiUrl('/api/outbox')),
+        fetch(apiUrl('/api/enrollments'), { headers }),
+        fetch(apiUrl('/api/submissions?role=teacher'), { headers }),
+        fetch(apiUrl('/api/directory/users'), { headers }),
+        fetch(apiUrl('/api/outbox'), { headers }),
       ]);
       if (enrRes.ok) {
         const data = await enrRes.json();
@@ -197,7 +199,7 @@ export function DashboardPage({
       const course = overrideCourseId ? COURSES.find((c) => c.id === overrideCourseId) : undefined;
       await fetch(apiUrl(`/api/enrollments/${studentId}/approve`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           courseId: course?.id,
           courseTitle: course?.name,
@@ -216,7 +218,7 @@ export function DashboardPage({
     try {
       await fetch(apiUrl(`/api/enrollments/${studentId}/reject`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           teacherNote: 'Please select your assigned class group and resubmit for approval.',
         }),
@@ -233,7 +235,7 @@ export function DashboardPage({
     setDirectoryNotice(null);
     const res = await fetch(apiUrl('/api/directory/parent-email'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: educatorAuthHeaders(),
       body: JSON.stringify({ studentId: editParentStudentId, parentEmail: editParentEmailVal.trim() }),
     });
     if (res.ok) {
@@ -270,7 +272,7 @@ export function DashboardPage({
     }
     const res = await fetch(apiUrl('/api/directory/users'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: educatorAuthHeaders(),
       body: JSON.stringify({ users: parsedUsers }),
     });
     const data = await res.json();

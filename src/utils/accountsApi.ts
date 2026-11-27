@@ -15,9 +15,10 @@ export interface EducatorDataBundle {
 }
 
 export async function loadEducatorData(): Promise<EducatorDataBundle> {
+  const headers = educatorAuthHeaders();
   const [dirRes, enrRes] = await Promise.all([
-    fetch(apiUrl('/api/directory/users')),
-    fetch(apiUrl('/api/enrollments')),
+    fetch(apiUrl('/api/directory/users'), { headers }),
+    fetch(apiUrl('/api/enrollments'), { headers }),
   ]);
   const dirData = dirRes.ok ? await dirRes.json().catch(() => ({})) : {};
   const enrData = enrRes.ok ? await enrRes.json().catch(() => ({})) : {};

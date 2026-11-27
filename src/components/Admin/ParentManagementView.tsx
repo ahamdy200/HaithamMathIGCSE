@@ -64,9 +64,10 @@ export const ParentManagementView: React.FC<ParentManagementViewProps> = ({
   const [phone, setPhone] = useState('');
   const [linkedIds, setLinkedIds] = useState<number[]>([]);
 
-  // Import CSV modal
+  // Import CSV modal & Delete Confirm modal
   const [importOpen, setImportOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
+  const [pendingDeleteParent, setPendingDeleteParent] = useState<DirectorySeatUser | null>(null);
 
   const filteredParents = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -165,13 +166,13 @@ export const ParentManagementView: React.FC<ParentManagementViewProps> = ({
     }
   };
 
-  const handleDeleteParent = async (p: DirectorySeatUser) => {
-    if (!window.confirm(`Remove parent account "${p.fullName}" (${p.username})? Student records remain untouched.`)) {
-      return;
-    }
-    const res = await deleteDirectoryUser(p.id);
+  const handleDeleteParent = async () => {
+    if (!pendingDeleteParent) return;
+    const target = pendingDeleteParent;
+    setPendingDeleteParent(null);
+    const res = await deleteDirectoryUser(target.id);
     if (res.success) {
-      onNotice(`Removed parent account "${p.fullName}".`);
+      onNotice(`Removed parent account "${target.fullName}".`);
       await onRefresh();
     }
   };
@@ -329,7 +330,7 @@ export const ParentManagementView: React.FC<ParentManagementViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDeleteParent(p)}
+                      onClick={() => setPendingDeleteParent(p)}
                       title="Remove Parent Account"
                       className="p-1.5 rounded-lg border border-[#E5E7EB] text-red-600 hover:bg-red-50"
                     >
@@ -531,6 +532,41 @@ export const ParentManagementView: React.FC<ParentManagementViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Confirm Delete Parent Modal */}
+      {pendingDeleteParent && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingDeleteParent(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-[#E5E7EB] max-w-md w-full p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="math-serif text-base font-bold text-[#13294B]">
+              Remove Parent Account?
+            </h3>
+            <p className="text-xs text-slate-600">
+              Remove parent account <strong>{pendingDeleteParent.fullName}</strong> ({pendingDeleteParent.username})? Student records remain untouched.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteParent(null)}
+                className="px-4 py-2 rounded-xl border border-[#E5E7EB] text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteParent}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              >
+                Remove Parent
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -39,6 +39,7 @@ import {
 import { COURSES } from '../educato/courses';
 import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
 import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
+import { educatorAuthHeaders } from '../utils/educatorApi';
 import {
   renderPdfPagesToImages,
   loadImageForGrading,
@@ -623,7 +624,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   // Load Educator-only active model key ONLY when signed in as teacher
   useEffect(() => {
     if (!isTeacher) return;
-    fetch(apiUrl('/api/model-key/active'))
+    fetch(apiUrl('/api/model-key/active'), { headers: educatorAuthHeaders() })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.success && data.modelKey) {
@@ -744,7 +745,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/assignments'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           courseId: assignGroupId,
           courseTitle: courseObj?.name || assignGroupId,
@@ -793,7 +794,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   };
 
   const handleDeleteGroupAssignment = async (id: string) => {
-    const res = await fetch(apiUrl(`/api/assignments/${id}`), { method: 'DELETE' });
+    const res = await fetch(apiUrl(`/api/assignments/${id}`), {
+      method: 'DELETE',
+      headers: educatorAuthHeaders(),
+    });
     if (res.ok) {
       await loadAssignments();
       showToast('info', 'Assigned homework removed.');
@@ -810,7 +814,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           : isParent
           ? apiUrl(`/api/submissions?role=parent&studentId=${studentId}`)
           : apiUrl(`/api/submissions?role=student&studentId=${studentId}&courseId=${encodeURIComponent(courseId)}`);
-        const res = await fetch(url);
+        const res = await fetch(url, isTeacher ? { headers: educatorAuthHeaders() } : undefined);
         if (res.ok) {
           const data = await res.json();
           const list: StoredSubmission[] = Array.isArray(data?.submissions) ? data.submissions : [];
@@ -896,7 +900,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       }
       try {
         const roleParam = isTeacher ? 'teacher' : isParent ? 'parent' : 'student';
-        const res = await fetch(apiUrl(`/api/submissions/${subId}?role=${roleParam}`));
+        const res = await fetch(
+          apiUrl(`/api/submissions/${subId}?role=${roleParam}`),
+          isTeacher ? { headers: educatorAuthHeaders() } : undefined
+        );
         if (res.ok) {
           const data = await res.json();
           const sub: StoredSubmission | null = data?.submission || null;
@@ -1117,7 +1124,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/model-key/active'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({ title, text }),
       });
       const data = await res.json();
@@ -1133,7 +1140,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
   const handleResetModelKey = async () => {
     try {
-      const res = await fetch(apiUrl('/api/model-key/reset'), { method: 'POST' });
+      const res = await fetch(apiUrl('/api/model-key/reset'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+      });
       const data = await res.json();
       if (data.success && data.modelKey) {
         setActiveModelKey(data.modelKey);
@@ -1166,7 +1176,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         try {
           const res = await fetch(apiUrl('/api/model-key/upload-pdf'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: educatorAuthHeaders(),
             body: JSON.stringify({ fileBase64: base64, fileName: file.name, title: cleanTitle }),
           });
           const data = await res.json();
@@ -1210,7 +1220,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     try {
       const res = await fetch(apiUrl(`/api/submissions/${selectedSubmissionDetail.id}/manual-draft`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({ gradingSystem }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1235,7 +1245,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     try {
       const res = await fetch(apiUrl(`/api/submissions/${selectedSubmissionDetail.id}/draft-grade`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           modelAnswerKey: activeModelKey.text,
           modelAnswerTitle: activeModelKey.title,
@@ -1311,7 +1321,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       const finalized = recalculateReportTotals(editableReport, gradingSystem);
       const res = await fetch(apiUrl(`/api/submissions/${selectedSubmissionDetail.id}/publish`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           report: finalized,
           teacherNote: teacherNoteInput.trim(),
@@ -1342,7 +1352,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
   const handleDeleteSubmission = async (id: string) => {
     try {
-      const res = await fetch(apiUrl(`/api/submissions/${id}`), { method: 'DELETE' });
+      const res = await fetch(apiUrl(`/api/submissions/${id}`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
       if (res.ok) {
         if (selectedSubmissionId === id) {
           setSelectedSubmissionId(null);
@@ -1367,7 +1380,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     try {
       const res = await fetch(apiUrl('/api/homework/grade'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           studentName: studentName.trim() || 'Student Sheet',
           assignment: activeModelKey.title,

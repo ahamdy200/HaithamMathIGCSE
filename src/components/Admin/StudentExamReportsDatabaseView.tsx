@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiUrl } from '../../utils/apiBase';
+import { educatorAuthHeaders } from '../../utils/educatorApi';
 import { restoreSubmissionsBackup } from '../../utils/accountsApi';
 import type { HomeworkSubmissionRecord, OutboxEmailRecord, DirectorySeatUser } from '../../types';
 
@@ -37,9 +38,10 @@ export const StudentExamReportsDatabaseView: React.FC<StudentExamReportsDatabase
   const loadData = async () => {
     setLoading(true);
     try {
+      const headers = educatorAuthHeaders();
       const [subRes, outRes] = await Promise.all([
-        fetch(apiUrl('/api/submissions?role=teacher')),
-        fetch(apiUrl('/api/outbox')),
+        fetch(apiUrl('/api/submissions?role=teacher'), { headers }),
+        fetch(apiUrl('/api/outbox'), { headers }),
       ]);
       if (subRes.ok) {
         const sd = await subRes.json();
@@ -114,7 +116,7 @@ export const StudentExamReportsDatabaseView: React.FC<StudentExamReportsDatabase
     try {
       const res = await fetch(apiUrl(`/api/outbox/${mail.id}/send`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({}),
       });
       if (res.ok) {

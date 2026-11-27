@@ -3,18 +3,27 @@ import { CheckCircle2, Target, FileText, Mail } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { Course, CourseEnrollment } from './courses';
 import { apiUrl } from '../utils/apiBase';
+import { educatorAuthHeaders } from '../utils/educatorApi';
 import type { OutboxEmailRecord } from '../types';
 
 interface ProgressPageProps {
   visibleCourses: Course[];
   enrollment: CourseEnrollment | null;
+  activeStudentId?: number;
+  activeStudentName?: string;
 }
 
-export function ProgressPage({ visibleCourses, enrollment }: ProgressPageProps) {
+export function ProgressPage({
+  visibleCourses,
+  enrollment,
+  activeStudentId,
+  activeStudentName,
+}: ProgressPageProps) {
   const { user } = useAuth();
   const isTeacher = user?.role === 'teacher';
   const isParent = user?.role === 'parent';
-  const targetStudentId = isParent ? user?.linkedStudentId : user?.id;
+  const targetStudentId = isParent ? activeStudentId || user?.linkedStudentId : user?.id;
+  const resolvedChildName = activeStudentName || user?.linkedStudentName;
 
   const [stats, setStats] = useState<any | null>(null);
   const [outbox, setOutbox] = useState<OutboxEmailRecord[]>([]);
@@ -39,7 +48,7 @@ export function ProgressPage({ visibleCourses, enrollment }: ProgressPageProps) 
         const oUrl = isTeacher
           ? apiUrl('/api/outbox')
           : apiUrl(`/api/outbox?studentId=${targetStudentId}`);
-        const oRes = await fetch(oUrl);
+        const oRes = await fetch(oUrl, isTeacher ? { headers: educatorAuthHeaders() } : undefined);
         if (oRes.ok) {
           const oData = await oRes.json();
           setOutbox(Array.isArray(oData?.outbox) ? oData.outbox : []);
@@ -61,7 +70,7 @@ export function ProgressPage({ visibleCourses, enrollment }: ProgressPageProps) 
     try {
       const res = await fetch(apiUrl(`/api/outbox/${mailId}/send`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({ to: resendTo.trim() || undefined }),
       });
       const data = await res.json();
@@ -107,7 +116,7 @@ export function ProgressPage({ visibleCourses, enrollment }: ProgressPageProps) 
             {isTeacher
               ? 'Class Progress & Parent Emails'
               : isParent
-              ? `Child Progress — ${user?.linkedStudentName}`
+              ? `Child Progress — ${resolvedChildName || 'Student'}`
               : 'My Course Progress'}
           </h1>
           <p className="text-xs text-slate-500 mt-1">

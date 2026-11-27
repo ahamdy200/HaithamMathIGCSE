@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { Bell } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { DashboardPage } from './DashboardPage';
@@ -6,15 +6,24 @@ import { CoursePage } from './CoursePage';
 import { ProgressPage } from './ProgressPage';
 import { COURSES, CourseEnrollment } from './courses';
 import { useAuth } from './AuthContext';
-import { StudentHomeworkPortal } from '../components/StudentHomeworkPortal';
-import { TeacherModelKeyViewer } from '../components/TeacherModelKeyViewer';
-import { CourseMaterialsStudio } from '../components/CourseMaterialsStudio';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { AdminPinModal, hasEducatorSession, clearEducatorSession } from '../components/Auth/AdminPinModal';
-import { StudentManagementView } from '../components/Admin/StudentManagementView';
 import { verifyEducatorSessionServer } from '../utils/educatorApi';
 import { apiUrl } from '../utils/apiBase';
 import type { PortalNotification } from '../types';
+
+const StudentHomeworkPortal = lazy(() =>
+  import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
+);
+const TeacherModelKeyViewer = lazy(() =>
+  import('../components/TeacherModelKeyViewer').then((m) => ({ default: m.TeacherModelKeyViewer }))
+);
+const CourseMaterialsStudio = lazy(() =>
+  import('../components/CourseMaterialsStudio').then((m) => ({ default: m.CourseMaterialsStudio }))
+);
+const StudentManagementView = lazy(() =>
+  import('../components/Admin/StudentManagementView').then((m) => ({ default: m.StudentManagementView }))
+);
 
 export function Layout() {
   const { user } = useAuth();
@@ -48,6 +57,13 @@ export function Layout() {
     : user?.role === 'student'
     ? user.id
     : null;
+  const activeChildSummary = isParent
+    ? user?.linkedChildren?.find((c) => c.id === targetStudentId) || user?.linkedChildren?.[0]
+    : undefined;
+  const activeChildName =
+    activeChildSummary?.fullName ||
+    user?.linkedStudentName?.split(',')[0]?.trim() ||
+    user?.linkedStudentName;
   const isApprovedStudent = user?.role === 'student' && enrollment?.status === 'approved';
   const isApprovedParent = isParent && enrollment?.status === 'approved';
 
@@ -193,11 +209,17 @@ export function Layout() {
               className="px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#13294B]"
               title="Switch child profile"
             >
-              {parentChildIds.map((cid, idx) => (
-                <option key={cid} value={cid}>
-                  Child #{idx + 1} (ID {cid})
-                </option>
-              ))}
+              {parentChildIds.map((cid, idx) => {
+                const info = user?.linkedChildren?.find((c) => c.id === cid);
+                const label = info
+                  ? `${info.fullName}${info.grade ? ` · ${info.grade}` : ''}`
+                  : `Child #${idx + 1}`;
+                return (
+                  <option key={cid} value={cid}>
+                    {label}
+                  </option>
+                );
+              })}
             </select>
           )}
           <div className="relative">
@@ -287,73 +309,77 @@ export function Layout() {
         </div>
 
         <div className="relative z-10 p-6 lg:p-8 pt-4">
-          {activeView === 'dashboard' && (
-            <DashboardPage
-              enrollment={enrollment}
-              enrollmentLoading={enrollmentLoading}
-              visibleCourses={visibleCourses}
-              notifications={notifications}
-              onMarkNotificationRead={handleMarkNotificationRead}
-              onRefreshEnrollment={refreshEnrollment}
-              onSelectCourse={setActiveCourseId}
-              onSelectView={handleSelectView}
-              onHoverTopicChange={setActiveLessonTopic}
-            />
-          )}
-          {activeView === 'course' && activeCourse && (
-            <CoursePage
-              course={activeCourse}
-              onOpenModelKey={isTeacher ? () => handleSelectView('modelkey') : undefined}
-              onOpenUploadStudio={isTeacher ? () => handleSelectView('upload-studio') : undefined}
-              onActiveTopicChange={setActiveLessonTopic}
-            />
-          )}
-          {activeView === 'progress' && (
-            <ProgressPage
-              visibleCourses={visibleCourses}
-              enrollment={enrollment}
-            />
-          )}
-          {activeView === 'homework-studio' && (isTeacher || isApprovedStudent || isParent) && (
-            <StudentHomeworkPortal
-              courseId={activeCourse?.id || enrollment?.courseId}
-              courseTitle={activeCourse?.name || enrollment?.courseTitle}
-              courseCode={activeCourse?.code}
-              defaultStudentName={
-                isParent
-                  ? user?.linkedStudentName
-                  : user?.role === 'student'
-                  ? user.fullName
-                  : undefined
-              }
-              userRole={user?.role}
-              studentId={targetStudentId ?? user?.id}
-              studentUsername={user?.username}
-              viewerUserId={user?.id}
-              focusSubmissionId={focusSubmissionId}
-              onClearFocusSubmission={() => setFocusSubmissionId(null)}
-              onNotificationsUpdated={loadNotifications}
-              onSwitchToModelKey={isTeacher ? () => handleSelectView('modelkey') : undefined}
-            />
-          )}
-          {activeView === 'upload-studio' && isTeacher && (
-            <CourseMaterialsStudio
-              initialCourseId={activeCourseId}
-              onOpenCourse={(courseId) => {
-                setActiveCourseId(courseId);
-                handleSelectView('course');
-              }}
-            />
-          )}
-          {activeView === 'modelkey' && isTeacher && <TeacherModelKeyViewer />}
-          {activeView === 'admin-console' && isTeacher && hasEducatorSession() && (
-            <StudentManagementView
-              onLockConsole={() => {
-                clearEducatorSession();
-                setActiveView('dashboard');
-              }}
-            />
-          )}
+          <Suspense fallback={<div className="py-12 text-center text-xs text-slate-500">Loading workspace...</div>}>
+            {activeView === 'dashboard' && (
+              <DashboardPage
+                enrollment={enrollment}
+                enrollmentLoading={enrollmentLoading}
+                visibleCourses={visibleCourses}
+                notifications={notifications}
+                onMarkNotificationRead={handleMarkNotificationRead}
+                onRefreshEnrollment={refreshEnrollment}
+                onSelectCourse={setActiveCourseId}
+                onSelectView={handleSelectView}
+                onHoverTopicChange={setActiveLessonTopic}
+              />
+            )}
+            {activeView === 'course' && activeCourse && (
+              <CoursePage
+                course={activeCourse}
+                onOpenModelKey={isTeacher ? () => handleSelectView('modelkey') : undefined}
+                onOpenUploadStudio={isTeacher ? () => handleSelectView('upload-studio') : undefined}
+                onActiveTopicChange={setActiveLessonTopic}
+              />
+            )}
+            {activeView === 'progress' && (
+              <ProgressPage
+                visibleCourses={visibleCourses}
+                enrollment={enrollment}
+                activeStudentId={targetStudentId ?? undefined}
+                activeStudentName={activeChildName}
+              />
+            )}
+            {activeView === 'homework-studio' && (isTeacher || isApprovedStudent || isParent) && (
+              <StudentHomeworkPortal
+                courseId={activeCourse?.id || enrollment?.courseId}
+                courseTitle={activeCourse?.name || enrollment?.courseTitle}
+                courseCode={activeCourse?.code}
+                defaultStudentName={
+                  isParent
+                    ? activeChildName
+                    : user?.role === 'student'
+                    ? user.fullName
+                    : undefined
+                }
+                userRole={user?.role}
+                studentId={targetStudentId ?? user?.id}
+                studentUsername={user?.username}
+                viewerUserId={user?.id}
+                focusSubmissionId={focusSubmissionId}
+                onClearFocusSubmission={() => setFocusSubmissionId(null)}
+                onNotificationsUpdated={loadNotifications}
+                onSwitchToModelKey={isTeacher ? () => handleSelectView('modelkey') : undefined}
+              />
+            )}
+            {activeView === 'upload-studio' && isTeacher && (
+              <CourseMaterialsStudio
+                initialCourseId={activeCourseId}
+                onOpenCourse={(courseId) => {
+                  setActiveCourseId(courseId);
+                  handleSelectView('course');
+                }}
+              />
+            )}
+            {activeView === 'modelkey' && isTeacher && <TeacherModelKeyViewer />}
+            {activeView === 'admin-console' && isTeacher && hasEducatorSession() && (
+              <StudentManagementView
+                onLockConsole={() => {
+                  clearEducatorSession();
+                  setActiveView('dashboard');
+                }}
+              />
+            )}
+          </Suspense>
         </div>
 
         <AdminPinModal

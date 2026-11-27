@@ -31,7 +31,6 @@ export const STUDENTS: Student[] = [];
 
 export const TEACHER_ACCOUNT = {
   username: "teacher",
-  password: "haitham2024",
   fullName: "Mr. Haitham",
   domain: "Mr.HaithamHusseinig",
   role: "teacher" as const,
@@ -40,7 +39,6 @@ export const TEACHER_ACCOUNT = {
 export const ASSISTANT_ACCOUNT = {
   id: 2,
   username: "assistant",
-  password: "assistant2024",
   fullName: "Teaching Assistant (Homework Review)",
   domain: "Mr.HaithamHusseinig",
   role: "teacher" as const,

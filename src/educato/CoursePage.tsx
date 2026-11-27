@@ -1,10 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { Folder, FolderOpen, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload } from 'lucide-react';
 import { Course, CourseVideo, CourseMaterial, DEFAULT_COURSE_QUIZZES } from './courses';
 import { useAuth } from './AuthContext';
-import { StudentHomeworkPortal } from '../components/StudentHomeworkPortal';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
+
+const StudentHomeworkPortal = lazy(() =>
+  import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
+);
 import { apiUrl } from '../utils/apiBase';
+import { educatorAuthHeaders } from '../utils/educatorApi';
 import type { GradingSystem, QuizDefinition, CourseMajorFolder } from '../types';
 
 type CourseTab = 'videos' | 'materials' | 'quizzes' | 'homework';
@@ -176,7 +180,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     if (!newVidTitle.trim() || !newVidUrl.trim()) return;
     const res = await fetch(apiUrl(`/api/courses/${course.id}/videos`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: educatorAuthHeaders(),
       body: JSON.stringify({
         title: newVidTitle.trim(),
         youtubeUrl: newVidUrl.trim(),
@@ -195,7 +199,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     if (!newQuizTitle.trim() || !newQuizPrompt.trim()) return;
     const res = await fetch(apiUrl('/api/quizzes'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: educatorAuthHeaders(),
       body: JSON.stringify({
         courseId: course.id,
         title: newQuizTitle.trim(),
@@ -276,7 +280,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
       const hiddenFlag = newMatCategory === 'resource' ? true : newMatHidden;
       const res = await fetch(apiUrl(`/api/courses/${course.id}/materials`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           title: newMatTitle.trim(),
           category: newMatCategory,
@@ -325,7 +329,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
       const hiddenFlag = inlineMatCategory === 'resource' ? true : inlineMatHidden;
       const res = await fetch(apiUrl(`/api/courses/${course.id}/materials`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           title: inlineMatTitle.trim(),
           category: inlineMatCategory,
@@ -359,7 +363,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     try {
       const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({ hiddenForStudents: nextHidden }),
       });
       if (res.ok) {
@@ -379,7 +383,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     try {
       const res = await fetch(apiUrl(`/api/courses/${course.id}/folders`), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           majorFolderId: renamingFolderTarget.majorFolderId,
           subFolderId: renamingFolderTarget.subFolderId || null,
@@ -405,7 +409,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     try {
       const res = await fetch(apiUrl(`/api/courses/${course.id}/folders`), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: educatorAuthHeaders(),
         body: JSON.stringify({
           majorFolderId,
           subFolderId,
@@ -431,12 +435,18 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const resolveMaterialSubId = (m: CourseMaterial): string => m.subFolderId || 'sf-1';
 
   const handleDeleteCourseMaterial = async (matId: string) => {
-    const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), { method: 'DELETE' });
+    const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), {
+      method: 'DELETE',
+      headers: educatorAuthHeaders(),
+    });
     if (res.ok) await loadCourseExtensions();
   };
 
   const handleDeleteCourseVideo = async (videoId: string) => {
-    const res = await fetch(apiUrl(`/api/courses/${course.id}/videos/${videoId}`), { method: 'DELETE' });
+    const res = await fetch(apiUrl(`/api/courses/${course.id}/videos/${videoId}`), {
+      method: 'DELETE',
+      headers: educatorAuthHeaders(),
+    });
     if (res.ok) await loadCourseExtensions();
   };
 
@@ -1775,20 +1785,22 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
 
       {activeTab === 'homework' && (
         <div className="-mx-4">
-          <StudentHomeworkPortal
-            key={course.id}
-            courseId={course.id}
-            courseTitle={course.name}
-            courseCode={course.code}
-            defaultStudentName={
-              isParent ? user?.linkedStudentName : user?.role === 'student' ? user.fullName : undefined
-            }
-            userRole={user?.role}
-            studentId={effectiveStudentId}
-            studentUsername={user?.username}
-            viewerUserId={user?.id}
-            onSwitchToModelKey={isTeacher ? onOpenModelKey : undefined}
-          />
+          <Suspense fallback={<div className="py-10 text-center text-xs text-slate-500">Loading Homework Portal...</div>}>
+            <StudentHomeworkPortal
+              key={course.id}
+              courseId={course.id}
+              courseTitle={course.name}
+              courseCode={course.code}
+              defaultStudentName={
+                isParent ? user?.linkedStudentName : user?.role === 'student' ? user.fullName : undefined
+              }
+              userRole={user?.role}
+              studentId={effectiveStudentId}
+              studentUsername={user?.username}
+              viewerUserId={user?.id}
+              onSwitchToModelKey={isTeacher ? onOpenModelKey : undefined}
+            />
+          </Suspense>
         </div>
       )}
     </div>

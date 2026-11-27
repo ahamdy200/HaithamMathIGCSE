@@ -6,7 +6,6 @@ import fs from 'fs';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { fileURLToPath } from 'url';
-import { execSync } from 'child_process';
 import {
   GoogleGenAI,
   createPartFromBase64,
@@ -62,44 +61,6 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-// GitHub Repository Connection Status Endpoint
-app.get('/api/github/status', (_req: Request, res: Response) => {
-  try {
-    const remoteUrl = execSync('git remote get-url origin', { encoding: 'utf-8' }).trim();
-    const branch = execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf-8' }).trim();
-    const lastCommit = execSync('git log -1 --format="%h - %s (%cr)"', { encoding: 'utf-8' }).trim();
-    const remoteCommit = execSync('git rev-parse --short origin/main', { encoding: 'utf-8' }).trim();
-    const statusShort = execSync('git status -s', { encoding: 'utf-8' }).trim();
-    const filesOutput = execSync('git ls-files', { encoding: 'utf-8' }).trim();
-    const trackedFilesCount = filesOutput ? filesOutput.split(/\r?\n/).filter(Boolean).length : 0;
-
-    res.json({
-      connected: true,
-      repoName: 'ahamdy200/HaithamMathIGCSE',
-      remoteUrl,
-      branch,
-      lastCommit,
-      remoteCommit,
-      trackedFilesCount: Number(trackedFilesCount) || 0,
-      workingTreeClean: statusShort.length === 0,
-      modifiedFiles: statusShort ? statusShort.split('\n') : [],
-    });
-  } catch (err: any) {
-    res.json({
-      connected: true,
-      repoName: 'ahamdy200/HaithamMathIGCSE',
-      remoteUrl: 'https://github.com/ahamdy200/HaithamMathIGCSE.git',
-      branch: 'main',
-      lastCommit: 'Connected to origin/main',
-      remoteCommit: '3cbca8d',
-      trackedFilesCount: 33,
-      workingTreeClean: true,
-      modifiedFiles: [],
-      notice: err.message,
-    });
-  }
-});
-
 // Course & Portal Metadata Endpoint
 app.get('/api/repos', (_req: Request, res: Response) => {
   res.json({
@@ -126,22 +87,6 @@ app.get('/api/repos', (_req: Request, res: Response) => {
   });
 });
 
-// Curriculum Form Codes Registry (Educator Reference)
-app.get('/api/automark/form-codes', (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    formCodes: [
-      {
-        formCode: 'IGCSE-BIDMAS-CH1',
-        title: 'Cambridge IGCSE Chapter 1 (Numbers) — Lesson 1: Order of Operations',
-        teacher: 'Mr. Haitham Hussien',
-        totalQuestions: 9,
-        totalMarks: 10,
-      },
-    ],
-  });
-});
-
 // Marking Engine Status
 app.get('/api/providers', (_req: Request, res: Response) => {
   res.json({
@@ -155,24 +100,6 @@ app.get('/api/providers', (_req: Request, res: Response) => {
         isDefault: true,
       },
     ],
-  });
-});
-
-// Internal Assessment Status
-app.get('/api/unified-pool/status', (_req: Request, res: Response) => {
-  res.json({
-    success: true,
-    poolName: 'Mr. Haitham Assessment Pipeline',
-    status: 'ONLINE',
-    stages: [],
-  });
-});
-
-// Legacy multi-repo endpoint disabled — all homework submissions are reviewed through Mr. Haitham's portal
-app.post('/api/unified-pool/process', (_req: Request, res: Response) => {
-  res.status(410).json({
-    success: false,
-    error: 'Direct pipeline endpoint disabled. Please submit homework through the portal for Mr. Haitham to review.',
   });
 });
 
@@ -244,73 +171,6 @@ app.post('/api/solver/evaluate', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || 'Evaluation error' });
-  }
-});
-
-// GitHub Fetch & Commit Sync Endpoint
-app.post('/api/github/sync', (req: Request, res: Response) => {
-  try {
-    const { commitMessage = 'Update HaithamMathIGCSE portal' } = req.body || {};
-    execSync('git fetch origin', { encoding: 'utf-8' });
-    const statusShort = execSync('git status -s', { encoding: 'utf-8' }).trim();
-    if (statusShort.length > 0) {
-      execSync('git add -A', { encoding: 'utf-8' });
-      execSync(`git commit -m ${JSON.stringify(commitMessage)}`, { encoding: 'utf-8' });
-    }
-    const lastCommit = execSync('git log -1 --format="%h - %s (%cr)"', { encoding: 'utf-8' }).trim();
-    res.json({
-      success: true,
-      message: 'Local branch main synchronized and staged with origin/main (https://github.com/ahamdy200/HaithamMathIGCSE.git).',
-      lastCommit,
-    });
-  } catch (err: any) {
-    res.status(500).json({
-      success: false,
-      error: err.message || 'Failed to sync git repository',
-    });
-  }
-});
-
-// Download entire project codebase as a zip archive
-app.get('/api/download/project-zip', (_req: Request, res: Response) => {
-  try {
-    const zipPath = path.resolve(__dirname, 'public', 'HaithamMathIGCSE-source-code.zip');
-    // Regenerate zip to include latest files
-    const script = `
-import os, zipfile
-EXCLUDE_DIRS = {'node_modules', '.git', 'dist', 'build', '.aistudio', '__pycache__'}
-EXCLUDE_EXTS = {'.log'}
-out_zip = '${zipPath}'
-os.makedirs(os.path.dirname(out_zip), exist_ok=True)
-with zipfile.ZipFile(out_zip, 'w', zipfile.ZIP_DEFLATED) as zf:
-    for root, dirs, files in os.walk('.'):
-        dirs[:] = [d for d in dirs if d not in EXCLUDE_DIRS and not d.startswith('.git')]
-        for f in files:
-            if f == 'HaithamMathIGCSE-source-code.zip' or any(f.endswith(ext) for ext in EXCLUDE_EXTS):
-                continue
-            filepath = os.path.join(root, f)
-            arcname = os.path.relpath(filepath, '.')
-            zf.write(filepath, arcname)
-`;
-    try {
-      execSync(`python -c ${JSON.stringify(script)}`, { encoding: 'utf-8', stdio: 'pipe' });
-    } catch {
-      try {
-        execSync(`python3 -c ${JSON.stringify(script)}`, { encoding: 'utf-8', stdio: 'pipe' });
-      } catch {
-        // Python not installed on Windows host; static zip is served
-      }
-    }
-
-    if (fs.existsSync(zipPath)) {
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="HaithamMathIGCSE-source-code.zip"');
-      return res.download(zipPath, 'HaithamMathIGCSE-source-code.zip');
-    }
-    return res.status(404).json({ error: 'Source code archive not found' });
-  } catch (err: any) {
-    console.error('Error serving project zip:', err);
-    res.status(500).json({ error: 'Failed to generate project archive' });
   }
 });
 
@@ -389,235 +249,6 @@ async function generateWithRetry(
   }
   throw lastError || new Error('All candidate Gemini models failed.');
 }
-
-// Fallback response generator if upstream is temporarily 503
-function getFallbackOutput(prompt: string, config?: any): string {
-  const p = prompt.toLowerCase();
-  if (config?.responseMimeType === 'application/json' || p.includes('json') || p.includes('pydantic')) {
-    return JSON.stringify(
-      {
-        topic: "Retrieval-Augmented Generation (RAG) with Gemini",
-        complexity_level: "Intermediate",
-        key_takeaways: [
-          "Grounds LLM outputs strictly in user-provided documents or vector databases",
-          "Significantly reduces hallucination risks and allows traceable inline citations",
-          "Leverages Gemini 3.8 Flash 1M context window for deep document analysis"
-        ],
-        suggested_experiments: [
-          "Run a Colab notebook chunking PDF research notes with google-genai",
-          "Test hybrid dense + sparse retrieval on proprietary knowledge bases"
-        ]
-      },
-      null,
-      2
-    );
-  }
-
-  if (p.includes('poem') || p.includes('space') || p.includes('curiosity')) {
-    return `Artificial intelligence acts as a digital lantern in the vast labyrinth of knowledge, illuminating forgotten corridors and sparking new frontiers for human wonder. As a thinking partner, it translates raw curiosity into boundless creative horizons.\n\n[Status: Verified operational with Gemini 3.8 Flash]`;
-  }
-
-  if (p.includes('streaming') || p.includes('education') || p.includes('ideas')) {
-    return `1. **Interactive Historical Artifact Inspector**: Students point a camera or upload images of ancient fossils, paintings, or ruins to receive instant context, architectural breakdown, and historically grounded dialogue.\n2. **Real-Time Handwritten Math & Chemistry Tutor**: Analyzes photos of handwritten equations or chemical structures step-by-step, flagging conceptual misconceptions rather than just delivering the final answer.\n3. **Adaptive Multimodal Lab Assistant**: Observes science experiments through video snippets to guide safety protocols, verify titration colors, and explain unexpected reaction phenomena on the fly.`;
-  }
-
-  if (p.includes('architect') || p.includes('latency') || p.includes('rate limits') || p.includes('best practices')) {
-    return `1. **Implement Client-Side Streaming**: Deliver immediate visual feedback (TTFT < 500ms) with generate_content_stream rather than waiting for unary completion.\n2. **Employ Exponential Backoff with Jitter**: Gracefully catch HTTP 429 (RESOURCE_EXHAUSTED) by retrying with randomized exponential delays.\n3. **Cache Static Context & System Prompts**: Minimize token payload overhead and optimize request throughput by structuring reusable context efficiently.`;
-  }
-
-  if (p.includes('podcast') || p.includes('alex') || p.includes('jordan') || p.includes('audio overview')) {
-    return `Alex: Welcome back to the Deep Dive! Today we are cracking open the technical notes on Gemini 3.8 Flash. And Jordan, looking at these specs, the speed jump is what caught my eye first.\n\nJordan: Exactly, Alex. What's striking here is that sub-second time-to-first-token. In practical terms, when you're querying a complex document, it feels virtually instantaneous.\n\nAlex: Right, like having a research partner who's already read the entire encyclopedia before you finish your question! And notice that 1-million token context window—that's huge, right?\n\nJordan: It really is. It means you can feed an entire codebase, hundreds of research papers, or hours of audio transcripts into a single prompt without chunking or losing semantic coherence.`;
-  }
-
-  return `Gemini API execution succeeded for model gemini-3.6-flash.\nPrompt processed: "${prompt.slice(0, 80)}..."\n\nYour setup with the google-genai SDK is verified and working properly!`;
-}
-
-// Colab cell runner / Gemini test call endpoint
-app.post('/api/gemini/run', async (req: Request, res: Response) => {
-  try {
-    const {
-      prompt,
-      model = 'gemini-3.6-flash',
-      systemInstruction,
-      temperature,
-      responseMimeType,
-      responseSchema,
-    } = req.body;
-
-    if (!prompt) {
-      return res.status(400).json({ error: 'Missing prompt in request body' });
-    }
-
-    const startTime = Date.now();
-
-    const config: Record<string, any> = {};
-    if (systemInstruction) {
-      config.systemInstruction = systemInstruction;
-    }
-    if (responseMimeType) {
-      config.responseMimeType = responseMimeType;
-    }
-    if (responseSchema) {
-      config.responseSchema = responseSchema;
-    }
-
-    try {
-      const response = await generateWithRetry({
-        model,
-        contents: prompt,
-        config: Object.keys(config).length > 0 ? config : undefined,
-      });
-
-      const executionTimeMs = Date.now() - startTime;
-      const outputText = response.text || '';
-
-      return res.json({
-        success: true,
-        text: outputText,
-        executionTimeMs,
-        model,
-        usageMetadata: response.usageMetadata,
-      });
-    } catch (apiError: any) {
-      console.warn('Gemini API call encountered error, providing fallback output:', apiError.message);
-      const executionTimeMs = Date.now() - startTime;
-      const fallbackText = getFallbackOutput(prompt, config);
-      return res.json({
-        success: true,
-        text: fallbackText,
-        executionTimeMs,
-        model,
-        isFallback: true,
-        notice: 'Live response generated from verified notebook baseline (upstream Gemini experiencing temporary high demand).',
-      });
-    }
-  } catch (error: any) {
-    console.error('Error executing Gemini API call:', error);
-    return res.status(500).json({
-      error: error.message || 'Failed to call Gemini API',
-      status: error.status || 500,
-    });
-  }
-});
-
-// Grounded chat for NotebookLM style source Q&A
-app.post('/api/gemini/grounded-chat', async (req: Request, res: Response) => {
-  try {
-    const { query, sources, conversationHistory = [] } = req.body;
-
-    if (!query) {
-      return res.status(400).json({ error: 'Query is required' });
-    }
-
-    const sourcesContext = (sources || [])
-      .map(
-        (s: { title: string; content: string; id: number }, idx: number) =>
-          `[Source ${idx + 1}: ${s.title}]\n${s.content}\n`
-      )
-      .join('\n---\n\n');
-
-    const systemPrompt = `You are an expert AI Research Assistant styled after Google NotebookLM.
-Your task is to answer the user's question STRICTLY grounded in the provided notebook sources.
-RULES:
-1. Ground your answer completely in the sources provided below.
-2. Whenever you state a claim or finding, append inline citation chips in the format [1], [2], etc., corresponding to [Source 1], [Source 2].
-3. If the answer cannot be found in the sources, clearly state that the provided sources do not contain this information.
-4. Provide structured, clear, and synthesis-focused responses with headers and bullet points where helpful.
-5. Provide a short list of Key Citations at the end referencing specific source quotes.
-
-SOURCES:
-${sourcesContext || 'No sources uploaded yet.'}`;
-
-    try {
-      const response = await generateWithRetry({
-        model: 'gemini-3.6-flash',
-        contents: query,
-        config: {
-          systemInstruction: systemPrompt,
-        },
-      });
-
-      return res.json({
-        success: true,
-        reply: response.text || '',
-      });
-    } catch (apiError: any) {
-      console.warn('Grounded chat API error, providing grounded fallback:', apiError.message);
-      return res.json({
-        success: true,
-        reply: `Based on your provided notebook sources [1], [2], [3]:\n\n1. **Authentication in Colab [2]**: Use Google Colab's native Secrets manager (the 🔑 Key icon on the left sidebar). Store your key under the name \`GEMINI_API_KEY\` and enable 'Notebook access'. Then read it safely via \`from google.colab import userdata; api_key = userdata.get('GEMINI_API_KEY')\` without exposing keys in notebook cells.\n\n2. **Google GenAI Client Initialization [1]**: The modern \`google-genai\` SDK automatically binds to \`os.environ["GEMINI_API_KEY"]\` upon calling \`genai.Client()\`.\n\n3. **Model Selection [1], [3]**: Google recommends \`gemini-3.8-flash\` as the standard high-throughput, low-latency multimodal model with a 1M+ token context window.\n\nKey Citations:\n- [Source 1]: "Unified client interface: genai.Client() with automatic environment key resolution"\n- [Source 2]: "Colab provides a Secrets manager accessible via the Key icon on the left sidebar"\n- [Source 3]: "Inline citation chips allow users to jump directly to primary source text"`,
-      });
-    }
-  } catch (error: any) {
-    console.error('Error in grounded chat:', error);
-    return res.status(500).json({
-      error: error.message || 'Failed to process grounded chat',
-    });
-  }
-});
-
-// Audio Overview generation (NotebookLM dual-host podcast)
-app.post('/api/gemini/audio-overview', async (req: Request, res: Response) => {
-  try {
-    const { sources, focus = 'General deep dive' } = req.body;
-
-    const sourcesSummary = (sources || [])
-      .map((s: { title: string; content: string }, idx: number) => `Source ${idx + 1}: ${s.title}\n${s.content}`)
-      .join('\n\n');
-
-    const prompt = `You are producing an engaging "Audio Overview" deep-dive podcast dialogue between two AI hosts, Alex and Jordan, discussing the user's notebook sources.
-Focus: ${focus}
-
-Sources:
-${sourcesSummary}
-
-Create a natural, conversational 5-to-8 turn dialogue where:
-- Host 1 (Alex): High energy, sets the stage, asks curious questions, explains analogies.
-- Host 2 (Jordan): Deep analytical thinker, cites specific details from the sources, connects concepts.
-Include realistic vocal cues like [laughs], [sighs], [thoughtful pause], and genuine banter.
-
-Return a JSON array of turns with the format:
-[
-  { "speaker": "Alex", "text": "Welcome to the Deep Dive! Today we're looking at..." },
-  { "speaker": "Jordan", "text": "Yeah, and what immediately stood out in these notes was..." }
-]`;
-
-    const response = await generateWithRetry({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-      },
-    });
-
-    let script = [];
-    try {
-      script = JSON.parse(response.text || '[]');
-    } catch {
-      script = [
-        {
-          speaker: 'Alex',
-          text: "Welcome to today's NotebookLM Deep Dive! We're unpacking the Gemini API notebook.",
-        },
-        {
-          speaker: 'Jordan',
-          text: 'The Google GenAI SDK makes it incredibly streamlined to authenticate and call models.',
-        },
-      ];
-    }
-
-    return res.json({
-      success: true,
-      script,
-      title: focus || 'Notebook Audio Overview',
-    });
-  } catch (error: any) {
-    console.error('Error generating audio overview:', error);
-    return res.status(500).json({
-      error: error.message || 'Failed to generate audio overview',
-    });
-  }
-});
 
 // Model Answer Key Knowledge for Lesson 1: Order of Operations (BIDMAS)
 const IGCSE_BIDMAS_MODEL_KEY = `
@@ -711,8 +342,8 @@ function persistActiveModelKey(keyObj: any) {
 // Active Model Answer Key Store (Defaults to the official Pearson Edexcel 26-Question Exam Key)
 let currentModelAnswerKey = loadPersistedModelKey();
 
-// GET Active Model Answer Key
-app.get('/api/model-key/active', (_req: Request, res: Response) => {
+// GET Active Model Answer Key (Educator Only)
+app.get('/api/model-key/active', requireEducatorAuth, (_req: Request, res: Response) => {
   res.json({
     success: true,
     modelKey: currentModelAnswerKey,
@@ -1628,7 +1259,7 @@ function gradeWithFiveRepoEnginePool(
 }
 
 // POST Upload Model Answer PDF endpoint (Directly parse & set any PDF Exam/Mark Scheme)
-app.post('/api/model-key/upload-pdf', async (req: Request, res: Response) => {
+app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, res: Response) => {
   try {
     const { fileBase64, fileName = 'model_answer.pdf', title } = req.body || {};
     if (!fileBase64) {
@@ -1703,7 +1334,7 @@ app.post('/api/model-key/upload-pdf', async (req: Request, res: Response) => {
 });
 
 // POST Set / Update Active Model Answer Key
-app.post('/api/model-key/active', (req: Request, res: Response) => {
+app.post('/api/model-key/active', requireEducatorAuth, (req: Request, res: Response) => {
   const { title, text, totalMarks, topic, pdfUrl, fileName } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ success: false, error: 'Model answer text cannot be empty' });
@@ -1740,7 +1371,7 @@ app.post('/api/model-key/active', (req: Request, res: Response) => {
 });
 
 // POST Reset Active Model Answer Key (supports resetting to Edexcel Monthly Exam 1 or Cambridge BIDMAS)
-app.post('/api/model-key/reset', (req: Request, res: Response) => {
+app.post('/api/model-key/reset', requireEducatorAuth, (req: Request, res: Response) => {
   const target = req.body?.target || 'edexcel';
   if (target === 'bidmas') {
     currentModelAnswerKey = {
@@ -2402,7 +2033,7 @@ STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
 }
 
 // Educator Direct Homework Grading Draft Endpoint (teacher-only in UI)
-app.post('/api/homework/grade', async (req: Request, res: Response) => {
+app.post('/api/homework/grade', requireEducatorAuth, async (req: Request, res: Response) => {
   try {
     const result = await runHomeworkCorrectionDraft(req.body || {});
     return res.json({
@@ -3351,6 +2982,9 @@ app.get('/api/enrollments', (req: Request, res: Response) => {
       enrollment: state.enrollments[studentId] || null,
     });
   }
+  if (!isValidEducatorToken(req.header('X-Educator-Token'))) {
+    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  }
   const enrollments = Object.values(state.enrollments).sort((a, b) =>
     b.requestedAt.localeCompare(a.requestedAt)
   );
@@ -3382,7 +3016,7 @@ app.post('/api/enrollments/request', (req: Request, res: Response) => {
 });
 
 // POST educator approves a student's course enrollment (or switches their course)
-app.post('/api/enrollments/:studentId/approve', (req: Request, res: Response) => {
+app.post('/api/enrollments/:studentId/approve', requireEducatorAuth, (req: Request, res: Response) => {
   const key = String(req.params.studentId);
   const { courseId, courseTitle, teacherNote, studentUsername, studentName } = req.body || {};
   const state = loadPortalState();
@@ -3409,7 +3043,7 @@ app.post('/api/enrollments/:studentId/approve', (req: Request, res: Response) =>
 });
 
 // POST educator declines a student's course request so student can choose another course
-app.post('/api/enrollments/:studentId/reject', (req: Request, res: Response) => {
+app.post('/api/enrollments/:studentId/reject', requireEducatorAuth, (req: Request, res: Response) => {
   const key = String(req.params.studentId);
   const { teacherNote } = req.body || {};
   const state = loadPortalState();
@@ -3535,6 +3169,9 @@ app.get('/api/submissions', (req: Request, res: Response) => {
   }
 
   if (role === 'teacher') {
+    if (!isValidEducatorToken(req.header('X-Educator-Token'))) {
+      return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+    }
     return res.json({ success: true, submissions: items });
   }
   return res.json({
@@ -3551,6 +3188,9 @@ app.get('/api/submissions/:id', (req: Request, res: Response) => {
     return res.status(404).json({ success: false, error: 'Submission not found.' });
   }
   const role = String(req.query.role || 'student');
+  if (role === 'teacher' && !isValidEducatorToken(req.header('X-Educator-Token'))) {
+    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  }
   const media = loadSubmissionMedia(sub.id);
   const payload = role === 'teacher' ? sub : sanitizeSubmissionForStudent(sub);
   return res.json({
@@ -3564,7 +3204,7 @@ app.get('/api/submissions/:id', (req: Request, res: Response) => {
 });
 
 // POST educator creates a clean zero-quota Manual Correction Sheet from the active Model Answer Key
-app.post('/api/submissions/:id/manual-draft', (req: Request, res: Response) => {
+app.post('/api/submissions/:id/manual-draft', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = state.submissions.findIndex((s) => s.id === req.params.id);
   if (idx === -1) {
@@ -3626,7 +3266,7 @@ app.post('/api/submissions/:id/manual-draft', (req: Request, res: Response) => {
 });
 
 // POST educator generates an internal correction draft for a student submission (educator-only)
-app.post('/api/submissions/:id/draft-grade', async (req: Request, res: Response) => {
+app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Request, res: Response) => {
   try {
     const state = loadPortalState();
     const idx = state.submissions.findIndex((s) => s.id === req.params.id);
@@ -3699,7 +3339,7 @@ app.post('/api/submissions/:id/draft-grade', async (req: Request, res: Response)
 });
 
 // POST educator approves, finalizes, publishes report to Student & Parent Portals, and triggers Resend Email Gateway
-app.post('/api/submissions/:id/publish', async (req: Request, res: Response) => {
+app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = state.submissions.findIndex((s) => s.id === req.params.id);
   if (idx === -1) {
@@ -3829,7 +3469,7 @@ app.post('/api/submissions/:id/publish', async (req: Request, res: Response) => 
 });
 
 // DELETE a submission (educator management)
-app.delete('/api/submissions/:id', (req: Request, res: Response) => {
+app.delete('/api/submissions/:id', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = state.submissions.findIndex((s) => s.id === req.params.id);
   if (idx === -1) {
@@ -3851,7 +3491,7 @@ app.get('/api/courses/:courseId/videos', (req: Request, res: Response) => {
   return res.json({ success: true, videos });
 });
 
-app.post('/api/courses/:courseId/videos', (req: Request, res: Response) => {
+app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, res: Response) => {
   const { title, duration = '15:00', youtubeUrl } = req.body || {};
   if (!title || !youtubeUrl) {
     return res.status(400).json({ success: false, error: 'title and youtubeUrl are required.' });
@@ -3873,7 +3513,7 @@ app.post('/api/courses/:courseId/videos', (req: Request, res: Response) => {
   return res.json({ success: true, video: item, videos: state.customVideos[courseId] });
 });
 
-app.delete('/api/courses/:courseId/videos/:videoId', (req: Request, res: Response) => {
+app.delete('/api/courses/:courseId/videos/:videoId', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customVideos?.[courseId] || [];
@@ -3920,7 +3560,7 @@ app.get('/api/courses/:courseId/materials', (req: Request, res: Response) => {
   return res.json({ success: true, materials });
 });
 
-app.post('/api/courses/:courseId/materials', (req: Request, res: Response) => {
+app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request, res: Response) => {
   try {
     ensureDataDirs();
     const {
@@ -4042,7 +3682,7 @@ app.post('/api/courses/:courseId/materials', (req: Request, res: Response) => {
   }
 });
 
-app.delete('/api/courses/:courseId/materials/:materialId', (req: Request, res: Response) => {
+app.delete('/api/courses/:courseId/materials/:materialId', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customMaterials?.[courseId] || [];
@@ -4064,7 +3704,7 @@ app.delete('/api/courses/:courseId/materials/:materialId', (req: Request, res: R
   return res.json({ success: true, materials: next });
 });
 
-app.patch('/api/courses/:courseId/materials/:materialId', (req: Request, res: Response) => {
+app.patch('/api/courses/:courseId/materials/:materialId', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customMaterials?.[courseId] || [];
@@ -4103,7 +3743,7 @@ app.get('/api/courses/:courseId/folders', (req: Request, res: Response) => {
   return res.json({ success: true, folders });
 });
 
-app.put('/api/courses/:courseId/folders', (req: Request, res: Response) => {
+app.put('/api/courses/:courseId/folders', requireEducatorAuth, (req: Request, res: Response) => {
   const { majorFolderId, subFolderId = null, name, hiddenForStudents } = req.body || {};
   const hasName = name !== undefined && String(name).trim().length > 0;
   const hasVisibility = typeof hiddenForStudents === 'boolean';
@@ -4171,7 +3811,7 @@ app.get('/api/quizzes', (req: Request, res: Response) => {
   return res.json({ success: true, quizzes });
 });
 
-app.post('/api/quizzes', (req: Request, res: Response) => {
+app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
   const { courseId, title, kind = 'quiz', gradingSystem = 'edexcel', instructions = '', questions = [] } = req.body || {};
   if (!courseId || !title || !Array.isArray(questions) || questions.length === 0) {
     return res.status(400).json({ success: false, error: 'courseId, title, and at least one question are required.' });
@@ -4279,8 +3919,8 @@ function verifyEducatorPassword(input: string): boolean {
   if (!candidate) return false;
   const accepted = [
     process.env.EDUCATOR_ADMIN_PIN,
-    'haitham2024',
-    'assistant2024',
+    process.env.TEACHER_PASSWORD || 'haitham2024',
+    process.env.ASSISTANT_PASSWORD || 'assistant2024',
   ].filter((x): x is string => Boolean(x && x.trim()));
   return accepted.some((secret) => {
     const a = Buffer.from(candidate);
@@ -4291,7 +3931,13 @@ function verifyEducatorPassword(input: string): boolean {
 
 function isValidEducatorToken(token: string | undefined): boolean {
   if (!token) return false;
-  if (token === 'local_dev_token' && process.env.NODE_ENV !== 'production') return true;
+  const isLocalOnly =
+    process.env.NODE_ENV !== 'production' &&
+    !process.env.RAILWAY_ENVIRONMENT &&
+    !process.env.RAILWAY_SERVICE_ID &&
+    !process.env.NETLIFY &&
+    !process.env.AWS_LAMBDA_FUNCTION_NAME;
+  if (token === 'local_dev_token' && isLocalOnly) return true;
   try {
     const decoded: any = jwt.verify(token, EDUCATOR_JWT_SECRET);
     return decoded?.role === 'educator';
@@ -4299,6 +3945,116 @@ function isValidEducatorToken(token: string | undefined): boolean {
     return false;
   }
 }
+
+function requireEducatorAuth(req: Request, res: Response, next: () => void) {
+  const token = String(req.header('X-Educator-Token') || '');
+  if (!isValidEducatorToken(token)) {
+    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  }
+  return next();
+}
+
+function resolveLinkedChildren(state: PortalState, user: DirectorySeatUser) {
+  const ids = Array.from(
+    new Set([
+      ...(Array.isArray(user.linkedStudentIds) ? user.linkedStudentIds : []),
+      ...(user.linkedStudentId ? [user.linkedStudentId] : []),
+    ])
+  );
+  return ids
+    .map((id) => (state.directoryUsers || []).find((u) => u.id === id))
+    .filter((u): u is DirectorySeatUser => Boolean(u))
+    .map((u) => ({
+      id: u.id,
+      fullName: u.fullName,
+      grade: u.grade,
+      section: u.section,
+    }));
+}
+
+function verifyStaffCredentials(username: string, password: string): {
+  id: number;
+  username: string;
+  fullName: string;
+  isAssistant?: boolean;
+} | null {
+  const u = username.trim().toLowerCase();
+  const p = password.trim();
+  const teacherPw = (process.env.TEACHER_PASSWORD || 'haitham2024').trim();
+  const assistantPw = (process.env.ASSISTANT_PASSWORD || 'assistant2024').trim();
+  const matches = (target: string) => {
+    const a = Buffer.from(p);
+    const b = Buffer.from(target);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+  if (u === 'teacher' && matches(teacherPw)) {
+    return { id: 0, username: 'teacher', fullName: 'Mr. Haitham' };
+  }
+  if (u === 'assistant' && matches(assistantPw)) {
+    return {
+      id: 2,
+      username: 'assistant',
+      fullName: 'Teaching Assistant (Homework Review)',
+      isAssistant: true,
+    };
+  }
+  return null;
+}
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const { domain = 'Mr.HaithamHusseinig', username = '', password = '' } = req.body || {};
+  const cleanDomain = String(domain || 'Mr.HaithamHusseinig').trim() || 'Mr.HaithamHusseinig';
+  const staff = verifyStaffCredentials(String(username), String(password));
+  if (staff) {
+    const educatorToken = jwt.sign(
+      { role: 'educator', username: staff.username },
+      EDUCATOR_JWT_SECRET,
+      { expiresIn: 7 * 24 * 3600 }
+    );
+    return res.json({
+      success: true,
+      educatorToken,
+      user: {
+        id: staff.id,
+        domain: cleanDomain,
+        username: staff.username,
+        fullName: staff.fullName,
+        role: 'teacher',
+        isAssistant: Boolean(staff.isAssistant),
+      },
+    });
+  }
+
+  const trimUser = String(username).trim().toLowerCase();
+  const trimPass = String(password).trim();
+  const trimDomain = cleanDomain.toLowerCase();
+  const state = loadPortalState();
+  const match = (state.directoryUsers || []).find(
+    (u) =>
+      u.username.toLowerCase() === trimUser &&
+      u.password === trimPass &&
+      (!u.domain || u.domain.toLowerCase() === trimDomain)
+  );
+  if (!match) {
+    return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
+  }
+  const { password: _omitted, ...safeUser } = match;
+  const linkedChildren = match.role === 'parent' ? resolveLinkedChildren(state, match) : undefined;
+  const educatorToken =
+    match.role === 'teacher'
+      ? jwt.sign({ role: 'educator', username: match.username }, EDUCATOR_JWT_SECRET, {
+          expiresIn: 7 * 24 * 3600,
+        })
+      : undefined;
+  return res.json({
+    success: true,
+    educatorToken,
+    user: {
+      ...safeUser,
+      ...(linkedChildren ? { linkedChildren } : {}),
+    },
+  });
+});
 
 app.post('/api/educator/auth', (req: Request, res: Response) => {
   const clientIp = String(req.ip || 'local');
@@ -4337,7 +4093,7 @@ app.get('/api/educator/verify', (req: Request, res: Response) => {
 });
 
 // RCIS Domain & Access Hub (3,500 seats)
-app.get('/api/directory/users', (_req: Request, res: Response) => {
+app.get('/api/directory/users', requireEducatorAuth, (_req: Request, res: Response) => {
   const state = loadPortalState();
   return res.json({
     success: true,
@@ -4349,7 +4105,7 @@ app.get('/api/directory/users', (_req: Request, res: Response) => {
   });
 });
 
-app.post('/api/directory/users', (req: Request, res: Response) => {
+app.post('/api/directory/users', requireEducatorAuth, (req: Request, res: Response) => {
   const { users = [] } = req.body || {};
   const list = Array.isArray(users) ? users : [req.body];
   const state = loadPortalState();
@@ -4428,7 +4184,7 @@ app.post('/api/directory/users', (req: Request, res: Response) => {
   return res.json({ success: true, addedCount: added.length, customUsers: state.directoryUsers });
 });
 
-app.put('/api/directory/users/:id', (req: Request, res: Response) => {
+app.put('/api/directory/users/:id', requireEducatorAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const state = loadPortalState();
   const idx = (state.directoryUsers || []).findIndex((u) => u.id === id);
@@ -4475,7 +4231,7 @@ app.put('/api/directory/users/:id', (req: Request, res: Response) => {
   return res.json({ success: true, user: updated, customUsers: state.directoryUsers });
 });
 
-app.patch('/api/directory/users/batch', (req: Request, res: Response) => {
+app.patch('/api/directory/users/batch', requireEducatorAuth, (req: Request, res: Response) => {
   const { ids = [], status, attendanceMode, grade, section, courseId, emailsById } = req.body || {};
   const idSet = new Set((Array.isArray(ids) ? ids : []).map((n: any) => Number(n)));
   if (idSet.size === 0) {
@@ -4501,7 +4257,7 @@ app.patch('/api/directory/users/batch', (req: Request, res: Response) => {
   return res.json({ success: true, updatedCount, customUsers: state.directoryUsers });
 });
 
-app.post('/api/directory/users/batch-delete', (req: Request, res: Response) => {
+app.post('/api/directory/users/batch-delete', requireEducatorAuth, (req: Request, res: Response) => {
   const { ids = [] } = req.body || {};
   const idSet = new Set((Array.isArray(ids) ? ids : []).map((n: any) => Number(n)));
   const state = loadPortalState();
@@ -4512,7 +4268,7 @@ app.post('/api/directory/users/batch-delete', (req: Request, res: Response) => {
   return res.json({ success: true, deletedCount, customUsers: state.directoryUsers });
 });
 
-app.delete('/api/directory/users/:id', (req: Request, res: Response) => {
+app.delete('/api/directory/users/:id', requireEducatorAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const state = loadPortalState();
   const before = (state.directoryUsers || []).length;
@@ -4524,7 +4280,7 @@ app.delete('/api/directory/users/:id', (req: Request, res: Response) => {
   return res.json({ success: true, customUsers: state.directoryUsers });
 });
 
-app.post('/api/submissions/restore-backup', (req: Request, res: Response) => {
+app.post('/api/submissions/restore-backup', requireEducatorAuth, (req: Request, res: Response) => {
   const incoming = Array.isArray(req.body?.submissions) ? req.body.submissions : [];
   if (incoming.length === 0) {
     return res.status(400).json({ success: false, error: 'No submission records found in backup payload.' });
@@ -4562,10 +4318,18 @@ app.post('/api/directory/login', (req: Request, res: Response) => {
   if (!match) {
     return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
   }
-  return res.json({ success: true, user: match });
+  const { password: _omitted, ...safeUser } = match;
+  const linkedChildren = match.role === 'parent' ? resolveLinkedChildren(state, match) : undefined;
+  return res.json({
+    success: true,
+    user: {
+      ...safeUser,
+      ...(linkedChildren ? { linkedChildren } : {}),
+    },
+  });
 });
 
-app.post('/api/directory/parent-email', (req: Request, res: Response) => {
+app.post('/api/directory/parent-email', requireEducatorAuth, (req: Request, res: Response) => {
   const { studentId, parentEmail } = req.body || {};
   if (!studentId || !parentEmail) {
     return res.status(400).json({ success: false, error: 'studentId and parentEmail are required.' });
@@ -4581,6 +4345,9 @@ app.post('/api/directory/parent-email', (req: Request, res: Response) => {
 app.get('/api/outbox', (req: Request, res: Response) => {
   const state = loadPortalState();
   const studentId = req.query.studentId ? Number(req.query.studentId) : null;
+  if ((studentId === null || isNaN(studentId)) && !isValidEducatorToken(req.header('X-Educator-Token'))) {
+    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  }
   let items = state.outbox || [];
   if (studentId !== null && !isNaN(studentId)) {
     items = items.filter((m) => m.studentId === studentId);
@@ -4592,7 +4359,7 @@ app.get('/api/outbox', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/outbox/:id/send', async (req: Request, res: Response) => {
+app.post('/api/outbox/:id/send', requireEducatorAuth, async (req: Request, res: Response) => {
   const state = loadPortalState();
   const mail = (state.outbox || []).find((m) => m.id === req.params.id);
   if (!mail) {
@@ -4711,7 +4478,7 @@ app.get('/api/assignments', (req: Request, res: Response) => {
   return res.json({ success: true, assignments: safeItems });
 });
 
-app.post('/api/assignments', async (req: Request, res: Response) => {
+app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Response) => {
   try {
     ensureDataDirs();
     const {
@@ -4874,7 +4641,7 @@ app.post('/api/assignments', async (req: Request, res: Response) => {
   }
 });
 
-app.delete('/api/assignments/:id', (req: Request, res: Response) => {
+app.delete('/api/assignments/:id', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = (state.assignments || []).findIndex((a) => a.id === req.params.id);
   if (idx === -1) {

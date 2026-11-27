@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { COURSES, CourseEnrollment } from '../../educato/courses';
 import { apiUrl } from '../../utils/apiBase';
+import { educatorAuthHeaders } from '../../utils/educatorApi';
 import {
   loadEducatorData,
   upsertDirectoryUsers,
@@ -145,6 +146,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [pendingDeleteStudent, setPendingDeleteStudent] = useState<DirectorySeatUser | null>(null);
   const [bulkStatusVal, setBulkStatusVal] = useState<DirectoryEnrollmentStatus>('active');
   const [bulkModeVal, setBulkModeVal] = useState<DirectoryAttendanceMode>('on_campus');
   const [bulkGradeVal, setBulkGradeVal] = useState('');
@@ -329,7 +331,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
         const courseObj = COURSES.find((c) => c.id === fCourseId);
         await fetch(apiUrl(`/api/enrollments/${targetId}/approve`), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: educatorAuthHeaders(),
           body: JSON.stringify({
             courseId: fCourseId,
             courseTitle: courseObj?.name || fCourseId,
@@ -351,14 +353,10 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
     }
   };
 
-  const handleDeleteSingleStudent = async (s: DirectorySeatUser) => {
-    if (
-      !window.confirm(
-        `Delete student "${s.fullName}" (${s.username}) from the active roster? Historical homework reports remain preserved.`
-      )
-    ) {
-      return;
-    }
+  const handleDeleteSingleStudent = async () => {
+    if (!pendingDeleteStudent) return;
+    const s = pendingDeleteStudent;
+    setPendingDeleteStudent(null);
     const res = await deleteDirectoryUser(s.id);
     if (res.success) {
       if (drawerStudent?.id === s.id) setDrawerStudent(null);
@@ -447,7 +445,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
           .map((s) =>
             fetch(apiUrl(`/api/enrollments/${s.id}/approve`), {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: educatorAuthHeaders(),
               body: JSON.stringify({
                 courseId: bulkCourseVal,
                 courseTitle: courseObj?.name || bulkCourseVal,
@@ -970,7 +968,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteSingleStudent(s)}
+                          onClick={() => setPendingDeleteStudent(s)}
                           className="p-1 text-slate-400 hover:text-red-600"
                           title="Delete"
                         >
@@ -1045,7 +1043,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteSingleStudent(s)}
+                        onClick={() => setPendingDeleteStudent(s)}
                         className="p-1.5 rounded-lg border border-[#E5E7EB] text-red-600 hover:bg-red-50"
                         title="Delete student"
                       >
@@ -1125,7 +1123,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleDeleteSingleStudent(drawerStudent)}
+                onClick={() => setPendingDeleteStudent(drawerStudent)}
                 className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold"
               >
                 Delete
@@ -1444,6 +1442,42 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
                 className="px-4 py-2 rounded-xl bg-[#1B365D] hover:bg-[#13294B] text-white text-xs font-bold disabled:opacity-50"
               >
                 {importing ? 'Importing...' : `Confirm Import (${importPreviewRows.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Single Student Delete Confirmation Modal */}
+      {pendingDeleteStudent && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingDeleteStudent(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-[#E5E7EB] max-w-md w-full p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="math-serif text-base font-bold text-[#13294B]">
+              Delete {pendingDeleteStudent.fullName}?
+            </h3>
+            <p className="text-xs text-slate-600">
+              Remove student <strong>{pendingDeleteStudent.fullName}</strong> ({pendingDeleteStudent.username}) from the active roster? Historical homework submissions and reports remain preserved.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteStudent(null)}
+                className="px-4 py-2 rounded-xl border border-[#E5E7EB] text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSingleStudent}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              >
+                Delete Student
               </button>
             </div>
           </div>
