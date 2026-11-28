@@ -87,7 +87,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } catch {}
         return { success: true };
       }
-      return { success: false, error: data?.error || 'Invalid domain, username, or password' };
+      if (res.status === 401) {
+        return { success: false, error: data?.error || 'Invalid domain, username, or password' };
+      }
+      return {
+        success: false,
+        error:
+          data?.error ||
+          `Sign-in service unavailable (HTTP ${res.status}). Check that the backend server is updated and running.`,
+      };
     } catch {
       return { success: false, error: 'Unable to reach server for sign-in' };
     }
