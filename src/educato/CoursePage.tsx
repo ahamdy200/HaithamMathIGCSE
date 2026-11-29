@@ -8,7 +8,8 @@ const StudentHomeworkPortal = lazy(() =>
   import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
 );
 import { apiUrl } from '../utils/apiBase';
-import { educatorAuthHeaders } from '../utils/educatorApi';
+import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
+import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
 import type { GradingSystem, QuizDefinition, CourseMajorFolder } from '../types';
 
 type CourseTab = 'videos' | 'materials' | 'quizzes' | 'homework';
@@ -111,11 +112,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const loadCourseExtensions = useCallback(async () => {
     try {
       const roleParam = encodeURIComponent(user?.role || 'student');
+      const headers = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
       const [vRes, qRes, mRes, fRes] = await Promise.all([
-        fetch(apiUrl(`/api/courses/${course.id}/videos`)),
-        fetch(apiUrl(`/api/quizzes?courseId=${course.id}`)),
-        fetch(apiUrl(`/api/courses/${course.id}/materials?role=${roleParam}`)),
-        fetch(apiUrl(`/api/courses/${course.id}/folders?role=${roleParam}`)),
+        fetch(apiUrl(`/api/courses/${course.id}/videos`), { headers }),
+        fetch(apiUrl(`/api/quizzes?courseId=${course.id}`), { headers }),
+        fetch(apiUrl(`/api/courses/${course.id}/materials?role=${roleParam}`), { headers }),
+        fetch(apiUrl(`/api/courses/${course.id}/folders?role=${roleParam}`), { headers }),
       ]);
       if (vRes.ok) {
         const vData = await vRes.json();
@@ -178,49 +180,63 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const handleAddYouTubeVideo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newVidTitle.trim() || !newVidUrl.trim()) return;
-    const res = await fetch(apiUrl(`/api/courses/${course.id}/videos`), {
-      method: 'POST',
-      headers: educatorAuthHeaders(),
-      body: JSON.stringify({
-        title: newVidTitle.trim(),
-        youtubeUrl: newVidUrl.trim(),
-        duration: newVidDuration.trim() || '20:00',
-      }),
-    });
-    if (res.ok) {
-      setNewVidTitle('');
-      setNewVidUrl('');
-      await loadCourseExtensions();
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/videos`), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          title: newVidTitle.trim(),
+          youtubeUrl: newVidUrl.trim(),
+          duration: newVidDuration.trim() || '20:00',
+        }),
+      });
+      if (res.ok) {
+        setNewVidTitle('');
+        setNewVidUrl('');
+        await loadCourseExtensions();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not add YouTube video link.');
+      }
+    } catch {
+      setQuizNotice('Network error adding video link.');
     }
   };
 
   const handleCreateQuizOrEssay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newQuizTitle.trim() || !newQuizPrompt.trim()) return;
-    const res = await fetch(apiUrl('/api/quizzes'), {
-      method: 'POST',
-      headers: educatorAuthHeaders(),
-      body: JSON.stringify({
-        courseId: course.id,
-        title: newQuizTitle.trim(),
-        kind: newQuizKind,
-        gradingSystem: newQuizSystem,
-        questions: [
-          {
-            id: `q_${Date.now()}`,
-            type: 'short',
-            prompt: newQuizPrompt.trim(),
-            correctAnswer: newQuizExpected.trim() || undefined,
-            marks: Number(newQuizMarks) || 5,
-          },
-        ],
-      }),
-    });
-    if (res.ok) {
-      setNewQuizTitle('');
-      setNewQuizPrompt('');
-      setNewQuizExpected('');
-      await loadCourseExtensions();
+    try {
+      const res = await fetch(apiUrl('/api/quizzes'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          courseId: course.id,
+          title: newQuizTitle.trim(),
+          kind: newQuizKind,
+          gradingSystem: newQuizSystem,
+          questions: [
+            {
+              id: `q_${Date.now()}`,
+              type: 'short',
+              prompt: newQuizPrompt.trim(),
+              correctAnswer: newQuizExpected.trim() || undefined,
+              marks: Number(newQuizMarks) || 5,
+            },
+          ],
+        }),
+      });
+      if (res.ok) {
+        setNewQuizTitle('');
+        setNewQuizPrompt('');
+        setNewQuizExpected('');
+        await loadCourseExtensions();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not create quiz/essay.');
+      }
+    } catch {
+      setQuizNotice('Network error creating quiz/essay.');
     }
   };
 
@@ -232,7 +248,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     try {
       const res = await fetch(apiUrl('/api/assessments/submit'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: portalAuthHeaders(),
         body: JSON.stringify({
           studentId: user.id,
           studentUsername: user.username,
@@ -253,7 +269,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         );
         setQuizAnswers({});
         setSelectedQuiz(null);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not submit assessment. Please try again.');
       }
+    } catch {
+      setQuizNotice('Network error while submitting assessment. Please try again.');
     } finally {
       setQuizSubmitting(false);
     }
@@ -262,6 +283,11 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const handleSelectCourseMaterialFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setQuizNotice('File exceeds the 25 MB limit. Please upload a smaller PDF or document.');
+      e.target.value = '';
+      return;
+    }
     setNewMatFile(file);
     if (!newMatTitle.trim()) setNewMatTitle(file.name.replace(/\.[^.]+$/, ''));
     const reader = new FileReader();
@@ -303,7 +329,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         setNewMatIsA3(false);
         setNewMatHidden(false);
         await loadCourseExtensions();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not upload course material.');
       }
+    } catch {
+      setQuizNotice('Network error uploading course material.');
     } finally {
       setUploadingMat(false);
     }
@@ -312,6 +343,11 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const handleSelectInlineMaterialFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setQuizNotice('File exceeds the 25 MB limit. Please upload a smaller PDF or document.');
+      e.target.value = '';
+      return;
+    }
     setInlineMatFile(file);
     if (!inlineMatTitle.trim()) setInlineMatTitle(file.name.replace(/\.[^.]+$/, ''));
     const reader = new FileReader();
@@ -353,7 +389,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         setInlineMatHidden(false);
         setInlineUploadTarget(null);
         await loadCourseExtensions();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not upload sub-folder file.');
       }
+    } catch {
+      setQuizNotice('Network error while uploading sub-folder file.');
     } finally {
       setUploadingInline(false);
     }
@@ -370,9 +411,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         const data = await res.json();
         if (Array.isArray(data?.materials)) setCustomMaterials(data.materials);
         else await loadCourseExtensions();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not update material visibility.');
       }
     } catch {
-      // ignore transient error
+      setQuizNotice('Network error while updating visibility.');
     }
   };
 
@@ -395,7 +439,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         if (Array.isArray(data?.folders)) setCourseFolders(data.folders);
         setRenamingFolderTarget(null);
         setRenameDraftText('');
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not rename folder.');
       }
+    } catch {
+      setQuizNotice('Network error while renaming folder.');
     } finally {
       setSavingRename(false);
     }
@@ -419,9 +468,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.folders)) setCourseFolders(data.folders);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not toggle folder visibility.');
       }
     } catch {
-      // ignore transient error
+      setQuizNotice('Network error while toggling folder visibility.');
     }
   };
 
@@ -1309,15 +1361,25 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                                                     )}
                                                   </button>
                                                 )}
-                                                {mat.url && mat.url !== '#' ? (
-                                                  <a
-                                                    href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : mat.url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
-                                                  >
-                                                    Open PDF / Link
-                                                  </a>
+                                                {mat.url && mat.url !== '#' && sanitizeSafeHref(mat.url) ? (
+                                                  mat.url.startsWith('/api/') && matHidden ? (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void openEducatorProtectedUrl(mat.url).catch(() => {})}
+                                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
+                                                    >
+                                                      Open Protected PDF
+                                                    </button>
+                                                  ) : (
+                                                    <a
+                                                      href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : sanitizeSafeHref(mat.url) || '#'}
+                                                      target="_blank"
+                                                      rel="noopener noreferrer"
+                                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
+                                                    >
+                                                      Open PDF / Link
+                                                    </a>
+                                                  )
                                                 ) : (
                                                   <span className="px-2 py-1 text-[10px] font-medium text-gray-400 bg-[#f7f9fc] rounded-lg">
                                                     Template Item
@@ -1562,15 +1624,25 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                           )}
                         </button>
                       )}
-                      {mat.url && mat.url !== '#' ? (
-                        <a
-                          href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : mat.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3.5 py-2 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition"
-                        >
-                          Open PDF / Link
-                        </a>
+                      {mat.url && mat.url !== '#' && sanitizeSafeHref(mat.url) ? (
+                        mat.url.startsWith('/api/') && (mat.hiddenForStudents || mat.teacherOnly) ? (
+                          <button
+                            type="button"
+                            onClick={() => void openEducatorProtectedUrl(mat.url).catch(() => {})}
+                            className="px-3.5 py-2 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition"
+                          >
+                            Open Protected PDF
+                          </button>
+                        ) : (
+                          <a
+                            href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : sanitizeSafeHref(mat.url) || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3.5 py-2 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition"
+                          >
+                            Open PDF / Link
+                          </a>
+                        )
                       ) : (
                         <span className="px-2.5 py-1 text-[11px] font-medium text-gray-400 bg-[#f7f9fc] rounded-lg">
                           Template Item

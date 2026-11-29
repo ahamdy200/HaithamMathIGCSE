@@ -5,6 +5,7 @@ import { COURSES, Course, CourseEnrollment } from './courses';
 import { STUDENTS, RCIS_CAPACITY } from './students';
 import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
+import { portalAuthHeaders } from '../utils/portalAuth';
 import type { DirectorySeatUser, HomeworkAssignmentRecord, PortalNotification } from '../types';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 
@@ -114,7 +115,9 @@ export function DashboardPage({
     if (!isParent || !user?.linkedStudentId) return;
     setParentLoading(true);
     try {
-      const res = await fetch(apiUrl(`/api/stats?role=parent&studentId=${user.linkedStudentId}`));
+      const res = await fetch(apiUrl(`/api/stats?role=parent&studentId=${user.linkedStudentId}`), {
+        headers: portalAuthHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         setParentStats(data?.stats || null);
@@ -130,14 +133,20 @@ export function DashboardPage({
     loadTeacherData();
     loadParentData();
     if (!isTeacher) return;
-    const timer = setInterval(loadTeacherData, 8000);
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        loadTeacherData();
+      }
+    }, 10000);
     return () => clearInterval(timer);
   }, [loadTeacherData, loadParentData, isTeacher]);
 
   useEffect(() => {
     if (isTeacher || enrollment?.status !== 'approved' || !enrollment.courseId) return;
     const fetchAssignments = () => {
-      fetch(apiUrl(`/api/assignments?courseId=${encodeURIComponent(enrollment.courseId)}`))
+      fetch(apiUrl(`/api/assignments?courseId=${encodeURIComponent(enrollment.courseId)}`), {
+        headers: portalAuthHeaders(),
+      })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (Array.isArray(d?.assignments)) setGroupAssignments(d.assignments);
@@ -145,7 +154,11 @@ export function DashboardPage({
         .catch(() => {});
     };
     fetchAssignments();
-    const timer = setInterval(fetchAssignments, 8000);
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        fetchAssignments();
+      }
+    }, 10000);
     return () => clearInterval(timer);
   }, [isTeacher, enrollment?.status, enrollment?.courseId]);
 
@@ -166,7 +179,7 @@ export function DashboardPage({
     try {
       const res = await fetch(apiUrl('/api/enrollments/request'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: portalAuthHeaders(),
         body: JSON.stringify({
           studentId: user.id,
           studentUsername: user.username,

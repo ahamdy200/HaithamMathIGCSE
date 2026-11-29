@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { ModelAnswerKeyData } from '../data/modelAnswerKey';
 import { apiUrl } from '../utils/apiBase';
-import { educatorAuthHeaders } from '../utils/educatorApi';
+import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 
 export const TeacherModelKeyViewer: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState(false);
@@ -151,15 +151,32 @@ Put one pair of brackets in each statement to make it correct:
             </button>
           )}
 
-          <a
-            href={activeKey?.pdfUrl || "/assets/model-keys/pearson-edexcel-igcse-monthly-exam-1-model-answers.pdf"}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#163252] hover:bg-[#214266] text-white text-xs font-semibold shadow transition"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Open PDF File</span>
-          </a>
+          {activeKey?.pdfUrl?.startsWith('/api/') ? (
+            <button
+              type="button"
+              onClick={() => void openEducatorProtectedUrl(activeKey.pdfUrl!).catch(() => {})}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#163252] hover:bg-[#214266] text-white text-xs font-semibold shadow transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Open PDF File</span>
+            </button>
+          ) : (
+            <a
+              href={
+                activeKey?.pdfUrl
+                  ? activeKey.pdfUrl.startsWith('/assets/')
+                    ? `${import.meta.env.BASE_URL}${activeKey.pdfUrl.replace(/^\/+/, '')}`
+                    : activeKey.pdfUrl
+                  : `${import.meta.env.BASE_URL}assets/model-keys/pearson-edexcel-igcse-monthly-exam-1-model-answers.pdf`
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#163252] hover:bg-[#214266] text-white text-xs font-semibold shadow transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Open PDF File</span>
+            </a>
+          )}
         </div>
       </div>
 

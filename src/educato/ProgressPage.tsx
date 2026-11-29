@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { Course, CourseEnrollment } from './courses';
 import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
+import { portalAuthHeaders } from '../utils/portalAuth';
 import type { OutboxEmailRecord } from '../types';
 
 interface ProgressPageProps {
@@ -39,7 +40,8 @@ export function ProgressPage({
       ? apiUrl('/api/stats?role=teacher')
       : apiUrl(`/api/stats?role=${user.role}&studentId=${targetStudentId}`);
     try {
-      const sRes = await fetch(statsUrl);
+      const authHeaders = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
+      const sRes = await fetch(statsUrl, { headers: authHeaders });
       if (sRes.ok) {
         const sData = await sRes.json();
         setStats(sData?.stats || null);
@@ -48,7 +50,7 @@ export function ProgressPage({
         const oUrl = isTeacher
           ? apiUrl('/api/outbox')
           : apiUrl(`/api/outbox?studentId=${targetStudentId}`);
-        const oRes = await fetch(oUrl, isTeacher ? { headers: educatorAuthHeaders() } : undefined);
+        const oRes = await fetch(oUrl, { headers: authHeaders });
         if (oRes.ok) {
           const oData = await oRes.json();
           setOutbox(Array.isArray(oData?.outbox) ? oData.outbox : []);
@@ -307,9 +309,11 @@ export function ProgressPage({
                     </div>
                   </div>
                   {previewMail?.id === mail.id && (
-                    <div
-                      className="mt-2 bg-white rounded-xl border border-gray-200 p-4 overflow-auto max-h-96"
-                      dangerouslySetInnerHTML={{ __html: mail.html }}
+                    <iframe
+                      title={mail.subject || 'Parent Email Preview'}
+                      srcDoc={mail.html}
+                      sandbox=""
+                      className="mt-2 w-full h-96 bg-white rounded-xl border border-gray-200"
                     />
                   )}
                 </div>

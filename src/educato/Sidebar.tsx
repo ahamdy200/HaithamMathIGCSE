@@ -14,6 +14,8 @@ interface SidebarProps {
   onSelectView: (view: string) => void;
   collapsed: boolean;
   onToggle: () => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 export function Sidebar({
@@ -26,6 +28,8 @@ export function Sidebar({
   onSelectView,
   collapsed,
   onToggle,
+  mobileOpen = false,
+  onCloseMobile,
 }: SidebarProps) {
   const { user, logout } = useAuth();
   const isTeacher = user?.role === 'teacher';
@@ -45,11 +49,21 @@ export function Sidebar({
     : [];
 
   return (
-    <aside
-      className={`bg-white border-r border-gray-200 flex flex-col transition-all duration-300 ${
-        collapsed ? 'w-[68px]' : 'w-64'
-      } h-screen fixed left-0 top-0 z-30`}
-    >
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-30 md:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`bg-white border-r border-gray-200 flex flex-col transition-all duration-300 ${
+          collapsed ? 'w-64 md:w-[68px]' : 'w-64'
+        } h-screen fixed left-0 top-0 z-40 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
       {/* Header */}
       <div className="p-4 border-b border-gray-100 flex items-center justify-between">
         {!collapsed && (
@@ -239,6 +253,7 @@ export function Sidebar({
           {!collapsed && 'Sign Out'}
         </button>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

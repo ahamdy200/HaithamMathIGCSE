@@ -1,17 +1,22 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Bell } from 'lucide-react';
+import { Bell, Menu } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { DashboardPage } from './DashboardPage';
-import { CoursePage } from './CoursePage';
-import { ProgressPage } from './ProgressPage';
 import { COURSES, CourseEnrollment } from './courses';
 import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { AdminPinModal, hasEducatorSession, clearEducatorSession } from '../components/Auth/AdminPinModal';
-import { verifyEducatorSessionServer } from '../utils/educatorApi';
+import { verifyEducatorSessionServer, educatorAuthHeaders } from '../utils/educatorApi';
+import { portalAuthHeaders } from '../utils/portalAuth';
 import { apiUrl } from '../utils/apiBase';
 import type { PortalNotification } from '../types';
 
+const CoursePage = lazy(() =>
+  import('./CoursePage').then((m) => ({ default: m.CoursePage }))
+);
+const ProgressPage = lazy(() =>
+  import('./ProgressPage').then((m) => ({ default: m.ProgressPage }))
+);
 const StudentHomeworkPortal = lazy(() =>
   import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
 );
@@ -30,6 +35,7 @@ export function Layout() {
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [enrollment, setEnrollment] = useState<CourseEnrollment | null>(null);
   const [enrollmentLoading, setEnrollmentLoading] = useState<boolean>(
@@ -75,7 +81,9 @@ export function Layout() {
     }
     setEnrollmentLoading(true);
     try {
-      const res = await fetch(apiUrl(`/api/enrollments?studentId=${targetStudentId}`));
+      const res = await fetch(apiUrl(`/api/enrollments?studentId=${targetStudentId}`), {
+        headers: portalAuthHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         const found: CourseEnrollment | null = data?.enrollment || null;
@@ -103,7 +111,8 @@ export function Layout() {
       const courseParam = enrollment?.courseId ? `&courseId=${encodeURIComponent(enrollment.courseId)}` : '';
       const studentParam = targetStudentId ? `&studentId=${targetStudentId}` : '';
       const res = await fetch(
-        apiUrl(`/api/notifications?role=${encodeURIComponent(user.role)}${courseParam}${studentParam}`)
+        apiUrl(`/api/notifications?role=${encodeURIComponent(user.role)}${courseParam}${studentParam}`),
+        { headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders() }
       );
       if (res.ok) {
         const data = await res.json();
@@ -116,7 +125,11 @@ export function Layout() {
 
   useEffect(() => {
     loadNotifications();
-    const timer = setInterval(loadNotifications, 6000);
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        loadNotifications();
+      }
+    }, 8000);
     return () => clearInterval(timer);
   }, [loadNotifications]);
 
@@ -124,7 +137,7 @@ export function Layout() {
     if (!user) return;
     await fetch(apiUrl(`/api/notifications/${notifId}/read`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: portalAuthHeaders(),
       body: JSON.stringify({ userId: user.id }),
     }).catch(() => {});
     await loadNotifications();
@@ -165,6 +178,7 @@ export function Layout() {
       setActiveLessonTopic('');
     }
     setActiveView(view);
+    setMobileMenuOpen(false);
   };
 
   return (
@@ -175,12 +189,21 @@ export function Layout() {
         visibleCourses={visibleCourses}
         isApprovedStudent={isApprovedStudent}
         unreadNotificationCount={unreadCount}
-        onSelectCourse={setActiveCourseId}
+        onSelectCourse={(cid) => {
+          setActiveCourseId(cid);
+          setMobileMenuOpen(false);
+        }}
         onSelectView={handleSelectView}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
-      <main className={`relative min-h-screen transition-all duration-300 ${sidebarCollapsed ? 'ml-[68px]' : 'ml-64'}`}>
+      <main
+        className={`relative min-h-screen transition-all duration-300 ml-0 ${
+          sidebarCollapsed ? 'md:ml-[68px]' : 'md:ml-64'
+        }`}
+      >
         {/* Large 30% Transparent Dynamic Math Shape Watermark (updates per chosen course/lesson) */}
         <div className="fixed bottom-2 right-4 w-[480px] sm:w-[660px] h-[300px] sm:h-[400px] pointer-events-none z-0 overflow-hidden">
           <LessonSketchSvg
@@ -200,8 +223,17 @@ export function Layout() {
           />
         </div>
 
-        {/* Top Child Switcher (Multi-child Parents) + Notification Header */}
-        <div className="relative z-20 px-6 lg:px-8 pt-4 flex items-center justify-end gap-2">
+        {/* Top Mobile Drawer Trigger + Child Switcher + Notification Header */}
+        <div className="relative z-20 px-4 sm:px-6 lg:px-8 pt-4 flex items-center justify-between md:justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open navigation menu"
+            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#13294B] shadow-2xs"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <div className="flex items-center gap-2">
           {isParent && parentChildIds.length > 1 && (
             <select
               value={targetStudentId || ''}
@@ -305,6 +337,7 @@ export function Layout() {
                 </div>
               </div>
             )}
+          </div>
           </div>
         </div>
 

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { DOMAINS } from './students';
 import { apiUrl } from '../utils/apiBase';
 import { setEducatorApiToken, clearEducatorApiToken } from '../utils/educatorApi';
+import { getPortalToken, setPortalToken, clearPortalToken } from '../utils/portalAuth';
 
 export interface LinkedChildSummary {
   id: number;
@@ -43,7 +44,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.removeItem('educato_user');
       const saved = sessionStorage.getItem('educato_user');
-      if (saved) setUser(JSON.parse(saved));
+      const token = getPortalToken();
+      if (saved && token) {
+        setUser(JSON.parse(saved));
+      } else if (saved && !token) {
+        sessionStorage.removeItem('educato_user');
+      }
     } catch {}
     setIsLoading(false);
   }, []);
@@ -78,6 +84,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           linkedChildren: Array.isArray(u.linkedChildren) ? u.linkedChildren : undefined,
           parentEmail: u.parentEmail,
         };
+        if (data.portalToken) {
+          setPortalToken(String(data.portalToken));
+        }
         if (data.educatorToken && authUser.role === 'teacher') {
           setEducatorApiToken(String(data.educatorToken), false);
         }
@@ -104,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = () => {
     setUser(null);
     clearEducatorApiToken();
+    clearPortalToken();
     try {
       sessionStorage.removeItem('educato_user');
       localStorage.removeItem('educato_user');

@@ -1,5 +1,6 @@
 import { apiUrl } from './apiBase';
 import { readStored, writeStored, removeStored } from './safeStorage';
+import { getPortalToken } from './portalAuth';
 
 const EDUCATOR_TOKEN_KEY = 'igcse_educator_api_token';
 const EDUCATOR_SESSION_KEY = 'igcse_educator_session';
@@ -40,8 +41,10 @@ export function clearEducatorApiToken(): void {
 
 export function educatorAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = getEducatorApiToken();
+  const portalToken = getPortalToken();
   return {
     'Content-Type': 'application/json',
+    ...(portalToken ? { Authorization: `Bearer ${portalToken}` } : {}),
     ...(token ? { 'X-Educator-Token': token } : {}),
     ...extra,
   };
@@ -74,6 +77,7 @@ export async function verifyEducatorSessionServer(): Promise<boolean> {
   try {
     const res = await fetch(apiUrl('/api/educator/verify'), {
       headers: { 'X-Educator-Token': token },
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
     });
     if (!res.ok) {
       clearEducatorApiToken();
@@ -83,4 +87,27 @@ export async function verifyEducatorSessionServer(): Promise<boolean> {
   } catch {
     return Boolean(token);
   }
+}
+
+export async function openEducatorProtectedUrl(rawUrl: string): Promise<void> {
+  const url = rawUrl.startsWith('/api/') ? apiUrl(rawUrl) : rawUrl;
+  const headers: Record<string, string> = {};
+  const token = getEducatorApiToken();
+  const portalToken = getPortalToken();
+  if (token) headers['X-Educator-Token'] = token;
+  if (portalToken) headers['Authorization'] = `Bearer ${portalToken}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    throw new Error(`Could not load protected file (${res.status}).`);
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const win = window.open(objectUrl, '_blank', 'noopener,noreferrer');
+  if (!win) {
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = rawUrl.split('/').pop() || 'document.pdf';
+    a.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }

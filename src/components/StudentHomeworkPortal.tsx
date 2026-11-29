@@ -39,7 +39,8 @@ import {
 import { COURSES } from '../educato/courses';
 import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
 import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
-import { educatorAuthHeaders } from '../utils/educatorApi';
+import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
+import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
 import {
   renderPdfPagesToImages,
   loadImageForGrading,
@@ -641,7 +642,9 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       const url = isTeacher
         ? apiUrl('/api/assignments')
         : apiUrl(`/api/assignments?courseId=${encodeURIComponent(courseId)}`);
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         const list: HomeworkAssignmentRecord[] = Array.isArray(data?.assignments) ? data.assignments : [];
@@ -665,7 +668,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       const roleParam = encodeURIComponent(userRole || 'student');
       const courseParam = !isTeacher && courseId ? `&courseId=${encodeURIComponent(courseId)}` : '';
       const studentParam = !isTeacher && studentId ? `&studentId=${studentId}` : '';
-      const res = await fetch(apiUrl(`/api/notifications?role=${roleParam}${courseParam}${studentParam}`));
+      const res = await fetch(
+        apiUrl(`/api/notifications?role=${roleParam}${courseParam}${studentParam}`),
+        { headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders() }
+      );
       if (res.ok) {
         const data = await res.json();
         const items: PortalNotification[] = Array.isArray(data?.notifications) ? data.notifications : [];
@@ -695,7 +701,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     );
     await fetch(apiUrl(`/api/notifications/${notifId}/read`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: portalAuthHeaders(),
       body: JSON.stringify({ userId: effectiveViewerUserId }),
     }).catch(() => {});
     onNotificationsUpdated?.();
@@ -715,7 +721,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       unread.map((n) =>
         fetch(apiUrl(`/api/notifications/${n.id}/read`), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: portalAuthHeaders(),
           body: JSON.stringify({ userId: effectiveViewerUserId }),
         }).catch(() => {})
       )
@@ -814,7 +820,9 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           : isParent
           ? apiUrl(`/api/submissions?role=parent&studentId=${studentId}`)
           : apiUrl(`/api/submissions?role=student&studentId=${studentId}&courseId=${encodeURIComponent(courseId)}`);
-        const res = await fetch(url, isTeacher ? { headers: educatorAuthHeaders() } : undefined);
+        const res = await fetch(url, {
+          headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders(),
+        });
         if (res.ok) {
           const data = await res.json();
           const list: StoredSubmission[] = Array.isArray(data?.submissions) ? data.submissions : [];
@@ -864,13 +872,14 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   // Silent background refresh for notifications, assignments, and teacher inbox submissions
   useEffect(() => {
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadPortalNotifications();
       if (isTeacher) {
         loadSubmissions(undefined, true);
       } else {
         loadAssignments();
       }
-    }, 6000);
+    }, 8000);
     return () => clearInterval(timer);
   }, [isTeacher, loadAssignments, loadPortalNotifications, loadSubmissions]);
 
@@ -902,7 +911,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         const roleParam = isTeacher ? 'teacher' : isParent ? 'parent' : 'student';
         const res = await fetch(
           apiUrl(`/api/submissions/${subId}?role=${roleParam}`),
-          isTeacher ? { headers: educatorAuthHeaders() } : undefined
+          { headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders() }
         );
         if (res.ok) {
           const data = await res.json();
@@ -1073,7 +1082,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       const selectedHw = groupAssignments.find((a) => a.id === selectedAssignmentId) || null;
       const res = await fetch(apiUrl('/api/submissions'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders(),
         body: JSON.stringify({
           studentId,
           studentUsername,
@@ -2039,29 +2048,33 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <a
-                              href={
-                                activeHw.worksheetPdfUrl.startsWith('/api/')
-                                  ? `${apiUrl(activeHw.worksheetPdfUrl)}?download=1`
-                                  : activeHw.worksheetPdfUrl
-                              }
-                              download={activeHw.worksheetPdfName || `${activeHw.title}.pdf`}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-bold shadow-2xs transition"
-                            >
-                              <Download className="w-3.5 h-3.5" /> Download Homework PDF
-                            </a>
-                            <a
-                              href={
-                                activeHw.worksheetPdfUrl.startsWith('/api/')
-                                  ? apiUrl(activeHw.worksheetPdfUrl)
-                                  : activeHw.worksheetPdfUrl
-                              }
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#C5D6E8] hover:bg-[#EEF3F9] text-[#1B365D] text-[11px] font-semibold transition"
-                            >
-                              <Eye className="w-3.5 h-3.5" /> View
-                            </a>
+                            {sanitizeSafeHref(activeHw.worksheetPdfUrl) && (
+                              <>
+                                <a
+                                  href={
+                                    activeHw.worksheetPdfUrl.startsWith('/api/')
+                                      ? `${apiUrl(activeHw.worksheetPdfUrl)}?download=1`
+                                      : sanitizeSafeHref(activeHw.worksheetPdfUrl) || '#'
+                                  }
+                                  download={activeHw.worksheetPdfName || `${activeHw.title}.pdf`}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-bold shadow-2xs transition"
+                                >
+                                  <Download className="w-3.5 h-3.5" /> Download Homework PDF
+                                </a>
+                                <a
+                                  href={
+                                    activeHw.worksheetPdfUrl.startsWith('/api/')
+                                      ? apiUrl(activeHw.worksheetPdfUrl)
+                                      : sanitizeSafeHref(activeHw.worksheetPdfUrl) || '#'
+                                  }
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#C5D6E8] hover:bg-[#EEF3F9] text-[#1B365D] text-[11px] font-semibold transition"
+                                >
+                                  <Eye className="w-3.5 h-3.5" /> View
+                                </a>
+                              </>
+                            )}
                           </div>
                         </div>
                       )}
@@ -2746,6 +2759,11 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
+                          if (file.size > 25 * 1024 * 1024) {
+                            showToast('error', 'Homework PDF exceeds the 25 MB limit.');
+                            e.target.value = '';
+                            return;
+                          }
                           setAssignWorksheetName(file.name);
                           const reader = new FileReader();
                           reader.onload = () => {
@@ -2911,29 +2929,33 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                               {hw.worksheetPdfSize ? ` (${hw.worksheetPdfSize})` : ''}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              <a
-                                href={
-                                  hw.worksheetPdfUrl.startsWith('/api/')
-                                    ? `${apiUrl(hw.worksheetPdfUrl)}?download=1`
-                                    : hw.worksheetPdfUrl
-                                }
-                                download={hw.worksheetPdfName || `${hw.title}.pdf`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-semibold transition"
-                              >
-                                <Download className="w-3 h-3" /> Download PDF
-                              </a>
-                              <a
-                                href={
-                                  hw.worksheetPdfUrl.startsWith('/api/')
-                                    ? apiUrl(hw.worksheetPdfUrl)
-                                    : hw.worksheetPdfUrl
-                                }
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1B365D] text-[11px] font-semibold transition"
-                              >
-                                <Eye className="w-3 h-3" /> Open
-                              </a>
+                              {sanitizeSafeHref(hw.worksheetPdfUrl) && (
+                                <>
+                                  <a
+                                    href={
+                                      hw.worksheetPdfUrl.startsWith('/api/')
+                                        ? `${apiUrl(hw.worksheetPdfUrl)}?download=1`
+                                        : sanitizeSafeHref(hw.worksheetPdfUrl) || '#'
+                                    }
+                                    download={hw.worksheetPdfName || `${hw.title}.pdf`}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-semibold transition"
+                                  >
+                                    <Download className="w-3 h-3" /> Download PDF
+                                  </a>
+                                  <a
+                                    href={
+                                      hw.worksheetPdfUrl.startsWith('/api/')
+                                        ? apiUrl(hw.worksheetPdfUrl)
+                                        : sanitizeSafeHref(hw.worksheetPdfUrl) || '#'
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1B365D] text-[11px] font-semibold transition"
+                                  >
+                                    <Eye className="w-3 h-3" /> Open
+                                  </a>
+                                </>
+                              )}
                             </div>
                           </div>
                         )}

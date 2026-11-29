@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { COURSES, CourseMaterial, CourseVideo } from '../educato/courses';
 import { apiUrl } from '../utils/apiBase';
-import { educatorAuthHeaders } from '../utils/educatorApi';
+import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
+import { sanitizeSafeHref } from '../utils/portalAuth';
 import type { CourseMajorFolder } from '../types';
 
 interface CourseMaterialsStudioProps {
@@ -65,9 +66,15 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
     setLoadingCourseData(true);
     try {
       const [mRes, vRes, fRes] = await Promise.all([
-        fetch(apiUrl(`/api/courses/${selectedCourseId}/materials?role=teacher`)),
-        fetch(apiUrl(`/api/courses/${selectedCourseId}/videos`)),
-        fetch(apiUrl(`/api/courses/${selectedCourseId}/folders`)),
+        fetch(apiUrl(`/api/courses/${selectedCourseId}/materials?role=teacher`), {
+          headers: educatorAuthHeaders(),
+        }),
+        fetch(apiUrl(`/api/courses/${selectedCourseId}/videos`), {
+          headers: educatorAuthHeaders(),
+        }),
+        fetch(apiUrl(`/api/courses/${selectedCourseId}/folders?role=teacher`), {
+          headers: educatorAuthHeaders(),
+        }),
       ]);
       if (mRes.ok) {
         const mData = await mRes.json();
@@ -95,6 +102,11 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
   const handleSelectFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setNotice({ type: 'error', text: 'File exceeds the 25 MB upload limit. Please compress or split the PDF.' });
+      e.target.value = '';
+      return;
+    }
     setMatFile(file);
     if (!matTitle.trim()) {
       setMatTitle(file.name.replace(/\.[^.]+$/, ''));
@@ -632,16 +644,31 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
                           </>
                         )}
                       </button>
-                      {m.url && m.url !== '#' && (
-                        <a
-                          href={m.url.startsWith('/api/') ? apiUrl(m.url) : m.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
-                          title="Open PDF / Link"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                        </a>
+                      {m.url && m.url !== '#' && sanitizeSafeHref(m.url) && (
+                        m.url.startsWith('/api/') && (m.hiddenForStudents || m.teacherOnly) ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void openEducatorProtectedUrl(m.url).catch((err) =>
+                                setNotice({ type: 'error', text: err?.message || 'Unable to open file.' })
+                              )
+                            }
+                            className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
+                            title="Open Protected Educator PDF"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </button>
+                        ) : (
+                          <a
+                            href={m.url.startsWith('/api/') ? apiUrl(m.url) : sanitizeSafeHref(m.url) || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
+                            title="Open PDF / Link"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
+                        )
                       )}
                       <button
                         type="button"
@@ -677,15 +704,17 @@ export const CourseMaterialsStudio: React.FC<CourseMaterialsStudioProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <a
-                        href={v.youtubeUrl || v.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
-                        title="Open YouTube URL"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
+                      {sanitizeSafeHref(v.youtubeUrl || v.url) && (
+                        <a
+                          href={sanitizeSafeHref(v.youtubeUrl || v.url) || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
+                          title="Open YouTube URL"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleDeleteVideo(v.id)}

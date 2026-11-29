@@ -22,17 +22,60 @@ const __dirname =
   import.meta?.url ? path.dirname(fileURLToPath(import.meta.url)) : process.cwd();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 app.use(express.json({ limit: '80mb' }));
 
-// Allow GitHub Pages / external frontends (e.g. ahamdy200.github.io) to call this API cleanly
+// Security headers across all API & HTML responses
 app.use((req: Request, res: Response, next) => {
-  const allowedOrigin = process.env.ALLOWED_ORIGIN || '*';
-  res.header('Access-Control-Allow-Origin', allowedOrigin);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (
+    process.env.NODE_ENV === 'production' ||
+    process.env.RAILWAY_ENVIRONMENT ||
+    req.secure ||
+    req.header('x-forwarded-proto') === 'https'
+  ) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (!req.path.startsWith('/api/')) {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' https://haitham-math-api-production.up.railway.app; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    );
+  }
+  next();
+});
+
+// Strict origin allowlist for browser CORS requests (GitHub Pages + local dev + ALLOWED_ORIGIN env)
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://ahamdy200.github.io',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+const configuredOrigins = (process.env.ALLOWED_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const ALLOWED_ORIGIN_SET = new Set([...DEFAULT_ALLOWED_ORIGINS, ...configuredOrigins]);
+
+app.use((req: Request, res: Response, next) => {
+  const origin = String(req.header('Origin') || '').replace(/\/+$/, '');
+  if (origin && (ALLOWED_ORIGIN_SET.has('*') || ALLOWED_ORIGIN_SET.has(origin))) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  }
   res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Educator-Token');
   if (req.method === 'OPTIONS') {
+    if (origin && !ALLOWED_ORIGIN_SET.has('*') && !ALLOWED_ORIGIN_SET.has(origin)) {
+      return res.sendStatus(403);
+    }
     return res.sendStatus(204);
   }
   next();
@@ -103,6 +146,96 @@ app.get('/api/providers', (_req: Request, res: Response) => {
   });
 });
 
+// Safe recursive-descent arithmetic evaluator (replaces dynamic Function/eval execution)
+function evaluateSafeArithmetic(input: string): number | null {
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < input.length && /\s/.test(input[pos])) pos++;
+  };
+  const parseExpr = (): number => {
+    let left = parseTerm();
+    while (true) {
+      skipWs();
+      if (input[pos] === '+') {
+        pos++;
+        left += parseTerm();
+      } else if (input[pos] === '-') {
+        pos++;
+        left -= parseTerm();
+      } else {
+        break;
+      }
+    }
+    return left;
+  };
+  const parseTerm = (): number => {
+    let left = parsePower();
+    while (true) {
+      skipWs();
+      if (input[pos] === '*' && input[pos + 1] !== '*') {
+        pos++;
+        left *= parsePower();
+      } else if (input[pos] === '/') {
+        pos++;
+        const right = parsePower();
+        if (right === 0) throw new Error('Division by zero');
+        left /= right;
+      } else {
+        break;
+      }
+    }
+    return left;
+  };
+  const parsePower = (): number => {
+    const base = parseUnary();
+    skipWs();
+    if (input[pos] === '*' && input[pos + 1] === '*') {
+      pos += 2;
+      const exp = parsePower();
+      if (Math.abs(exp) > 100) throw new Error('Exponent out of safe bounds');
+      return Math.pow(base, exp);
+    }
+    return base;
+  };
+  const parseUnary = (): number => {
+    skipWs();
+    if (input[pos] === '-') {
+      pos++;
+      return -parseUnary();
+    }
+    if (input[pos] === '+') {
+      pos++;
+      return parseUnary();
+    }
+    return parsePrimary();
+  };
+  const parsePrimary = (): number => {
+    skipWs();
+    if (input[pos] === '(') {
+      pos++;
+      const val = parseExpr();
+      skipWs();
+      if (input[pos] !== ')') throw new Error('Unmatched parenthesis');
+      pos++;
+      return val;
+    }
+    const start = pos;
+    while (pos < input.length && /[0-9.]/.test(input[pos])) pos++;
+    if (start === pos) throw new Error('Expected number');
+    const num = Number(input.slice(start, pos));
+    if (!Number.isFinite(num)) throw new Error('Invalid number');
+    return num;
+  };
+  try {
+    const value = parseExpr();
+    skipWs();
+    if (pos !== input.length) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 // Equation & Expression Solver Endpoint powered by Handwritten Equation Solver logic & BIDMAS
 app.post('/api/solver/evaluate', async (req: Request, res: Response) => {
   try {
@@ -130,19 +263,21 @@ app.post('/api/solver/evaluate', async (req: Request, res: Response) => {
       }
     }
 
-    // Mathematical evaluation supporting ^, *, /, +, -, (, ), sqrt
+    // Mathematical evaluation supporting ^, *, /, +, -, (, ) without Function/eval
     const sanitized = expr
       .replace(/x/gi, '*')
       .replace(/÷/g, '/')
       .replace(/–|—/g, '-')
       .replace(/\^/g, '**');
 
-    if (!/^[0-9+\-*/().\s*]+$/.test(sanitized)) {
-      return res.status(400).json({ success: false, error: 'Expression contains unsupported characters' });
+    if (sanitized.length > 200 || !/^[0-9+\-*/().\s*]+$/.test(sanitized)) {
+      return res.status(400).json({ success: false, error: 'Expression contains unsupported characters or length' });
     }
 
-    // eslint-disable-next-line no-eval
-    const result = Function(`'use strict'; return (${sanitized})`)();
+    const result = evaluateSafeArithmetic(sanitized);
+    if (result === null || !Number.isFinite(result)) {
+      return res.status(400).json({ success: false, error: 'Invalid or non-finite mathematical expression' });
+    }
 
     // Step-by-step BIDMAS breakdown
     const steps: string[] = [];
@@ -1262,21 +1397,24 @@ function gradeWithFiveRepoEnginePool(
 app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, res: Response) => {
   try {
     const { fileBase64, fileName = 'model_answer.pdf', title } = req.body || {};
-    if (!fileBase64) {
+    if (!fileBase64 || typeof fileBase64 !== 'string') {
       return res.status(400).json({ success: false, error: 'No file data received' });
     }
 
-    const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
-    const buffer = Buffer.from(cleanBase64, 'base64');
-
-    // Save PDF to public/assets/model-keys/ for direct in-browser rendering
-    const safeName = (fileName || 'model_answer.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const targetDir = path.resolve(__dirname, 'public', 'assets', 'model-keys');
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+    const decoded = validateAndDecodeUploadBase64(
+      fileBase64,
+      String(fileName || 'model_answer.pdf'),
+      new Set(['.pdf']),
+      MAX_UPLOAD_BYTES
+    );
+    if (!decoded.ok) {
+      return res.status(400).json({ success: false, error: decoded.error });
     }
-    const targetPath = path.join(targetDir, safeName);
-    fs.writeFileSync(targetPath, buffer);
+
+    ensureDataDirs();
+    const safeName = `mk_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${decoded.safeBase}.pdf`;
+    const targetPath = path.join(MODEL_KEYS_DIR, safeName);
+    fs.writeFileSync(targetPath, decoded.buffer);
 
     // Extract text and math notation using our unified PDF + Vision OCR extractor
     const extractedText = await extractTextFromDocumentBase64(fileBase64, 'application/pdf');
@@ -1310,7 +1448,7 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
       text: extractedText.trim(),
       totalMarks: detectedMarks,
       isCustom: true,
-      pdfUrl: `/assets/model-keys/${safeName}`,
+      pdfUrl: `/api/model-keys/file/${encodeURIComponent(safeName)}`,
       fileName: safeName,
       questionCount: detectedQuestions,
       updatedAt: new Date().toISOString(),
@@ -1329,8 +1467,22 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
     });
   } catch (err: any) {
     console.error('Error uploading model answer PDF:', err);
-    res.status(500).json({ success: false, error: err.message || 'Failed to process model answer PDF' });
+    res.status(500).json({ success: false, error: 'Failed to process model answer PDF' });
   }
+});
+
+app.get('/api/model-keys/file/:fileName', requireEducatorAuth, (req: Request, res: Response) => {
+  ensureDataDirs();
+  const safeFile = path.basename(decodeURIComponent(req.params.fileName || '')).replace(/["\\\r\n]/g, '_');
+  const resolvedBase = path.resolve(MODEL_KEYS_DIR);
+  const filePath = path.resolve(resolvedBase, safeFile);
+  if (!safeFile || !filePath.startsWith(resolvedBase + path.sep) || !fs.existsSync(filePath)) {
+    return res.status(404).send('Model key file not found.');
+  }
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${safeFile}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.sendFile(filePath);
 });
 
 // POST Set / Update Active Model Answer Key
@@ -2209,7 +2361,123 @@ interface PortalState {
 const DATA_DIR = path.resolve(__dirname, 'data');
 const SUBMISSIONS_MEDIA_DIR = path.join(DATA_DIR, 'submissions');
 const COURSE_MATERIALS_DIR = path.join(DATA_DIR, 'course-materials');
+const MODEL_KEYS_DIR = path.join(DATA_DIR, 'model-keys');
 const PORTAL_STATE_FILE = path.join(DATA_DIR, 'portal-state.json');
+
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.doc',
+  '.docx',
+  '.ppt',
+  '.pptx',
+  '.txt',
+  '.md',
+]);
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB per file
+
+function sanitizeHttpUrl(raw?: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function hasValidMagicBytes(buf: Buffer, ext: string): boolean {
+  if (buf.length === 0) return false;
+  if (ext === '.pdf') {
+    return buf.subarray(0, 5).toString('ascii') === '%PDF-';
+  }
+  if (ext === '.png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (ext === '.jpg' || ext === '.jpeg') {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (ext === '.webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (ext === '.docx' || ext === '.pptx') {
+    return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
+  }
+  if (ext === '.doc' || ext === '.ppt') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0xd0 &&
+      buf[1] === 0xcf &&
+      buf[2] === 0x11 &&
+      buf[3] === 0xe0
+    );
+  }
+  if (ext === '.txt' || ext === '.md') {
+    return !buf.subarray(0, 512).includes(0);
+  }
+  return false;
+}
+
+function validateAndDecodeUploadBase64(
+  fileBase64: string,
+  fileName: string,
+  allowedExts: Set<string> = ALLOWED_UPLOAD_EXTENSIONS,
+  maxBytes: number = MAX_UPLOAD_BYTES
+): { ok: true; buffer: Buffer; ext: string; safeBase: string } | { ok: false; error: string } {
+  const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+  const buf = Buffer.from(cleanBase64, 'base64');
+  if (buf.length === 0) {
+    return { ok: false, error: 'Uploaded file appears empty.' };
+  }
+  if (buf.length > maxBytes) {
+    return {
+      ok: false,
+      error: `Uploaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`,
+    };
+  }
+  const rawExt = path.extname(String(fileName || '')).toLowerCase();
+  const ext = rawExt || (buf.subarray(0, 5).toString('ascii') === '%PDF-' ? '.pdf' : '');
+  if (!ext || !allowedExts.has(ext)) {
+    return {
+      ok: false,
+      error: `Unsupported file type (${rawExt || 'unknown'}). Allowed: ${Array.from(allowedExts).join(', ')}`,
+    };
+  }
+  if (!hasValidMagicBytes(buf, ext)) {
+    return {
+      ok: false,
+      error: `File contents do not match the ${ext} file format.`,
+    };
+  }
+  const safeBase =
+    String(fileName || 'upload')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .slice(0, 60) || 'file';
+  return { ok: true, buffer: buf, ext, safeBase };
+}
 
 function createDefaultSubFolders(): CourseSubFolderRecord[] {
   return Array.from({ length: 10 }, (_, idx) => ({
@@ -2265,15 +2533,19 @@ function ensureDataDirs() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(SUBMISSIONS_MEDIA_DIR)) fs.mkdirSync(SUBMISSIONS_MEDIA_DIR, { recursive: true });
   if (!fs.existsSync(COURSE_MATERIALS_DIR)) fs.mkdirSync(COURSE_MATERIALS_DIR, { recursive: true });
+  if (!fs.existsSync(MODEL_KEYS_DIR)) fs.mkdirSync(MODEL_KEYS_DIR, { recursive: true });
 }
 
+let cachedPortalState: PortalState | null = null;
+
 function loadPortalState(): PortalState {
+  if (cachedPortalState) return cachedPortalState;
   ensureDataDirs();
   try {
     if (fs.existsSync(PORTAL_STATE_FILE)) {
       const raw = fs.readFileSync(PORTAL_STATE_FILE, 'utf-8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
-      return {
+      cachedPortalState = {
         enrollments: parsed?.enrollments && typeof parsed.enrollments === 'object' ? parsed.enrollments : {},
         submissions: Array.isArray(parsed?.submissions) ? parsed.submissions : [],
         assignments: Array.isArray(parsed?.assignments) ? parsed.assignments : [],
@@ -2287,11 +2559,12 @@ function loadPortalState(): PortalState {
         customQuizzes: Array.isArray(parsed?.customQuizzes) ? parsed.customQuizzes : [],
         parentEmails: parsed?.parentEmails && typeof parsed.parentEmails === 'object' ? parsed.parentEmails : {},
       };
+      return cachedPortalState;
     }
   } catch (err) {
     console.warn('[Portal State] Failed to load state file, starting fresh:', err);
   }
-  return {
+  cachedPortalState = {
     enrollments: {},
     submissions: [],
     assignments: [],
@@ -2305,11 +2578,15 @@ function loadPortalState(): PortalState {
     customQuizzes: [],
     parentEmails: {},
   };
+  return cachedPortalState;
 }
 
 function savePortalState(state: PortalState) {
   ensureDataDirs();
-  fs.writeFileSync(PORTAL_STATE_FILE, JSON.stringify(state, null, 2), 'utf-8');
+  cachedPortalState = state;
+  const tmpPath = `${PORTAL_STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, PORTAL_STATE_FILE);
 }
 
 function saveSubmissionMedia(id: string, media: { pageImages?: any[]; fileBase64?: string | null; fileMimeType?: string | null }) {
@@ -2972,18 +3249,194 @@ Return ONLY JSON: { "earnedMarks": number (0..${maxMarks}), "phase2ErrorAnalysis
   };
 }
 
-// GET enrollments (all for educator, or ?studentId=<id> for single student)
-app.get('/api/enrollments', (req: Request, res: Response) => {
+// ============================================================================
+// Authentication, Session Tokens (JWT), Rate Limiting & Ownership Guards
+// ============================================================================
+
+const JWT_SECRET_FILE = path.join(DATA_DIR, '.jwt-secret');
+
+function loadOrCreateJwtSecret(): string {
+  const fromEnv = process.env.EDUCATOR_JWT_SECRET?.trim();
+  if (fromEnv) return fromEnv;
+  if (
+    process.env.NODE_ENV === 'production' ||
+    process.env.RAILWAY_ENVIRONMENT ||
+    process.env.RAILWAY_SERVICE_ID
+  ) {
+    console.warn('[Security Warning] EDUCATOR_JWT_SECRET env var is not set; using persisted instance secret.');
+  }
+  try {
+    ensureDataDirs();
+    if (fs.existsSync(JWT_SECRET_FILE)) {
+      const existing = fs.readFileSync(JWT_SECRET_FILE, 'utf-8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(JWT_SECRET_FILE, generated, { encoding: 'utf-8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const PORTAL_JWT_SECRET = loadOrCreateJwtSecret();
+
+if (
+  (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT) &&
+  (!process.env.TEACHER_PASSWORD || !process.env.ASSISTANT_PASSWORD)
+) {
+  console.warn('[Security Warning] Default staff passwords are active. Set TEACHER_PASSWORD and ASSISTANT_PASSWORD in environment variables.');
+}
+
+interface PortalActor {
+  userId: number;
+  role: 'student' | 'parent' | 'teacher';
+  username: string;
+  domain: string;
+  linkedStudentIds: number[];
+}
+
+function isLoopbackRequest(req?: Request): boolean {
+  if (!req) return false;
+  const ip = String(req.ip || req.socket?.remoteAddress || '');
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+function isValidEducatorToken(token: string | undefined, req?: Request): boolean {
+  if (!token) return false;
+  const isLocalOnly =
+    process.env.NODE_ENV !== 'production' &&
+    !process.env.RAILWAY_ENVIRONMENT &&
+    !process.env.RAILWAY_SERVICE_ID &&
+    !process.env.NETLIFY &&
+    !process.env.AWS_LAMBDA_FUNCTION_NAME &&
+    isLoopbackRequest(req);
+  if (token === 'local_dev_token' && isLocalOnly) return true;
+  try {
+    const decoded: any = jwt.verify(token, PORTAL_JWT_SECRET);
+    return decoded?.role === 'educator' || decoded?.role === 'teacher';
+  } catch {
+    return false;
+  }
+}
+
+function requireEducatorAuth(req: Request, res: Response, next: () => void) {
+  const token = String(req.header('X-Educator-Token') || '');
+  if (isValidEducatorToken(token, req)) return next();
+  const actor = getPortalActor(req);
+  if (actor?.role === 'teacher') return next();
+  return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+}
+
+function signPortalToken(actor: PortalActor, expiresIn = 7 * 24 * 3600): string {
+  return jwt.sign(
+    {
+      sub: actor.userId,
+      role: actor.role,
+      username: actor.username,
+      domain: actor.domain,
+      linkedStudentIds: actor.linkedStudentIds,
+    },
+    PORTAL_JWT_SECRET,
+    { expiresIn }
+  );
+}
+
+function getPortalActor(req: Request): PortalActor | null {
+  const edToken = String(req.header('X-Educator-Token') || '');
+  if (isValidEducatorToken(edToken, req)) {
+    return {
+      userId: 0,
+      role: 'teacher',
+      username: 'teacher',
+      domain: 'Mr.HaithamHusseinig',
+      linkedStudentIds: [],
+    };
+  }
+  const authHeader = String(req.header('Authorization') || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearer) return null;
+  try {
+    const decoded: any = jwt.verify(bearer, PORTAL_JWT_SECRET);
+    const role = decoded?.role;
+    if (role !== 'student' && role !== 'parent' && role !== 'teacher') return null;
+    return {
+      userId: Number(decoded?.sub ?? 0),
+      role,
+      username: String(decoded?.username || ''),
+      domain: String(decoded?.domain || 'Mr.HaithamHusseinig'),
+      linkedStudentIds: Array.isArray(decoded?.linkedStudentIds)
+        ? decoded.linkedStudentIds.map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n))
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function requirePortalAuth(req: Request, res: Response, next: () => void) {
+  const actor = getPortalActor(req);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Authentication required. Please sign in again.' });
+  }
+  (req as any).portalActor = actor;
+  return next();
+}
+
+function canAccessStudent(actor: PortalActor, targetStudentId: number): boolean {
+  if (actor.role === 'teacher') return true;
+  if (actor.role === 'student') return actor.userId === targetStudentId;
+  if (actor.role === 'parent') return actor.linkedStudentIds.includes(targetStudentId);
+  return false;
+}
+
+const authRateLimitMap = new Map<string, { count: number; lockUntil: number; updatedAt: number }>();
+
+function checkAuthRateLimit(key: string): { allowed: true } | { allowed: false; waitSec: number } {
+  const now = Date.now();
+  if (authRateLimitMap.size > 500) {
+    for (const [k, v] of authRateLimitMap.entries()) {
+      if (now - v.updatedAt > 15 * 60_000) authRateLimitMap.delete(k);
+    }
+  }
+  const tracker = authRateLimitMap.get(key);
+  if (tracker && tracker.lockUntil > now) {
+    return { allowed: false, waitSec: Math.ceil((tracker.lockUntil - now) / 1000) };
+  }
+  return { allowed: true };
+}
+
+function recordAuthFailure(key: string) {
+  const now = Date.now();
+  const prev = authRateLimitMap.get(key);
+  const count = prev && now - prev.updatedAt < 10 * 60_000 ? prev.count + 1 : 1;
+  authRateLimitMap.set(key, {
+    count,
+    lockUntil: count >= 8 ? now + 60_000 : 0,
+    updatedAt: now,
+  });
+}
+
+function clearAuthFailures(key: string) {
+  authRateLimitMap.delete(key);
+}
+
+// GET enrollments (all for educator, or ?studentId=<id> for authenticated student/parent/educator)
+app.get('/api/enrollments', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const studentId = req.query.studentId ? String(req.query.studentId) : null;
-  if (studentId) {
+  const studentId = req.query.studentId ? Number(req.query.studentId) : null;
+  if (studentId !== null && !isNaN(studentId)) {
+    if (!canAccessStudent(actor, studentId)) {
+      return res.status(403).json({ success: false, error: 'Access denied for this student enrollment.' });
+    }
     return res.json({
       success: true,
-      enrollment: state.enrollments[studentId] || null,
+      enrollment: state.enrollments[String(studentId)] || null,
     });
   }
-  if (!isValidEducatorToken(req.header('X-Educator-Token'))) {
-    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  if (actor.role !== 'teacher') {
+    return res.status(403).json({ success: false, error: 'Educator authentication required.' });
   }
   const enrollments = Object.values(state.enrollments).sort((a, b) =>
     b.requestedAt.localeCompare(a.requestedAt)
@@ -2992,17 +3445,22 @@ app.get('/api/enrollments', (req: Request, res: Response) => {
 });
 
 // POST student course enrollment request (starts as 'pending' awaiting Mr. Haitham's approval)
-app.post('/api/enrollments/request', (req: Request, res: Response) => {
-  const { studentId, studentUsername, studentName, grade, section, courseId, courseTitle } = req.body || {};
-  if (!studentId || !courseId) {
+app.post('/api/enrollments/request', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  if (actor.role === 'parent') {
+    return res.status(403).json({ success: false, error: 'Students submit their own course enrollment requests.' });
+  }
+  const { studentId: bodyStudentId, studentUsername, studentName, grade, section, courseId, courseTitle } = req.body || {};
+  const resolvedStudentId = actor.role === 'teacher' ? Number(bodyStudentId) : actor.userId;
+  if (!resolvedStudentId || !courseId) {
     return res.status(400).json({ success: false, error: 'studentId and courseId are required.' });
   }
   const state = loadPortalState();
-  const key = String(studentId);
+  const key = String(resolvedStudentId);
   const entry: CourseEnrollment = {
-    studentId: Number(studentId),
-    studentUsername: String(studentUsername || `student${studentId}`),
-    studentName: String(studentName || `Student ${studentId}`),
+    studentId: resolvedStudentId,
+    studentUsername: actor.role === 'teacher' ? String(studentUsername || `student${resolvedStudentId}`) : actor.username,
+    studentName: String(studentName || `Student ${resolvedStudentId}`),
     grade: grade ? String(grade) : undefined,
     section: section ? String(section) : undefined,
     courseId: String(courseId),
@@ -3063,10 +3521,14 @@ app.post('/api/enrollments/:studentId/reject', requireEducatorAuth, (req: Reques
 });
 
 // POST student submits homework for Mr. Haitham to review manually (no instant AI run on student submit)
-app.post('/api/submissions', (req: Request, res: Response) => {
+app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) => {
   try {
+    const actor = (req as any).portalActor as PortalActor;
+    if (actor.role === 'parent') {
+      return res.status(403).json({ success: false, error: 'Parents have view-only access to approved reports.' });
+    }
     const {
-      studentId,
+      studentId: bodyStudentId,
       studentUsername,
       studentName,
       courseId,
@@ -3084,23 +3546,36 @@ app.post('/api/submissions', (req: Request, res: Response) => {
       a3SpreadCount = 0,
     } = req.body || {};
 
-    if (!studentId || !courseId) {
+    const resolvedStudentId = actor.role === 'teacher' ? Number(bodyStudentId) : actor.userId;
+    if (!resolvedStudentId || !courseId) {
       return res.status(400).json({ success: false, error: 'studentId and courseId are required.' });
     }
 
-    const pagesArr = Array.isArray(pageImages) ? pageImages : [];
+    const pagesArr = Array.isArray(pageImages) ? pageImages.slice(0, 30) : [];
     const cleanText = String(submissionText || '').trim();
     if (pagesArr.length === 0 && !fileBase64 && !cleanText) {
       return res.status(400).json({ success: false, error: 'Please upload a worksheet/photo or enter your working before submitting.' });
     }
 
-    const id = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    if (fileBase64 && typeof fileBase64 === 'string') {
+      const check = validateAndDecodeUploadBase64(
+        fileBase64,
+        String(fileName || 'homework.pdf'),
+        new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp']),
+        MAX_UPLOAD_BYTES
+      );
+      if (!check.ok) {
+        return res.status(400).json({ success: false, error: check.error });
+      }
+    }
+
+    const id = `sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const detectedA3Count = Number(a3SpreadCount) || pagesArr.filter((p: any) => p?.tilePosition === 'left').length;
     const record: HomeworkSubmissionRecord = {
       id,
-      studentId: Number(studentId),
-      studentUsername: String(studentUsername || `student${studentId}`),
-      studentName: String(studentName || `Student ${studentId}`),
+      studentId: resolvedStudentId,
+      studentUsername: actor.role === 'teacher' ? String(studentUsername || `student${resolvedStudentId}`) : actor.username,
+      studentName: String(studentName || `Student ${resolvedStudentId}`),
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
       assignmentId: assignmentId ? String(assignmentId) : null,
@@ -3145,60 +3620,81 @@ app.post('/api/submissions', (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Error creating homework submission:', err);
-    return res.status(500).json({ success: false, error: err?.message || 'Failed to save submission.' });
+    return res.status(500).json({ success: false, error: 'Failed to save submission.' });
   }
 });
 
-// GET homework submissions (?studentId=... returns sanitized student view; ?role=teacher returns educator inbox)
-app.get('/api/submissions', (req: Request, res: Response) => {
+// GET homework submissions (authenticated: educators see inbox; students/parents see only their own records)
+app.get('/api/submissions', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const role = String(req.query.role || 'student');
-  const studentId = req.query.studentId ? Number(req.query.studentId) : null;
+  const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
   const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
 
   let items = state.submissions;
-  if (studentId !== null && !isNaN(studentId)) {
-    items = items.filter((s) => s.studentId === studentId);
-  }
-  if (courseId) {
-    items = items.filter((s) => s.courseId === courseId);
-  }
-  if (role === 'parent') {
-    // Parents ONLY see results after Mr. Haitham's Approval Gateway has published them
-    items = items.filter((s) => s.status === 'graded');
+
+  if (actor.role === 'teacher') {
+    if (requestedStudentId !== null && !isNaN(requestedStudentId)) {
+      items = items.filter((s) => s.studentId === requestedStudentId);
+    }
+    if (courseId) {
+      items = items.filter((s) => s.courseId === courseId);
+    }
+    const total = items.length;
+    return res.json({ success: true, total, submissions: items.slice(offset, offset + limit) });
   }
 
-  if (role === 'teacher') {
-    if (!isValidEducatorToken(req.header('X-Educator-Token'))) {
-      return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  if (actor.role === 'parent') {
+    const allowedIds = new Set(actor.linkedStudentIds);
+    if (requestedStudentId !== null && !isNaN(requestedStudentId)) {
+      if (!allowedIds.has(requestedStudentId)) {
+        return res.status(403).json({ success: false, error: 'Access denied for this student.' });
+      }
+      items = items.filter((s) => s.studentId === requestedStudentId);
+    } else {
+      items = items.filter((s) => allowedIds.has(s.studentId));
     }
-    return res.json({ success: true, submissions: items });
+    // Parents ONLY see results after Mr. Haitham's Approval Gateway has published them
+    items = items.filter((s) => s.status === 'graded');
+  } else {
+    items = items.filter((s) => s.studentId === actor.userId);
+    if (courseId) {
+      items = items.filter((s) => s.courseId === courseId);
+    }
   }
+
+  const total = items.length;
   return res.json({
     success: true,
-    submissions: items.map(sanitizeSubmissionForStudent),
+    total,
+    submissions: items.slice(offset, offset + limit).map(sanitizeSubmissionForStudent),
   });
 });
 
-// GET single submission including saved page images (for educator inspection or student viewing own uploaded pages)
-app.get('/api/submissions/:id', (req: Request, res: Response) => {
+// GET single submission including saved page images (ownership verified)
+app.get('/api/submissions/:id', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
   const sub = state.submissions.find((s) => s.id === req.params.id);
   if (!sub) {
     return res.status(404).json({ success: false, error: 'Submission not found.' });
   }
-  const role = String(req.query.role || 'student');
-  if (role === 'teacher' && !isValidEducatorToken(req.header('X-Educator-Token'))) {
-    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
+  if (!canAccessStudent(actor, sub.studentId)) {
+    return res.status(403).json({ success: false, error: 'Access denied for this submission.' });
+  }
+  if (actor.role === 'parent' && sub.status !== 'graded') {
+    return res.status(403).json({ success: false, error: 'Report is pending teacher approval.' });
   }
   const media = loadSubmissionMedia(sub.id);
-  const payload = role === 'teacher' ? sub : sanitizeSubmissionForStudent(sub);
+  const payload = actor.role === 'teacher' ? sub : sanitizeSubmissionForStudent(sub);
   return res.json({
     success: true,
     submission: {
       ...payload,
       pageImages: media?.pageImages || [],
-      fileBase64: role === 'teacher' ? media?.fileBase64 || null : null,
+      fileBase64: actor.role === 'teacher' ? media?.fileBase64 || null : null,
     },
   });
 });
@@ -3485,7 +3981,7 @@ app.delete('/api/submissions/:id', requireEducatorAuth, (req: Request, res: Resp
 // RCIS Portal Extensions: Video Integration, Quizzes & Essays, Directory (3500), Stats & Resend Outbox
 // ============================================================================
 
-app.get('/api/courses/:courseId/videos', (req: Request, res: Response) => {
+app.get('/api/courses/:courseId/videos', requirePortalAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const videos = state.customVideos?.[req.params.courseId] || [];
   return res.json({ success: true, videos });
@@ -3496,16 +3992,20 @@ app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, re
   if (!title || !youtubeUrl) {
     return res.status(400).json({ success: false, error: 'title and youtubeUrl are required.' });
   }
+  const safeUrl = sanitizeHttpUrl(youtubeUrl);
+  if (!safeUrl) {
+    return res.status(400).json({ success: false, error: 'Please provide a valid http(s) YouTube URL.' });
+  }
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customVideos?.[courseId] || [];
   const item = {
-    id: `yt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `yt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     title: String(title).trim(),
     duration: String(duration).trim(),
     thumbnail: '',
-    url: String(youtubeUrl).trim(),
-    youtubeUrl: String(youtubeUrl).trim(),
+    url: safeUrl,
+    youtubeUrl: safeUrl,
     createdAt: new Date().toISOString(),
   };
   state.customVideos[courseId] = [item, ...list];
@@ -3533,11 +4033,11 @@ function formatFileSizeBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-app.get('/api/courses/:courseId/materials', (req: Request, res: Response) => {
+app.get('/api/courses/:courseId/materials', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const role = String(req.query.role || 'student');
   let materials = state.customMaterials?.[req.params.courseId] || [];
-  if (role !== 'teacher') {
+  if (actor.role !== 'teacher') {
     const folders = normalizeCourseFolders(state.courseFolders?.[req.params.courseId]);
     const hiddenMajors = new Set(folders.filter((f) => f.hiddenForStudents).map((f) => f.id));
     const hiddenSubKeys = new Set<string>();
@@ -3597,37 +4097,42 @@ app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request,
     const resolvedTeacherOnly =
       Boolean(hiddenForStudents) || Boolean(teacherOnly) || resolvedCategory === 'resource';
 
-    let finalUrl = String(url || '').trim();
+    let finalUrl = '';
     let finalType: 'pdf' | 'doc' | 'ppt' | 'link' =
       type === 'doc' || type === 'ppt' || type === 'link' ? type : 'pdf';
-    let finalSize = finalUrl ? 'External Link' : 'Document';
+    let finalSize = 'Document';
     let storedFileName: string | undefined;
 
     if (fileBase64 && typeof fileBase64 === 'string') {
-      const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
-      const buf = Buffer.from(cleanBase64, 'base64');
-      if (buf.length === 0) {
-        return res.status(400).json({ success: false, error: 'Uploaded file appears empty.' });
+      const decoded = validateAndDecodeUploadBase64(
+        fileBase64,
+        String(fileName || `${title}.pdf`),
+        ALLOWED_UPLOAD_EXTENSIONS,
+        MAX_UPLOAD_BYTES
+      );
+      if (!decoded.ok) {
+        return res.status(400).json({ success: false, error: decoded.error });
       }
-      const extFromName = path.extname(String(fileName || '')).toLowerCase();
-      const safeBase = String(fileName || title)
-        .replace(/\.[^.]+$/, '')
-        .replace(/[^a-zA-Z0-9._-]+/g, '_')
-        .slice(0, 60);
-      const safeExt = /^\.[a-z0-9]{1,8}$/i.test(extFromName) ? extFromName : '.pdf';
-      storedFileName = `mat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeBase}${safeExt}`;
-      fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedFileName), buf);
+      storedFileName = `mat_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${decoded.safeBase}${decoded.ext}`;
+      fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedFileName), decoded.buffer);
       finalUrl = `/api/course-materials/file/${encodeURIComponent(storedFileName)}`;
-      finalSize = formatFileSizeBytes(buf.length);
-      if (safeExt === '.pdf') finalType = 'pdf';
-      else if (safeExt === '.ppt' || safeExt === '.pptx') finalType = 'ppt';
-      else if (safeExt === '.doc' || safeExt === '.docx' || safeExt === '.txt') finalType = 'doc';
-    } else if (!finalUrl) {
+      finalSize = formatFileSizeBytes(decoded.buffer.length);
+      if (decoded.ext === '.pdf') finalType = 'pdf';
+      else if (decoded.ext === '.ppt' || decoded.ext === '.pptx') finalType = 'ppt';
+      else if (decoded.ext === '.doc' || decoded.ext === '.docx' || decoded.ext === '.txt' || decoded.ext === '.md') finalType = 'doc';
+    } else if (url && String(url).trim()) {
+      const safeUrl = sanitizeHttpUrl(url);
+      if (!safeUrl) {
+        return res.status(400).json({ success: false, error: 'Please provide a valid http(s) URL.' });
+      }
+      finalUrl = safeUrl;
+      finalSize = 'External Link';
+    } else {
       return res.status(400).json({ success: false, error: 'Upload a PDF/document file or enter an external URL.' });
     }
 
     const item = {
-      id: `mat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `mat_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       title: String(title).trim(),
       type: finalType,
       size: finalSize,
@@ -3678,7 +4183,7 @@ app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request,
     return res.json({ success: true, material: item, materials: state.customMaterials[courseId] });
   } catch (err: any) {
     console.error('Error saving course material:', err);
-    return res.status(500).json({ success: false, error: err?.message || 'Failed to save material.' });
+    return res.status(500).json({ success: false, error: 'Failed to save material.' });
   }
 });
 
@@ -3727,12 +4232,12 @@ app.patch('/api/courses/:courseId/materials/:materialId', requireEducatorAuth, (
   return res.json({ success: true, material: updated, materials: list });
 });
 
-app.get('/api/courses/:courseId/folders', (req: Request, res: Response) => {
+app.get('/api/courses/:courseId/folders', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
   const courseId = req.params.courseId;
-  const role = String(req.query.role || 'teacher');
   let folders = normalizeCourseFolders(state.courseFolders?.[courseId]);
-  if (role !== 'teacher') {
+  if (actor.role !== 'teacher') {
     folders = folders
       .filter((mf) => !mf.hiddenForStudents)
       .map((mf) => ({
@@ -3779,11 +4284,45 @@ app.put('/api/courses/:courseId/folders', requireEducatorAuth, (req: Request, re
 
 app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) => {
   ensureDataDirs();
-  const safeFile = path.basename(decodeURIComponent(req.params.fileName || ''));
-  const filePath = path.join(COURSE_MATERIALS_DIR, safeFile);
-  if (!safeFile || !fs.existsSync(filePath)) {
+  const rawName = path.basename(decodeURIComponent(req.params.fileName || ''));
+  const safeFile = rawName.replace(/["\\\r\n]/g, '_');
+  const resolvedBase = path.resolve(COURSE_MATERIALS_DIR);
+  const filePath = path.resolve(resolvedBase, rawName);
+  if (!rawName || !filePath.startsWith(resolvedBase + path.sep) || !fs.existsSync(filePath)) {
     return res.status(404).send('Material file not found.');
   }
+
+  // Enforce access control if this stored file is marked hidden/teacherOnly or lives inside a hidden folder
+  const state = loadPortalState();
+  let isProtectedFile = false;
+  for (const [cId, matList] of Object.entries(state.customMaterials || {})) {
+    const found = (Array.isArray(matList) ? matList : []).find(
+      (m: any) => m?.storedFileName === rawName || m?.url === `/api/course-materials/file/${encodeURIComponent(rawName)}`
+    );
+    if (found) {
+      if (found.teacherOnly || found.hiddenForStudents) {
+        isProtectedFile = true;
+      } else {
+        const folders = normalizeCourseFolders(state.courseFolders?.[cId]);
+        const mf = folders.find((f) => f.id === (found.majorFolderId || 'mf-1'));
+        const sf = mf?.subFolders.find((s) => s.id === (found.subFolderId || 'sf-1'));
+        if (mf?.hiddenForStudents || sf?.hiddenForStudents) {
+          isProtectedFile = true;
+        }
+      }
+      break;
+    }
+  }
+  if (isProtectedFile) {
+    const actor = getPortalActor(req);
+    if (actor?.role !== 'teacher') {
+      return res.status(403).send('Educator authentication required for hidden resources.');
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  }
+
   const ext = path.extname(safeFile).toLowerCase();
   const mime =
     ext === '.pdf'
@@ -3792,7 +4331,9 @@ app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) =>
       ? 'image/png'
       : ext === '.jpg' || ext === '.jpeg'
       ? 'image/jpeg'
-      : ext === '.txt'
+      : ext === '.webp'
+      ? 'image/webp'
+      : ext === '.txt' || ext === '.md'
       ? 'text/plain; charset=utf-8'
       : 'application/octet-stream';
   const forceDownload = req.query.download === '1' || req.query.download === 'true';
@@ -3801,12 +4342,21 @@ app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) =>
   return res.sendFile(filePath);
 });
 
-app.get('/api/quizzes', (req: Request, res: Response) => {
+app.get('/api/quizzes', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
   const courseId = req.query.courseId ? String(req.query.courseId) : null;
   let quizzes = state.customQuizzes || [];
   if (courseId) {
     quizzes = quizzes.filter((q) => q.courseId === courseId);
+  }
+  if (actor.role !== 'teacher') {
+    quizzes = quizzes.map((q) => ({
+      ...q,
+      questions: Array.isArray(q.questions)
+        ? q.questions.map(({ correctAnswer, ...rest }: any) => rest)
+        : [],
+    }));
   }
   return res.json({ success: true, quizzes });
 });
@@ -3818,7 +4368,7 @@ app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
   }
   const state = loadPortalState();
   const newQuiz = {
-    id: `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `${kind}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     courseId: String(courseId),
     title: String(title).trim(),
     kind: kind === 'essay' ? 'essay' : 'quiz',
@@ -3833,10 +4383,14 @@ app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
 });
 
 // Student submits Quiz or Essay -> enters pending queue for Mr. Haitham Approval Gateway (with internal auto-draft prepared for educator)
-app.post('/api/assessments/submit', async (req: Request, res: Response) => {
+app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res: Response) => {
   try {
+    const actor = (req as any).portalActor as PortalActor;
+    if (actor.role === 'parent') {
+      return res.status(403).json({ success: false, error: 'Parents cannot submit student assessments.' });
+    }
     const {
-      studentId,
+      studentId: bodyStudentId,
       studentUsername,
       studentName,
       courseId,
@@ -3849,7 +4403,8 @@ app.post('/api/assessments/submit', async (req: Request, res: Response) => {
       answers = {},
     } = req.body || {};
 
-    if (!studentId || !courseId || !title) {
+    const resolvedStudentId = actor.role === 'teacher' ? Number(bodyStudentId) : actor.userId;
+    if (!resolvedStudentId || !courseId || !title) {
       return res.status(400).json({ success: false, error: 'studentId, courseId, and title are required.' });
     }
 
@@ -3857,12 +4412,12 @@ app.post('/api/assessments/submit', async (req: Request, res: Response) => {
       .map((q: any, idx: number) => `Q${idx + 1}: ${String(answers?.[q.id] || '').trim() || '(blank)'}`)
       .join('\n');
 
-    const id = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const id = `sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const record: HomeworkSubmissionRecord = {
       id,
-      studentId: Number(studentId),
-      studentUsername: String(studentUsername || `student${studentId}`),
-      studentName: String(studentName || `Student ${studentId}`),
+      studentId: resolvedStudentId,
+      studentUsername: actor.role === 'teacher' ? String(studentUsername || `student${resolvedStudentId}`) : actor.username,
+      studentName: String(studentName || `Student ${resolvedStudentId}`),
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
       assignment: String(title),
@@ -3897,22 +4452,13 @@ app.post('/api/assessments/submit', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Error submitting quiz/essay:', err);
-    return res.status(500).json({ success: false, error: err?.message || 'Failed to save assessment submission.' });
+    return res.status(500).json({ success: false, error: 'Failed to save assessment submission.' });
   }
 });
 
 // ============================================================================
-// Educator PIN / Password Session Authentication (PBKDF2 / Timing-Safe + JWT)
+// Educator PIN / Password Session Authentication & Login Endpoints
 // ============================================================================
-
-const EDUCATOR_JWT_SECRET =
-  process.env.EDUCATOR_JWT_SECRET ||
-  crypto
-    .createHash('sha256')
-    .update(process.env.GEMINI_API_KEY || 'mrhaitham-igcse-notebook-local-jwt-key')
-    .digest('hex');
-
-const educatorFailedAttempts = new Map<string, { count: number; lockUntil: number }>();
 
 function verifyEducatorPassword(input: string): boolean {
   const candidate = String(input || '').trim();
@@ -3927,31 +4473,6 @@ function verifyEducatorPassword(input: string): boolean {
     const b = Buffer.from(secret);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   });
-}
-
-function isValidEducatorToken(token: string | undefined): boolean {
-  if (!token) return false;
-  const isLocalOnly =
-    process.env.NODE_ENV !== 'production' &&
-    !process.env.RAILWAY_ENVIRONMENT &&
-    !process.env.RAILWAY_SERVICE_ID &&
-    !process.env.NETLIFY &&
-    !process.env.AWS_LAMBDA_FUNCTION_NAME;
-  if (token === 'local_dev_token' && isLocalOnly) return true;
-  try {
-    const decoded: any = jwt.verify(token, EDUCATOR_JWT_SECRET);
-    return decoded?.role === 'educator';
-  } catch {
-    return false;
-  }
-}
-
-function requireEducatorAuth(req: Request, res: Response, next: () => void) {
-  const token = String(req.header('X-Educator-Token') || '');
-  if (!isValidEducatorToken(token)) {
-    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
-  }
-  return next();
 }
 
 function resolveLinkedChildren(state: PortalState, user: DirectorySeatUser) {
@@ -4001,18 +4522,46 @@ function verifyStaffCredentials(username: string, password: string): {
   return null;
 }
 
+function verifyDirectoryUserPassword(user: DirectorySeatUser & { passwordHash?: string }, plain: string): boolean {
+  const trimPass = String(plain || '').trim();
+  if (!trimPass) return false;
+  const stored = String(user.password || '');
+  const a = Buffer.from(trimPass);
+  const b = Buffer.from(stored);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 app.post('/api/auth/login', (req: Request, res: Response) => {
   const { domain = 'Mr.HaithamHusseinig', username = '', password = '' } = req.body || {};
+  const trimUser = String(username).trim().toLowerCase();
+  const rateKey = `login:${String(req.ip || 'local')}:${trimUser}`;
+  const rateCheck = checkAuthRateLimit(rateKey);
+  if (!rateCheck.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Too many failed sign-in attempts. Please wait ${rateCheck.waitSec}s before trying again.`,
+    });
+  }
+
   const cleanDomain = String(domain || 'Mr.HaithamHusseinig').trim() || 'Mr.HaithamHusseinig';
   const staff = verifyStaffCredentials(String(username), String(password));
   if (staff) {
+    clearAuthFailures(rateKey);
     const educatorToken = jwt.sign(
       { role: 'educator', username: staff.username },
-      EDUCATOR_JWT_SECRET,
+      PORTAL_JWT_SECRET,
       { expiresIn: 7 * 24 * 3600 }
     );
+    const portalToken = signPortalToken({
+      userId: staff.id,
+      role: 'teacher',
+      username: staff.username,
+      domain: cleanDomain,
+      linkedStudentIds: [],
+    });
     return res.json({
       success: true,
+      portalToken,
       educatorToken,
       user: {
         id: staff.id,
@@ -4025,29 +4574,44 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     });
   }
 
-  const trimUser = String(username).trim().toLowerCase();
   const trimPass = String(password).trim();
   const trimDomain = cleanDomain.toLowerCase();
   const state = loadPortalState();
   const match = (state.directoryUsers || []).find(
     (u) =>
       u.username.toLowerCase() === trimUser &&
-      u.password === trimPass &&
+      verifyDirectoryUserPassword(u, trimPass) &&
       (!u.domain || u.domain.toLowerCase() === trimDomain)
   );
   if (!match) {
+    recordAuthFailure(rateKey);
     return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
   }
+  clearAuthFailures(rateKey);
   const { password: _omitted, ...safeUser } = match;
   const linkedChildren = match.role === 'parent' ? resolveLinkedChildren(state, match) : undefined;
+  const linkedIds = Array.from(
+    new Set([
+      ...(Array.isArray(match.linkedStudentIds) ? match.linkedStudentIds : []),
+      ...(match.linkedStudentId ? [match.linkedStudentId] : []),
+    ])
+  );
+  const portalToken = signPortalToken({
+    userId: match.id,
+    role: match.role,
+    username: match.username,
+    domain: match.domain || cleanDomain,
+    linkedStudentIds: linkedIds,
+  });
   const educatorToken =
     match.role === 'teacher'
-      ? jwt.sign({ role: 'educator', username: match.username }, EDUCATOR_JWT_SECRET, {
+      ? jwt.sign({ role: 'educator', username: match.username }, PORTAL_JWT_SECRET, {
           expiresIn: 7 * 24 * 3600,
         })
       : undefined;
   return res.json({
     success: true,
+    portalToken,
     educatorToken,
     user: {
       ...safeUser,
@@ -4057,36 +4621,31 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 });
 
 app.post('/api/educator/auth', (req: Request, res: Response) => {
-  const clientIp = String(req.ip || 'local');
-  const tracker = educatorFailedAttempts.get(clientIp);
-  if (tracker && tracker.lockUntil > Date.now()) {
-    const waitSec = Math.ceil((tracker.lockUntil - Date.now()) / 1000);
+  const rateKey = `educator:${String(req.ip || 'local')}`;
+  const rateCheck = checkAuthRateLimit(rateKey);
+  if (!rateCheck.allowed) {
     return res.status(429).json({
       success: false,
-      error: `Too many failed attempts. Please wait ${waitSec}s before trying again.`,
+      error: `Too many failed attempts. Please wait ${rateCheck.waitSec}s before trying again.`,
     });
   }
 
   const password = String(req.body?.password || '');
   const rememberMe = Boolean(req.body?.rememberMe);
   if (!verifyEducatorPassword(password)) {
-    const nextCount = (tracker?.count || 0) + 1;
-    educatorFailedAttempts.set(clientIp, {
-      count: nextCount,
-      lockUntil: nextCount >= 5 ? Date.now() + 60_000 : 0,
-    });
+    recordAuthFailure(rateKey);
     return res.status(401).json({ success: false, error: 'Incorrect instructor password or PIN.' });
   }
 
-  educatorFailedAttempts.delete(clientIp);
+  clearAuthFailures(rateKey);
   const expiresIn = rememberMe ? 7 * 24 * 3600 : 12 * 3600;
-  const token = jwt.sign({ role: 'educator' }, EDUCATOR_JWT_SECRET, { expiresIn });
+  const token = jwt.sign({ role: 'educator' }, PORTAL_JWT_SECRET, { expiresIn });
   return res.json({ success: true, token, expiresIn });
 });
 
 app.get('/api/educator/verify', (req: Request, res: Response) => {
   const token = String(req.header('X-Educator-Token') || '');
-  if (!isValidEducatorToken(token)) {
+  if (!isValidEducatorToken(token, req)) {
     return res.status(401).json({ success: false, valid: false });
   }
   return res.json({ success: true, valid: true });
@@ -4307,21 +4866,45 @@ app.post('/api/directory/login', (req: Request, res: Response) => {
   const trimUser = String(username).trim().toLowerCase();
   const trimPass = String(password).trim();
   const trimDomain = String(domain || 'Mr.HaithamHusseinig').trim().toLowerCase();
+  const rateKey = `dirlogin:${String(req.ip || 'local')}:${trimUser}`;
+  const rateCheck = checkAuthRateLimit(rateKey);
+  if (!rateCheck.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Too many failed sign-in attempts. Please wait ${rateCheck.waitSec}s before trying again.`,
+    });
+  }
   const state = loadPortalState();
 
   const match = (state.directoryUsers || []).find(
     (u) =>
       u.username.toLowerCase() === trimUser &&
-      u.password === trimPass &&
+      verifyDirectoryUserPassword(u, trimPass) &&
       (!u.domain || u.domain.toLowerCase() === trimDomain)
   );
   if (!match) {
+    recordAuthFailure(rateKey);
     return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
   }
+  clearAuthFailures(rateKey);
   const { password: _omitted, ...safeUser } = match;
   const linkedChildren = match.role === 'parent' ? resolveLinkedChildren(state, match) : undefined;
+  const linkedIds = Array.from(
+    new Set([
+      ...(Array.isArray(match.linkedStudentIds) ? match.linkedStudentIds : []),
+      ...(match.linkedStudentId ? [match.linkedStudentId] : []),
+    ])
+  );
+  const portalToken = signPortalToken({
+    userId: match.id,
+    role: match.role,
+    username: match.username,
+    domain: match.domain || String(domain || 'Mr.HaithamHusseinig'),
+    linkedStudentIds: linkedIds,
+  });
   return res.json({
     success: true,
+    portalToken,
     user: {
       ...safeUser,
       ...(linkedChildren ? { linkedChildren } : {}),
@@ -4342,20 +4925,34 @@ app.post('/api/directory/parent-email', requireEducatorAuth, (req: Request, res:
 });
 
 // Notification Gateway (Resend Free Tier + Local Outbox Preview)
-app.get('/api/outbox', (req: Request, res: Response) => {
+app.get('/api/outbox', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  if (actor.role === 'student') {
+    return res.status(403).json({ success: false, error: 'Parent email outbox is restricted to educators and parents.' });
+  }
   const state = loadPortalState();
   const studentId = req.query.studentId ? Number(req.query.studentId) : null;
-  if ((studentId === null || isNaN(studentId)) && !isValidEducatorToken(req.header('X-Educator-Token'))) {
-    return res.status(401).json({ success: false, error: 'Educator authentication required.' });
-  }
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
   let items = state.outbox || [];
-  if (studentId !== null && !isNaN(studentId)) {
+  if (actor.role === 'parent') {
+    const allowedIds = new Set(actor.linkedStudentIds);
+    if (studentId !== null && !isNaN(studentId)) {
+      if (!allowedIds.has(studentId)) {
+        return res.status(403).json({ success: false, error: 'Access denied for this student outbox.' });
+      }
+      items = items.filter((m) => m.studentId === studentId);
+    } else {
+      items = items.filter((m) => allowedIds.has(m.studentId));
+    }
+  } else if (studentId !== null && !isNaN(studentId)) {
     items = items.filter((m) => m.studentId === studentId);
   }
   return res.json({
     success: true,
+    total: items.length,
     resendConfigured: Boolean(process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.includes('re_...')),
-    outbox: items,
+    outbox: items.slice(offset, offset + limit),
   });
 });
 
@@ -4376,18 +4973,32 @@ app.post('/api/outbox/:id/send', requireEducatorAuth, async (req: Request, res: 
 });
 
 // Statistics Tracker (Stat)
-app.get('/api/stats', (req: Request, res: Response) => {
+app.get('/api/stats', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const role = String(req.query.role || 'student');
-  const studentId = req.query.studentId ? Number(req.query.studentId) : null;
+  const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
 
   let subs = state.submissions || [];
-  if (studentId !== null && !isNaN(studentId)) {
-    subs = subs.filter((s) => s.studentId === studentId);
+  if (actor.role === 'teacher') {
+    if (requestedStudentId !== null && !isNaN(requestedStudentId)) {
+      subs = subs.filter((s) => s.studentId === requestedStudentId);
+    }
+  } else if (actor.role === 'parent') {
+    const allowedIds = new Set(actor.linkedStudentIds);
+    if (requestedStudentId !== null && !isNaN(requestedStudentId)) {
+      if (!allowedIds.has(requestedStudentId)) {
+        return res.status(403).json({ success: false, error: 'Access denied for this student.' });
+      }
+      subs = subs.filter((s) => s.studentId === requestedStudentId);
+    } else {
+      subs = subs.filter((s) => allowedIds.has(s.studentId));
+    }
+  } else {
+    subs = subs.filter((s) => s.studentId === actor.userId);
   }
 
   const gradedSubs = subs.filter((s) => s.status === 'graded' && s.publishedReport);
-  const pendingCount = role === 'parent' ? 0 : subs.filter((s) => s.status === 'pending').length;
+  const pendingCount = actor.role === 'parent' ? 0 : subs.filter((s) => s.status === 'pending').length;
 
   const avgPercentage =
     gradedSubs.length > 0
@@ -4421,14 +5032,15 @@ app.get('/api/stats', (req: Request, res: Response) => {
     bySystem[k].avgPercentage = Math.round(bySystem[k].sum / Math.max(1, bySystem[k].count));
   }
 
-  const enrollments = Object.values(state.enrollments || {});
+  const isTeacher = actor.role === 'teacher';
+  const enrollments = isTeacher ? Object.values(state.enrollments || {}) : [];
   const approvedEnrollments = enrollments.filter((e) => e.status === 'approved').length;
   const pendingEnrollments = enrollments.filter((e) => e.status === 'pending').length;
 
   return res.json({
     success: true,
     stats: {
-      totalSubmissions: role === 'parent' ? gradedSubs.length : subs.length,
+      totalSubmissions: actor.role === 'parent' ? gradedSubs.length : subs.length,
       gradedCount: gradedSubs.length,
       pendingCount,
       avgPercentage,
@@ -4450,12 +5062,16 @@ app.get('/api/stats', (req: Request, res: Response) => {
         grade: s.publishedReport?.grade || '',
         publishedAt: s.publishedAt,
       })),
-      outboxCount: (state.outbox || []).length,
-      sentEmailCount: (state.outbox || []).filter((m) => m.status === 'sent').length,
-      approvedEnrollments,
-      pendingEnrollments,
-      activeDirectorySeats: (state.directoryUsers || []).length,
-      seatCapacity: 3500,
+      ...(isTeacher
+        ? {
+            outboxCount: (state.outbox || []).length,
+            sentEmailCount: (state.outbox || []).filter((m) => m.status === 'sent').length,
+            approvedEnrollments,
+            pendingEnrollments,
+            activeDirectorySeats: (state.directoryUsers || []).length,
+            seatCapacity: 3500,
+          }
+        : {}),
     },
   });
 });
@@ -4464,7 +5080,7 @@ app.get('/api/stats', (req: Request, res: Response) => {
 // Per-Group Homework Assignments + Email & Website Notifications
 // ============================================================================
 
-app.get('/api/assignments', (req: Request, res: Response) => {
+app.get('/api/assignments', requirePortalAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.query.courseId ? String(req.query.courseId) : null;
   let items = state.assignments || [];
@@ -4503,8 +5119,20 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
 
     let extractedAssignmentKeyText = '';
     if (modelKeyFileBase64 && typeof modelKeyFileBase64 === 'string') {
+      const keyCheck = validateAndDecodeUploadBase64(
+        modelKeyFileBase64,
+        'assignment-key.pdf',
+        new Set(['.pdf', '.txt', '.md']),
+        MAX_UPLOAD_BYTES
+      );
+      if (!keyCheck.ok) {
+        return res.status(400).json({ success: false, error: keyCheck.error });
+      }
       try {
-        const keyText = await extractTextFromDocumentBase64(modelKeyFileBase64, 'application/pdf');
+        const keyText = await extractTextFromDocumentBase64(
+          modelKeyFileBase64,
+          keyCheck.ext === '.pdf' ? 'application/pdf' : 'text/plain'
+        );
         if (keyText && keyText.trim().length > 25) {
           extractedAssignmentKeyText = keyText.trim();
         }
@@ -4513,36 +5141,39 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       }
     }
 
-    let finalWorksheetUrl = String(worksheetUrl || '').trim() || undefined;
+    let finalWorksheetUrl: string | undefined;
     let finalWorksheetName = worksheetFileName ? String(worksheetFileName).trim() : undefined;
     let finalWorksheetSize: string | undefined;
 
     if (worksheetFileBase64 && typeof worksheetFileBase64 === 'string') {
-      const cleanBase64 = worksheetFileBase64.includes(',')
-        ? worksheetFileBase64.split(',')[1]
-        : worksheetFileBase64;
-      const buf = Buffer.from(cleanBase64, 'base64');
-      if (buf.length > 0) {
-        const rawName = String(worksheetFileName || title || 'Homework_Sheet.pdf');
-        const extFromName = path.extname(rawName).toLowerCase();
-        const safeExt = /^\.[a-z0-9]{1,8}$/i.test(extFromName) ? extFromName : '.pdf';
-        const safeBase = rawName
-          .replace(/\.[^.]+$/, '')
-          .replace(/[^a-zA-Z0-9._-]+/g, '_')
-          .slice(0, 60);
-        const storedWorksheetFile = `hw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeBase}${safeExt}`;
-        fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedWorksheetFile), buf);
-        finalWorksheetUrl = `/api/course-materials/file/${encodeURIComponent(storedWorksheetFile)}`;
-        finalWorksheetName = rawName;
-        finalWorksheetSize = formatFileSizeBytes(buf.length);
+      const wsDecoded = validateAndDecodeUploadBase64(
+        worksheetFileBase64,
+        String(worksheetFileName || `${title}.pdf`),
+        new Set(['.pdf', '.png', '.jpg', '.jpeg']),
+        MAX_UPLOAD_BYTES
+      );
+      if (!wsDecoded.ok) {
+        return res.status(400).json({ success: false, error: wsDecoded.error });
       }
-    } else if (finalWorksheetUrl && !finalWorksheetName) {
-      finalWorksheetName = `${String(title).trim()}.pdf`;
+      const storedWorksheetFile = `hw_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${wsDecoded.safeBase}${wsDecoded.ext}`;
+      fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedWorksheetFile), wsDecoded.buffer);
+      finalWorksheetUrl = `/api/course-materials/file/${encodeURIComponent(storedWorksheetFile)}`;
+      finalWorksheetName = String(worksheetFileName || `${title}${wsDecoded.ext}`);
+      finalWorksheetSize = formatFileSizeBytes(wsDecoded.buffer.length);
+    } else if (worksheetUrl && String(worksheetUrl).trim()) {
+      const safeWsUrl = sanitizeHttpUrl(worksheetUrl);
+      if (!safeWsUrl) {
+        return res.status(400).json({ success: false, error: 'Worksheet URL must be a valid http(s) URL.' });
+      }
+      finalWorksheetUrl = safeWsUrl;
+      if (!finalWorksheetName) {
+        finalWorksheetName = `${String(title).trim()}.pdf`;
+      }
     }
 
     const state = loadPortalState();
     const assignmentRec: HomeworkAssignmentRecord = {
-      id: `hw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `hw_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
       title: String(title).trim(),
@@ -4570,7 +5201,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
         ? new Date(assignmentRec.dueDate).toLocaleString('en-GB')
         : 'No deadline specified';
       createdNotification = {
-        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
         recipientRole: 'all',
         courseId: assignmentRec.courseId,
         title: `New Homework: ${assignmentRec.title}`,
@@ -4637,7 +5268,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
     });
   } catch (err: any) {
     console.error('Error assigning homework to group:', err);
-    return res.status(500).json({ success: false, error: err?.message || 'Failed to assign homework.' });
+    return res.status(500).json({ success: false, error: 'Failed to assign homework.' });
   }
 });
 
@@ -4647,24 +5278,50 @@ app.delete('/api/assignments/:id', requireEducatorAuth, (req: Request, res: Resp
   if (idx === -1) {
     return res.status(404).json({ success: false, error: 'Assignment not found.' });
   }
-  state.assignments.splice(idx, 1);
+  const [removed] = state.assignments.splice(idx, 1);
   savePortalState(state);
+
+  // Clean up orphaned worksheet PDF file on disk if no remaining record references it
+  if (removed?.worksheetPdfUrl?.startsWith('/api/course-materials/file/')) {
+    const fileName = path.basename(decodeURIComponent(removed.worksheetPdfUrl.replace('/api/course-materials/file/', '')));
+    const stillReferenced =
+      state.assignments.some((a) => a.worksheetPdfUrl === removed.worksheetPdfUrl) ||
+      Object.values(state.customMaterials || {}).some((arr) =>
+        Array.isArray(arr) && arr.some((m: any) => m?.storedFileName === fileName)
+      );
+    if (!stillReferenced && fileName) {
+      try {
+        const diskPath = path.resolve(COURSE_MATERIALS_DIR, fileName);
+        if (diskPath.startsWith(path.resolve(COURSE_MATERIALS_DIR) + path.sep) && fs.existsSync(diskPath)) {
+          fs.unlinkSync(diskPath);
+        }
+      } catch {
+        // ignore disk cleanup error
+      }
+    }
+  }
   return res.json({ success: true });
 });
 
-app.get('/api/notifications', (req: Request, res: Response) => {
+app.get('/api/notifications', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const role = String(req.query.role || 'student');
   const courseId = req.query.courseId ? String(req.query.courseId) : null;
-  const studentId = req.query.studentId ? Number(req.query.studentId) : null;
+  const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
 
   let items = state.notifications || [];
-  if (role === 'teacher') {
+  if (actor.role === 'teacher') {
     items = items.filter((n) => n.recipientRole === 'teacher' || n.type === 'submission');
   } else {
+    const allowedIds = actor.role === 'parent' ? new Set(actor.linkedStudentIds) : new Set([actor.userId]);
+    const targetId =
+      requestedStudentId !== null && !isNaN(requestedStudentId) && allowedIds.has(requestedStudentId)
+        ? requestedStudentId
+        : null;
     items = items.filter((n) => {
-      if (n.type === 'report' && studentId !== null && !isNaN(studentId)) {
-        return n.studentId === studentId;
+      if (n.type === 'report') {
+        if (!n.studentId) return false;
+        return targetId !== null ? n.studentId === targetId : allowedIds.has(n.studentId);
       }
       if (n.type === 'assignment') {
         return courseId ? n.courseId === courseId : false;
@@ -4675,8 +5332,9 @@ app.get('/api/notifications', (req: Request, res: Response) => {
   return res.json({ success: true, notifications: items });
 });
 
-app.post('/api/notifications/:id/read', (req: Request, res: Response) => {
-  const userId = Number(req.body?.userId ?? 0);
+app.post('/api/notifications/:id/read', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const userId = actor.userId;
   const state = loadPortalState();
   const item = (state.notifications || []).find((n) => n.id === req.params.id);
   if (!item) {
@@ -4704,9 +5362,22 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        index: false,
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 

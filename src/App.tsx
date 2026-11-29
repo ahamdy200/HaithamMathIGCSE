@@ -2,6 +2,7 @@ import React from 'react';
 import { AuthProvider, useAuth } from './educato/AuthContext';
 import { LoginPage } from './educato/LoginPage';
 import { Layout } from './educato/Layout';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 function AppContent() {
   const { user, isLoading } = useAuth();
@@ -20,8 +21,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
