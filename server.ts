@@ -2413,6 +2413,20 @@ function sanitizeHttpUrl(raw?: unknown): string | null {
   return null;
 }
 
+function sanitizeResourceHref(raw?: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/api/course-materials/file/')) {
+    const tail = trimmed.slice('/api/course-materials/file/'.length);
+    if (!tail || tail.includes('/') || tail.includes('\\') || tail.includes('..')) {
+      return null;
+    }
+    return trimmed;
+  }
+  return sanitizeHttpUrl(trimmed);
+}
+
 function hasValidMagicBytes(buf: Buffer, ext: string): boolean {
   if (buf.length === 0) return false;
   if (ext === '.pdf') {
@@ -4474,9 +4488,9 @@ app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) =>
     return res.status(404).send('Material file not found.');
   }
 
-  // Enforce access control if this stored file is marked hidden/teacherOnly or lives inside a hidden folder
+  // Enforce access control if this stored file is marked hidden/teacherOnly, is a lesson model key, or lives inside a hidden folder
   const state = loadPortalState();
-  let isProtectedFile = false;
+  let isProtectedFile = rawName.startsWith('lesson_key_');
   for (const [cId, matList] of Object.entries(state.customMaterials || {})) {
     const found = (Array.isArray(matList) ? matList : []).find(
       (m: any) => m?.storedFileName === rawName || m?.url === `/api/course-materials/file/${encodeURIComponent(rawName)}`
@@ -5727,9 +5741,54 @@ app.post('/api/notifications/:id/read', requirePortalAuth, (req: Request, res: R
 
 function sanitizeLessonForRole(lesson: any, isTeacher: boolean) {
   if (isTeacher) return lesson;
-  const { quizModelAnswer: _q, homeworkModelAnswer: _h, extraSheetsModelAnswer: _e, ...rest } = lesson || {};
+  const {
+    quizModelAnswer: _q,
+    quizModelAnswerUrl: _qu,
+    quizModelAnswerFileName: _qf,
+    homeworkModelAnswer: _h,
+    homeworkModelAnswerUrl: _hu,
+    homeworkModelAnswerFileName: _hf,
+    extraSheetsModelAnswer: _e,
+    extraSheetsModelAnswerUrl: _eu,
+    extraSheetsModelAnswerFileName: _ef,
+    ...rest
+  } = lesson || {};
   return rest;
 }
+
+app.post('/api/lessons/upload', requireEducatorAuth, (req: Request, res: Response) => {
+  try {
+    ensureDataDirs();
+    const { fileBase64, fileName, isModelAnswer } = req.body || {};
+    if (!fileBase64 || typeof fileBase64 !== 'string') {
+      return res.status(400).json({ success: false, error: 'Please select a file to upload.' });
+    }
+    const decoded = validateAndDecodeUploadBase64(
+      fileBase64,
+      String(fileName || 'lesson_file.pdf'),
+      ALLOWED_UPLOAD_EXTENSIONS,
+      MAX_UPLOAD_BYTES
+    );
+    if (!decoded.ok) {
+      return res.status(400).json({ success: false, error: decoded.error });
+    }
+    const prefix = Boolean(isModelAnswer) ? 'lesson_key' : 'lesson_file';
+    const storedFileName = `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${decoded.safeBase}${decoded.ext}`;
+    fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedFileName), decoded.buffer);
+    const url = `/api/course-materials/file/${encodeURIComponent(storedFileName)}`;
+    return res.json({
+      success: true,
+      url,
+      fileName: String(fileName || `${decoded.safeBase}${decoded.ext}`).trim(),
+      storedFileName,
+      size: formatFileSizeBytes(decoded.buffer.length),
+      isModelAnswer: Boolean(isModelAnswer),
+    });
+  } catch (err: any) {
+    console.error('Failed to upload lesson file:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to upload file.' });
+  }
+});
 
 app.get('/api/lessons', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
@@ -5761,15 +5820,26 @@ app.post('/api/lessons', requireEducatorAuth, (req: Request, res: Response) => {
     quizTitle: String(b.quizTitle || '').trim(),
     quizMaxMarks: Math.max(0, Number(b.quizMaxMarks) || 0),
     quizPrompt: String(b.quizPrompt || '').trim(),
+    quizFileUrl: sanitizeResourceHref(b.quizFileUrl) || '',
+    quizFileName: String(b.quizFileName || '').trim(),
     quizModelAnswer: String(b.quizModelAnswer || '').trim(),
+    quizModelAnswerUrl: sanitizeResourceHref(b.quizModelAnswerUrl) || '',
+    quizModelAnswerFileName: String(b.quizModelAnswerFileName || '').trim(),
     homeworkTitle: String(b.homeworkTitle || '').trim(),
     homeworkMaxMarks: Math.max(0, Number(b.homeworkMaxMarks) || 0),
     homeworkNotes: String(b.homeworkNotes || '').trim(),
+    homeworkFileUrl: sanitizeResourceHref(b.homeworkFileUrl) || '',
+    homeworkFileName: String(b.homeworkFileName || '').trim(),
     homeworkModelAnswer: String(b.homeworkModelAnswer || '').trim(),
+    homeworkModelAnswerUrl: sanitizeResourceHref(b.homeworkModelAnswerUrl) || '',
+    homeworkModelAnswerFileName: String(b.homeworkModelAnswerFileName || '').trim(),
     youtubeUrl: sanitizeHttpUrl(b.youtubeUrl) || '',
     extraSheetsTitle: String(b.extraSheetsTitle || '').trim(),
-    extraSheetsUrl: sanitizeHttpUrl(b.extraSheetsUrl) || '',
+    extraSheetsUrl: sanitizeResourceHref(b.extraSheetsUrl) || '',
+    extraSheetsFileName: String(b.extraSheetsFileName || '').trim(),
     extraSheetsModelAnswer: String(b.extraSheetsModelAnswer || '').trim(),
+    extraSheetsModelAnswerUrl: sanitizeResourceHref(b.extraSheetsModelAnswerUrl) || '',
+    extraSheetsModelAnswerFileName: String(b.extraSheetsModelAnswerFileName || '').trim(),
     createdAt: new Date().toISOString(),
     createdBy: actor.fullName,
   };
@@ -5794,15 +5864,26 @@ app.put('/api/lessons/:id', requireEducatorAuth, (req: Request, res: Response) =
     quizTitle: b.quizTitle !== undefined ? String(b.quizTitle).trim() : prev.quizTitle,
     quizMaxMarks: b.quizMaxMarks !== undefined ? Math.max(0, Number(b.quizMaxMarks) || 0) : prev.quizMaxMarks,
     quizPrompt: b.quizPrompt !== undefined ? String(b.quizPrompt).trim() : prev.quizPrompt,
+    quizFileUrl: b.quizFileUrl !== undefined ? (sanitizeResourceHref(b.quizFileUrl) || '') : (prev.quizFileUrl || ''),
+    quizFileName: b.quizFileName !== undefined ? String(b.quizFileName).trim() : (prev.quizFileName || ''),
     quizModelAnswer: b.quizModelAnswer !== undefined ? String(b.quizModelAnswer).trim() : prev.quizModelAnswer,
+    quizModelAnswerUrl: b.quizModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.quizModelAnswerUrl) || '') : (prev.quizModelAnswerUrl || ''),
+    quizModelAnswerFileName: b.quizModelAnswerFileName !== undefined ? String(b.quizModelAnswerFileName).trim() : (prev.quizModelAnswerFileName || ''),
     homeworkTitle: b.homeworkTitle !== undefined ? String(b.homeworkTitle).trim() : prev.homeworkTitle,
     homeworkMaxMarks: b.homeworkMaxMarks !== undefined ? Math.max(0, Number(b.homeworkMaxMarks) || 0) : prev.homeworkMaxMarks,
     homeworkNotes: b.homeworkNotes !== undefined ? String(b.homeworkNotes).trim() : prev.homeworkNotes,
+    homeworkFileUrl: b.homeworkFileUrl !== undefined ? (sanitizeResourceHref(b.homeworkFileUrl) || '') : (prev.homeworkFileUrl || ''),
+    homeworkFileName: b.homeworkFileName !== undefined ? String(b.homeworkFileName).trim() : (prev.homeworkFileName || ''),
     homeworkModelAnswer: b.homeworkModelAnswer !== undefined ? String(b.homeworkModelAnswer).trim() : prev.homeworkModelAnswer,
+    homeworkModelAnswerUrl: b.homeworkModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.homeworkModelAnswerUrl) || '') : (prev.homeworkModelAnswerUrl || ''),
+    homeworkModelAnswerFileName: b.homeworkModelAnswerFileName !== undefined ? String(b.homeworkModelAnswerFileName).trim() : (prev.homeworkModelAnswerFileName || ''),
     youtubeUrl: b.youtubeUrl !== undefined ? (sanitizeHttpUrl(b.youtubeUrl) || '') : prev.youtubeUrl,
     extraSheetsTitle: b.extraSheetsTitle !== undefined ? String(b.extraSheetsTitle).trim() : prev.extraSheetsTitle,
-    extraSheetsUrl: b.extraSheetsUrl !== undefined ? (sanitizeHttpUrl(b.extraSheetsUrl) || '') : prev.extraSheetsUrl,
+    extraSheetsUrl: b.extraSheetsUrl !== undefined ? (sanitizeResourceHref(b.extraSheetsUrl) || '') : prev.extraSheetsUrl,
+    extraSheetsFileName: b.extraSheetsFileName !== undefined ? String(b.extraSheetsFileName).trim() : (prev.extraSheetsFileName || ''),
     extraSheetsModelAnswer: b.extraSheetsModelAnswer !== undefined ? String(b.extraSheetsModelAnswer).trim() : prev.extraSheetsModelAnswer,
+    extraSheetsModelAnswerUrl: b.extraSheetsModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.extraSheetsModelAnswerUrl) || '') : (prev.extraSheetsModelAnswerUrl || ''),
+    extraSheetsModelAnswerFileName: b.extraSheetsModelAnswerFileName !== undefined ? String(b.extraSheetsModelAnswerFileName).trim() : (prev.extraSheetsModelAnswerFileName || ''),
     updatedAt: new Date().toISOString(),
   };
   state.lessons[idx] = updated;
@@ -5833,7 +5914,13 @@ app.get('/api/monthly-exams', requirePortalAuth, (req: Request, res: Response) =
     actor.role === 'teacher'
       ? exams
       : exams.map((e: any) => {
-          const { modelAnswerText: _ma, scores, ...rest } = e;
+          const {
+            modelAnswerText: _ma,
+            modelAnswerUrl: _mau,
+            modelAnswerFileName: _maf,
+            scores,
+            ...rest
+          } = e;
           const ownScores = Array.isArray(scores)
             ? scores.filter((sc: any) => canAccessStudent(actor, Number(sc.studentId)))
             : [];
@@ -5859,8 +5946,11 @@ app.post('/api/monthly-exams', requireEducatorAuth, (req: Request, res: Response
     examDate: String(b.examDate || new Date().toISOString().slice(0, 10)).trim(),
     maxMarks: Math.max(1, Number(b.maxMarks) || 100),
     examNotes: String(b.examNotes || '').trim(),
-    examFileUrl: sanitizeHttpUrl(b.examFileUrl) || '',
+    examFileUrl: sanitizeResourceHref(b.examFileUrl) || '',
+    examFileName: String(b.examFileName || '').trim(),
     modelAnswerText: String(b.modelAnswerText || '').trim(),
+    modelAnswerUrl: sanitizeResourceHref(b.modelAnswerUrl) || '',
+    modelAnswerFileName: String(b.modelAnswerFileName || '').trim(),
     scores: [],
     createdAt: new Date().toISOString(),
     createdBy: actor.fullName,
@@ -5885,8 +5975,11 @@ app.put('/api/monthly-exams/:id', requireEducatorAuth, (req: Request, res: Respo
     examDate: b.examDate !== undefined ? String(b.examDate).trim() : prev.examDate,
     maxMarks: b.maxMarks !== undefined ? Math.max(1, Number(b.maxMarks) || prev.maxMarks) : prev.maxMarks,
     examNotes: b.examNotes !== undefined ? String(b.examNotes).trim() : prev.examNotes,
-    examFileUrl: b.examFileUrl !== undefined ? (sanitizeHttpUrl(b.examFileUrl) || '') : prev.examFileUrl,
+    examFileUrl: b.examFileUrl !== undefined ? (sanitizeResourceHref(b.examFileUrl) || '') : prev.examFileUrl,
+    examFileName: b.examFileName !== undefined ? String(b.examFileName).trim() : (prev.examFileName || ''),
     modelAnswerText: b.modelAnswerText !== undefined ? String(b.modelAnswerText).trim() : prev.modelAnswerText,
+    modelAnswerUrl: b.modelAnswerUrl !== undefined ? (sanitizeResourceHref(b.modelAnswerUrl) || '') : (prev.modelAnswerUrl || ''),
+    modelAnswerFileName: b.modelAnswerFileName !== undefined ? String(b.modelAnswerFileName).trim() : (prev.modelAnswerFileName || ''),
     updatedAt: new Date().toISOString(),
   };
   state.monthlyExams[idx] = updated;
@@ -5952,7 +6045,12 @@ app.get('/api/revisions', requirePortalAuth, (req: Request, res: Response) => {
     items = items
       .filter((r: any) => !r.hiddenForStudents)
       .map((r: any) => {
-        const { modelAnswerText: _ma, ...rest } = r;
+        const {
+          modelAnswerText: _ma,
+          modelAnswerUrl: _mau,
+          modelAnswerFileName: _maf,
+          ...rest
+        } = r;
         return rest;
       });
   }
@@ -5974,9 +6072,13 @@ app.post('/api/revisions', requireEducatorAuth, (req: Request, res: Response) =>
     courseId,
     courseTitle: String(b.courseTitle || courseId).trim(),
     topic: String(b.topic || '').trim(),
-    resourceUrl: sanitizeHttpUrl(b.resourceUrl) || '',
+    resourceUrl: sanitizeResourceHref(b.resourceUrl) || '',
+    fileName: String(b.fileName || '').trim(),
+    videoUrl: sanitizeHttpUrl(b.videoUrl) || '',
     notes: String(b.notes || '').trim(),
     modelAnswerText: String(b.modelAnswerText || '').trim(),
+    modelAnswerUrl: sanitizeResourceHref(b.modelAnswerUrl) || '',
+    modelAnswerFileName: String(b.modelAnswerFileName || '').trim(),
     hiddenForStudents: Boolean(b.hiddenForStudents),
     createdAt: new Date().toISOString(),
     createdBy: actor.fullName,
@@ -5999,9 +6101,13 @@ app.put('/api/revisions/:id', requireEducatorAuth, (req: Request, res: Response)
     courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
     courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
     topic: b.topic !== undefined ? String(b.topic).trim() : prev.topic,
-    resourceUrl: b.resourceUrl !== undefined ? (sanitizeHttpUrl(b.resourceUrl) || '') : prev.resourceUrl,
+    resourceUrl: b.resourceUrl !== undefined ? (sanitizeResourceHref(b.resourceUrl) || '') : prev.resourceUrl,
+    fileName: b.fileName !== undefined ? String(b.fileName).trim() : (prev.fileName || ''),
+    videoUrl: b.videoUrl !== undefined ? (sanitizeHttpUrl(b.videoUrl) || '') : (prev.videoUrl || ''),
     notes: b.notes !== undefined ? String(b.notes).trim() : prev.notes,
     modelAnswerText: b.modelAnswerText !== undefined ? String(b.modelAnswerText).trim() : prev.modelAnswerText,
+    modelAnswerUrl: b.modelAnswerUrl !== undefined ? (sanitizeResourceHref(b.modelAnswerUrl) || '') : (prev.modelAnswerUrl || ''),
+    modelAnswerFileName: b.modelAnswerFileName !== undefined ? String(b.modelAnswerFileName).trim() : (prev.modelAnswerFileName || ''),
     hiddenForStudents: b.hiddenForStudents !== undefined ? Boolean(b.hiddenForStudents) : prev.hiddenForStudents,
     updatedAt: new Date().toISOString(),
   };
@@ -6052,8 +6158,10 @@ app.post('/api/past-papers', requireEducatorAuth, (req: Request, res: Response) 
     sessionYear: String(b.sessionYear || '').trim(),
     courseId,
     courseTitle: String(b.courseTitle || courseId).trim(),
-    questionPaperUrl: sanitizeHttpUrl(b.questionPaperUrl) || '',
-    markSchemeUrl: sanitizeHttpUrl(b.markSchemeUrl) || '',
+    questionPaperUrl: sanitizeResourceHref(b.questionPaperUrl) || '',
+    questionPaperFileName: String(b.questionPaperFileName || '').trim(),
+    markSchemeUrl: sanitizeResourceHref(b.markSchemeUrl) || '',
+    markSchemeFileName: String(b.markSchemeFileName || '').trim(),
     markSchemeText: String(b.markSchemeText || '').trim(),
     hiddenForStudents: Boolean(b.hiddenForStudents),
     createdAt: new Date().toISOString(),
@@ -6079,8 +6187,10 @@ app.put('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Respons
     sessionYear: b.sessionYear !== undefined ? String(b.sessionYear).trim() : prev.sessionYear,
     courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
     courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
-    questionPaperUrl: b.questionPaperUrl !== undefined ? (sanitizeHttpUrl(b.questionPaperUrl) || '') : prev.questionPaperUrl,
-    markSchemeUrl: b.markSchemeUrl !== undefined ? (sanitizeHttpUrl(b.markSchemeUrl) || '') : prev.markSchemeUrl,
+    questionPaperUrl: b.questionPaperUrl !== undefined ? (sanitizeResourceHref(b.questionPaperUrl) || '') : prev.questionPaperUrl,
+    questionPaperFileName: b.questionPaperFileName !== undefined ? String(b.questionPaperFileName).trim() : (prev.questionPaperFileName || ''),
+    markSchemeUrl: b.markSchemeUrl !== undefined ? (sanitizeResourceHref(b.markSchemeUrl) || '') : prev.markSchemeUrl,
+    markSchemeFileName: b.markSchemeFileName !== undefined ? String(b.markSchemeFileName).trim() : (prev.markSchemeFileName || ''),
     markSchemeText: b.markSchemeText !== undefined ? String(b.markSchemeText).trim() : prev.markSchemeText,
     hiddenForStudents: b.hiddenForStudents !== undefined ? Boolean(b.hiddenForStudents) : prev.hiddenForStudents,
     updatedAt: new Date().toISOString(),
@@ -6102,13 +6212,217 @@ app.delete('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Resp
   return res.json({ success: true, pastPapers: state.pastPapers });
 });
 
-// Assistants Activity Tracker
+// Per-Student Consolidated Performance Report (Homework + Quizzes + Monthly Exams)
+app.get('/api/reports/student/:studentId', requireEducatorAuth, (req: Request, res: Response) => {
+  const studentId = Number(req.params.studentId);
+  if (!Number.isFinite(studentId) || studentId <= 0) {
+    return res.status(400).json({ success: false, error: 'Invalid studentId.' });
+  }
+  const state = loadPortalState();
+  const dirUser = (state.directoryUsers || []).find((u) => Number(u.id) === studentId);
+  const enrollment = state.enrollments?.[String(studentId)] || null;
+  const studentSubs = (state.submissions || []).filter((s: any) => Number(s.studentId) === studentId);
+
+  const homework: any[] = [];
+  const quizzes: any[] = [];
+  for (const sub of studentSubs) {
+    const rep = sub.publishedReport || sub.draftReport;
+    const earned = Number(rep?.earnedMarks ?? 0);
+    const max = Number(rep?.totalMarks ?? 0);
+    const pct = max > 0 ? Math.round((earned / max) * 100) : 0;
+    const row = {
+      id: sub.id,
+      title: sub.assignment || 'Assignment',
+      courseId: sub.courseId || '',
+      courseTitle: sub.courseTitle || '',
+      status: sub.status || 'pending',
+      earnedMarks: earned,
+      maxMarks: max,
+      percentage: pct,
+      grade: rep?.grade || (sub.status === 'graded' ? 'Graded' : 'Pending'),
+      date: sub.publishedAt || sub.submittedAt || '',
+    };
+    if (sub.assignmentKind === 'quiz') quizzes.push(row);
+    else homework.push(row);
+  }
+
+  const monthlyExams: any[] = [];
+  for (const ex of state.monthlyExams || []) {
+    const sc = Array.isArray(ex.scores)
+      ? ex.scores.find((s: any) => Number(s.studentId) === studentId)
+      : null;
+    if (sc) {
+      const max = Number(ex.maxMarks) || 100;
+      const earned = Number(sc.earnedMarks) || 0;
+      monthlyExams.push({
+        id: ex.id,
+        title: ex.title,
+        courseId: ex.courseId,
+        courseTitle: ex.courseTitle,
+        examDate: ex.examDate,
+        earnedMarks: earned,
+        maxMarks: max,
+        percentage: max > 0 ? Math.round((earned / max) * 100) : 0,
+        note: sc.note || '',
+        gradedAt: sc.gradedAt || '',
+      });
+    }
+  }
+
+  const avgOf = (arr: Array<{ percentage: number; maxMarks: number }>) => {
+    const valid = arr.filter((x) => x.maxMarks > 0);
+    if (valid.length === 0) return null;
+    return Math.round(valid.reduce((acc, x) => acc + x.percentage, 0) / valid.length);
+  };
+
+  const allScored = [
+    ...homework.filter((h) => h.status === 'graded' && h.maxMarks > 0),
+    ...quizzes.filter((q) => q.status === 'graded' && q.maxMarks > 0),
+    ...monthlyExams.filter((m) => m.maxMarks > 0),
+  ];
+
+  return res.json({
+    success: true,
+    student: {
+      id: studentId,
+      fullName: dirUser?.fullName || enrollment?.studentName || studentSubs[0]?.studentName || `Student #${studentId}`,
+      username: dirUser?.username || enrollment?.studentUsername || studentSubs[0]?.studentUsername || '',
+      grade: dirUser?.grade || enrollment?.grade || '',
+      courseId: enrollment?.courseId || studentSubs[0]?.courseId || '',
+      courseTitle: enrollment?.courseTitle || studentSubs[0]?.courseTitle || '',
+    },
+    homework,
+    quizzes,
+    monthlyExams,
+    summary: {
+      homeworkCount: homework.length,
+      homeworkAvg: avgOf(homework.filter((h) => h.status === 'graded')),
+      quizCount: quizzes.length,
+      quizAvg: avgOf(quizzes.filter((q) => q.status === 'graded')),
+      monthlyExamCount: monthlyExams.length,
+      monthlyExamAvg: avgOf(monthlyExams),
+      overallAvg: avgOf(allScored),
+    },
+  });
+});
+
+// Assistants Activity Tracker + Workload Summaries
 app.get('/api/assistants/activity', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const onlyAssistants = req.query.onlyAssistants === 'true';
   const allLogs = state.assistantLogs || [];
   const logs = onlyAssistants ? allLogs.filter((l: any) => l.isAssistant) : allLogs;
-  return res.json({ success: true, logs });
+
+  const summaryMap = new Map<
+    string,
+    {
+      actorUsername: string;
+      actorName: string;
+      isAssistant: boolean;
+      lastActiveAt: string | null;
+      totalActions: number;
+      homeworkGraded: number;
+      quizzesGraded: number;
+      examMarksRecorded: number;
+      contentManaged: number;
+      approvalsHandled: number;
+      groupsSet: Set<string>;
+    }
+  >();
+
+  // Seed default assistant & lead teacher so cards always show even before first logged action
+  summaryMap.set('assistant', {
+    actorUsername: 'assistant',
+    actorName: 'Teaching Assistant',
+    isAssistant: true,
+    lastActiveAt: null,
+    totalActions: 0,
+    homeworkGraded: 0,
+    quizzesGraded: 0,
+    examMarksRecorded: 0,
+    contentManaged: 0,
+    approvalsHandled: 0,
+    groupsSet: new Set<string>(),
+  });
+  if (!onlyAssistants) {
+    summaryMap.set('teacher', {
+      actorUsername: 'teacher',
+      actorName: 'Mr. Haitham',
+      isAssistant: false,
+      lastActiveAt: null,
+      totalActions: 0,
+      homeworkGraded: 0,
+      quizzesGraded: 0,
+      examMarksRecorded: 0,
+      contentManaged: 0,
+      approvalsHandled: 0,
+      groupsSet: new Set<string>(),
+    });
+  }
+
+  for (const log of logs) {
+    const key = String(log.actorUsername || (log.isAssistant ? 'assistant' : 'teacher')).toLowerCase();
+    let entry = summaryMap.get(key);
+    if (!entry) {
+      entry = {
+        actorUsername: String(log.actorUsername || key),
+        actorName: String(log.actorName || key),
+        isAssistant: Boolean(log.isAssistant),
+        lastActiveAt: null,
+        totalActions: 0,
+        homeworkGraded: 0,
+        quizzesGraded: 0,
+        examMarksRecorded: 0,
+        contentManaged: 0,
+        approvalsHandled: 0,
+        groupsSet: new Set<string>(),
+      };
+      summaryMap.set(key, entry);
+    }
+    entry.totalActions += 1;
+    if (!entry.lastActiveAt || String(log.createdAt) > entry.lastActiveAt) {
+      entry.lastActiveAt = String(log.createdAt);
+    }
+    if (log.courseId) entry.groupsSet.add(String(log.courseId));
+    const act = String(log.action || '').toLowerCase();
+    const det = String(log.details || '').toLowerCase();
+    if (act.includes('monthly exam mark')) {
+      entry.examMarksRecorded += 1;
+    } else if (act.includes('published') || act.includes('graded')) {
+      if (det.includes('quiz') || String(log.target || '').toLowerCase().includes('quiz')) {
+        entry.quizzesGraded += 1;
+      } else {
+        entry.homeworkGraded += 1;
+      }
+    } else if (act.includes('approv')) {
+      entry.approvalsHandled += 1;
+    } else {
+      entry.contentManaged += 1;
+    }
+  }
+
+  const nowMs = Date.now();
+  const summaries = Array.from(summaryMap.values()).map((s) => {
+    const lastMs = s.lastActiveAt ? Date.parse(s.lastActiveAt) : 0;
+    const ageHours = lastMs ? (nowMs - lastMs) / 36e5 : Infinity;
+    const status = ageHours <= 24 ? 'active_today' : ageHours <= 168 ? 'active_week' : 'idle';
+    return {
+      actorUsername: s.actorUsername,
+      actorName: s.actorName,
+      isAssistant: s.isAssistant,
+      status,
+      lastActiveAt: s.lastActiveAt,
+      totalActions: s.totalActions,
+      homeworkGraded: s.homeworkGraded,
+      quizzesGraded: s.quizzesGraded,
+      examMarksRecorded: s.examMarksRecorded,
+      contentManaged: s.contentManaged,
+      approvalsHandled: s.approvalsHandled,
+      activeGroups: Array.from(s.groupsSet),
+    };
+  });
+
+  return res.json({ success: true, logs, summaries });
 });
 
 // Serve frontend in dev or prod

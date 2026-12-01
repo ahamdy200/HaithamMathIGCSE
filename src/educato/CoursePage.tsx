@@ -809,14 +809,39 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                       )}
                     </div>
                     <div className="flex flex-wrap gap-3 text-xs">
+                      {lesson.quizFileUrl && (
+                        <a
+                          href={lesson.quizFileUrl.startsWith('/api/') ? apiUrl(lesson.quizFileUrl) : lesson.quizFileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-indigo-700 font-semibold hover:underline"
+                        >
+                          {lesson.quizFileName || lesson.quizTitle || 'Quiz File'}
+                        </a>
+                      )}
+                      {lesson.homeworkFileUrl && (
+                        <a
+                          href={lesson.homeworkFileUrl.startsWith('/api/') ? apiUrl(lesson.homeworkFileUrl) : lesson.homeworkFileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-emerald-700 font-semibold hover:underline"
+                        >
+                          {lesson.homeworkFileName || lesson.homeworkTitle || 'Homework File'}
+                        </a>
+                      )}
                       {lesson.youtubeUrl && (
                         <a href={lesson.youtubeUrl} target="_blank" rel="noopener noreferrer" className="text-red-700 font-semibold hover:underline inline-flex items-center gap-1">
                           <Video className="w-3.5 h-3.5" /> Video Lesson
                         </a>
                       )}
                       {lesson.extraSheetsUrl && (
-                        <a href={lesson.extraSheetsUrl} target="_blank" rel="noopener noreferrer" className="text-[#1B365D] font-semibold hover:underline">
-                          {lesson.extraSheetsTitle || 'Extra Sheet'}
+                        <a
+                          href={lesson.extraSheetsUrl.startsWith('/api/') ? apiUrl(lesson.extraSheetsUrl) : lesson.extraSheetsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1B365D] font-semibold hover:underline"
+                        >
+                          {lesson.extraSheetsFileName || lesson.extraSheetsTitle || 'Extra Sheet'}
                         </a>
                       )}
                     </div>

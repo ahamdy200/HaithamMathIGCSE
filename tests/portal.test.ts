@@ -316,7 +316,44 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
       Authorization: `Bearer ${approvedLogin.json.portalToken}`,
     };
 
-    // 8. Lessons CRUD & student role sanitization (model answers stripped for students)
+    // 8. Lessons upload, CRUD & student role sanitization (model answers & key URLs stripped/protected)
+    const samplePdfB64 = Buffer.from('%PDF-1.4\n%test\n%%EOF').toString('base64');
+    const quizUpload = await req('/api/lessons/upload', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        fileName: 'quiz_sheet.pdf',
+        fileBase64: `data:application/pdf;base64,${samplePdfB64}`,
+        isModelAnswer: false,
+      }),
+    });
+    assert.equal(quizUpload.status, 200);
+    assert.ok(String(quizUpload.json?.url || '').startsWith('/api/course-materials/file/lesson_file_'));
+
+    const keyUpload = await req('/api/lessons/upload', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        fileName: 'quiz_key.pdf',
+        fileBase64: `data:application/pdf;base64,${samplePdfB64}`,
+        isModelAnswer: true,
+      }),
+    });
+    assert.equal(keyUpload.status, 200);
+    assert.ok(String(keyUpload.json?.url || '').startsWith('/api/course-materials/file/lesson_key_'));
+
+    const keyAsStudent = await req(String(keyUpload.json.url), {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(keyAsStudent.status, 403);
+
+    const keyAsTeacher = await req(String(keyUpload.json.url), {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(keyAsTeacher.status, 200);
+
     const lessonCreate = await req('/api/lessons', {
       method: 'POST',
       headers: edHeaders,
@@ -324,16 +361,24 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
         name: 'Linear Graphs Lesson',
         courseId: 'year-7',
         courseTitle: 'Year 7',
-        deadline: '2026-12-20',
+        deadline: '2026-12-20T18:30',
         quizTitle: 'Gradient Quiz',
         quizMaxMarks: 15,
+        quizFileUrl: quizUpload.json.url,
+        quizFileName: 'quiz_sheet.pdf',
         quizModelAnswer: 'SECRET_QUIZ_KEY',
+        quizModelAnswerUrl: keyUpload.json.url,
+        quizModelAnswerFileName: 'quiz_key.pdf',
         homeworkTitle: 'Graphing Sheet',
         homeworkMaxMarks: 25,
+        homeworkFileUrl: 'https://example.com/hw.pdf',
         homeworkModelAnswer: 'SECRET_HW_KEY',
+        homeworkModelAnswerUrl: keyUpload.json.url,
         youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
         extraSheetsTitle: 'Extra Pack',
+        extraSheetsUrl: quizUpload.json.url,
         extraSheetsModelAnswer: 'SECRET_EXTRA_KEY',
+        extraSheetsModelAnswerUrl: keyUpload.json.url,
       }),
     });
     assert.equal(lessonCreate.status, 200);
@@ -347,8 +392,13 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.equal(lessonsAsStudent.status, 200);
     const studentLesson = lessonsAsStudent.json?.lessons?.find((l: any) => l.id === lessonId);
     assert.ok(studentLesson);
+    assert.equal(studentLesson.quizFileUrl, quizUpload.json.url);
+    assert.equal(studentLesson.homeworkFileUrl, 'https://example.com/hw.pdf');
     assert.equal(studentLesson.quizModelAnswer, undefined);
+    assert.equal(studentLesson.quizModelAnswerUrl, undefined);
     assert.equal(studentLesson.homeworkModelAnswer, undefined);
+    assert.equal(studentLesson.homeworkModelAnswerUrl, undefined);
+    assert.equal(studentLesson.extraSheetsModelAnswerUrl, undefined);
 
     const lessonEdit = await req(`/api/lessons/${lessonId}`, {
       method: 'PUT',
@@ -373,12 +423,26 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
         courseId: 'year-6-checkpoint',
         courseTitle: 'Year 6 Checkpoint',
         maxMarks: 50,
+        examFileUrl: quizUpload.json.url,
+        examFileName: 'exam.pdf',
+        modelAnswerUrl: keyUpload.json.url,
+        modelAnswerFileName: 'exam_key.pdf',
         modelAnswerText: '1) 42',
       }),
     });
     assert.equal(mExamCreate.status, 200);
     const examId = mExamCreate.json?.exam?.id;
     assert.ok(examId);
+
+    const mExamsAsStudent = await req('/api/monthly-exams?courseId=year-6-checkpoint', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(mExamsAsStudent.status, 200);
+    const studentExam = mExamsAsStudent.json?.exams?.find((e: any) => e.id === examId);
+    assert.ok(studentExam);
+    assert.equal(studentExam.modelAnswerUrl, undefined);
+    assert.equal(studentExam.modelAnswerText, undefined);
 
     const mExamScore = await req(`/api/monthly-exams/${examId}/scores`, {
       method: 'POST',
@@ -392,6 +456,14 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     });
     assert.equal(mExamScore.status, 200);
     assert.equal(mExamScore.json?.exam?.scores?.[0]?.earnedMarks, 46);
+
+    const studentReportRes = await req(`/api/reports/student/${regStudentId}`, {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(studentReportRes.status, 200);
+    assert.equal(studentReportRes.json?.monthlyExams?.length, 1);
+    assert.equal(studentReportRes.json?.summary?.monthlyExamAvg, 92);
 
     const mExamEdit = await req(`/api/monthly-exams/${examId}`, {
       method: 'PUT',
@@ -412,10 +484,22 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
         courseId: 'year-6-checkpoint',
         courseTitle: 'Year 6 Checkpoint',
         topic: 'Fractions & Percentages',
+        resourceUrl: quizUpload.json.url,
+        videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        modelAnswerUrl: keyUpload.json.url,
+        modelAnswerText: 'REV_KEY',
       }),
     });
     assert.equal(revCreate.status, 200);
     const revId = revCreate.json?.revision?.id;
+    const revAsStudent = await req('/api/revisions?courseId=year-6-checkpoint', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    const studentRev = revAsStudent.json?.revisions?.find((r: any) => r.id === revId);
+    assert.ok(studentRev);
+    assert.equal(studentRev.modelAnswerUrl, undefined);
+    assert.equal(studentRev.modelAnswerText, undefined);
     const revEdit = await req(`/api/revisions/${revId}`, {
       method: 'PUT',
       headers: edHeaders,
@@ -435,6 +519,8 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
         sessionYear: 'Oct/Nov 2025',
         courseId: 'year-9',
         courseTitle: 'Year 9',
+        questionPaperUrl: quizUpload.json.url,
+        markSchemeUrl: quizUpload.json.url,
       }),
     });
     assert.equal(ppCreate.status, 200);
@@ -452,6 +538,8 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.equal(activityRes.status, 200);
     assert.ok(Array.isArray(activityRes.json?.logs));
     assert.ok(activityRes.json.logs.length > 0);
+    assert.ok(Array.isArray(activityRes.json?.summaries));
+    assert.ok(activityRes.json.summaries.length > 0);
 
     // Cleanup registered test student
     const cleanupUser = await req(`/api/directory/users/${regStudentId}`, {

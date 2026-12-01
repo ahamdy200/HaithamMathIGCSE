@@ -1,8 +1,23 @@
-import React from 'react';
-import { ClipboardCheck, FileCheck2, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  FileCheck2,
+  FileSpreadsheet,
+  PencilLine,
+  PlusCircle,
+  ScrollText,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+} from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { Course } from './courses';
 import { clearEducatorSession } from '../components/Auth/AdminPinModal';
+import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 
 interface SidebarProps {
   activeCourseId: string | null;
@@ -36,6 +51,23 @@ export function Sidebar({
   const { user, logout } = useAuth();
   const isTeacher = user?.role === 'teacher';
   const isParent = user?.role === 'parent';
+  const isLessonsRoute = activeView === 'lessons-new' || activeView === 'lessons-edit';
+  const isMonthlyExamsRoute =
+    activeView === 'monthly-exams-new' || activeView === 'monthly-exams-edit';
+  const [lessonsOpen, setLessonsOpen] = useState(true);
+  const [monthlyExamsOpen, setMonthlyExamsOpen] = useState(true);
+
+  useEffect(() => {
+    if (isLessonsRoute) {
+      setLessonsOpen(true);
+    }
+  }, [isLessonsRoute]);
+
+  useEffect(() => {
+    if (isMonthlyExamsRoute) {
+      setMonthlyExamsOpen(true);
+    }
+  }, [isMonthlyExamsRoute]);
 
   const navItems = isTeacher
     ? [
@@ -66,21 +98,29 @@ export function Sidebar({
         }`}
       >
       {/* Header */}
-      <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-        {!collapsed && (
+      <div className="p-3.5 border-b border-gray-100 flex items-center justify-between gap-2">
+        {!collapsed ? (
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 bg-[#163252] rounded-lg flex items-center justify-center text-white font-serif font-extrabold text-lg shrink-0 shadow-xs">
-              H
-            </div>
+            <img
+              src={HAITHAM_LOGO_SRC}
+              alt="Mr. Haitham Hussien Logo"
+              className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-sm ring-1 ring-[#163252]/20 bg-[#163252]"
+            />
             <div className="min-w-0">
               <span className="font-bold text-[#163252] text-sm block truncate math-serif">Math made easy</span>
               <span className="text-[10px] text-[#5b7797] block truncate teacher-handwriting">The Blue Notebook</span>
             </div>
           </div>
+        ) : (
+          <img
+            src={HAITHAM_LOGO_SRC}
+            alt="Haitham Logo"
+            className="w-8 h-8 rounded-lg object-cover shrink-0 shadow-xs ring-1 ring-[#163252]/20 bg-[#163252] hidden md:block"
+          />
         )}
         <button
           onClick={onToggle}
-          className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition"
+          className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition shrink-0"
           title="Toggle Sidebar"
         >
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -168,6 +208,185 @@ export function Sidebar({
             </button>
           );
         })}
+
+        {isTeacher && (
+          <div className="mt-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (collapsed) {
+                  onSelectView('lessons-new');
+                } else {
+                  setLessonsOpen((prev) => !prev);
+                }
+              }}
+              onMouseEnter={() => onPrefetchView?.('lessons-new')}
+              onFocus={() => onPrefetchView?.('lessons-new')}
+              aria-expanded={collapsed ? undefined : lessonsOpen}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
+                isLessonsRoute
+                  ? 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
+                  : 'text-gray-600 hover:bg-gray-50'
+              }`}
+              title="Lessons"
+            >
+              <BookOpen className="w-4 h-4 flex-shrink-0" />
+              {!collapsed && (
+                <>
+                  <span className="text-xs flex-1 truncate font-semibold">Lessons</span>
+                  {lessonsOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                  )}
+                </>
+              )}
+            </button>
+
+            {!collapsed && lessonsOpen && (
+              <div className="ms-3 ps-3 border-s border-[#d7e2ef] space-y-0.5 mt-0.5 mb-1">
+                <button
+                  type="button"
+                  onClick={() => onSelectView('lessons-new')}
+                  onMouseEnter={() => onPrefetchView?.('lessons-new')}
+                  onFocus={() => onPrefetchView?.('lessons-new')}
+                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
+                    activeView === 'lessons-new'
+                      ? 'bg-[#163252] text-white font-semibold shadow-2xs'
+                      : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
+                  }`}
+                >
+                  <PlusCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span className="truncate">New Lesson</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectView('lessons-edit')}
+                  onMouseEnter={() => onPrefetchView?.('lessons-edit')}
+                  onFocus={() => onPrefetchView?.('lessons-edit')}
+                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
+                    activeView === 'lessons-edit'
+                      ? 'bg-[#163252] text-white font-semibold shadow-2xs'
+                      : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
+                  }`}
+                >
+                  <PencilLine className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span className="truncate">Edit Lesson</span>
+                </button>
+              </div>
+            )}
+
+            {/* Monthly Exams collapsible dropdown */}
+            <div className="mt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (collapsed) {
+                    onSelectView('monthly-exams-new');
+                  } else {
+                    setMonthlyExamsOpen((prev) => !prev);
+                  }
+                }}
+                onMouseEnter={() => onPrefetchView?.('monthly-exams-new')}
+                onFocus={() => onPrefetchView?.('monthly-exams-new')}
+                aria-expanded={collapsed ? undefined : monthlyExamsOpen}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
+                  isMonthlyExamsRoute
+                    ? 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
+                    : 'text-gray-600 hover:bg-gray-50'
+                }`}
+                title="Monthly Exams"
+              >
+                <CalendarClock className="w-4 h-4 flex-shrink-0" />
+                {!collapsed && (
+                  <>
+                    <span className="text-xs flex-1 truncate font-semibold">Monthly Exams</span>
+                    {monthlyExamsOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                    )}
+                  </>
+                )}
+              </button>
+
+              {!collapsed && monthlyExamsOpen && (
+                <div className="ms-3 ps-3 border-s border-[#d7e2ef] space-y-0.5 mt-0.5 mb-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectView('monthly-exams-new')}
+                    onMouseEnter={() => onPrefetchView?.('monthly-exams-new')}
+                    onFocus={() => onPrefetchView?.('monthly-exams-new')}
+                    className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
+                      activeView === 'monthly-exams-new'
+                        ? 'bg-[#163252] text-white font-semibold shadow-2xs'
+                        : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
+                    }`}
+                  >
+                    <PlusCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">New Monthly Exam</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectView('monthly-exams-edit')}
+                    onMouseEnter={() => onPrefetchView?.('monthly-exams-edit')}
+                    onFocus={() => onPrefetchView?.('monthly-exams-edit')}
+                    className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
+                      activeView === 'monthly-exams-edit'
+                        ? 'bg-[#163252] text-white font-semibold shadow-2xs'
+                        : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
+                    }`}
+                  >
+                    <PencilLine className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">Edit Monthly Exam</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Students Reports, Assistants Tracker, Revisions, Past Papers */}
+            {[
+              { id: 'students-reports', label: 'Students Reports', badge: 'Excel', Icon: FileSpreadsheet },
+              { id: 'assistants-tracker', label: 'Assistants Tracker', badge: 'Activity', Icon: UserCheck },
+              { id: 'revisions', label: 'Revisions', badge: 'Packs', Icon: Sparkles },
+              { id: 'past-papers', label: 'Past Papers', badge: 'Add/Edit', Icon: ScrollText },
+            ].map((item) => {
+              const NavIcon = item.Icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectView(item.id)}
+                  onMouseEnter={() => onPrefetchView?.(item.id)}
+                  onFocus={() => onPrefetchView?.(item.id)}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
+                    isActive
+                      ? 'bg-[#163252] text-white font-semibold shadow-2xs'
+                      : 'text-gray-600 hover:bg-gray-50'
+                  }`}
+                  title={item.label}
+                >
+                  <NavIcon className="w-4 h-4 flex-shrink-0" />
+                  {!collapsed && (
+                    <>
+                      <span className="text-xs flex-1 truncate">{item.label}</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                          isActive
+                            ? 'bg-white/15 text-sky-100'
+                            : 'bg-gray-100 text-gray-500'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {!collapsed && (
           <div className="px-3 pt-4 pb-2">

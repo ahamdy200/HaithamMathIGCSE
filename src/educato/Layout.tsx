@@ -16,6 +16,12 @@ const loadCoursePage = () => import('./CoursePage');
 const loadProgressPage = () => import('./ProgressPage');
 const loadStudentHomeworkPortal = () => import('../components/StudentHomeworkPortal');
 const loadStudentManagementView = () => import('../components/Admin/StudentManagementView');
+const loadTeacherLessonsPage = () => import('../components/TeacherLessonsPage');
+const loadTeacherMonthlyExamsPage = () => import('../components/TeacherMonthlyExamsPage');
+const loadTeacherStudentsReportsPage = () => import('../components/TeacherStudentsReportsPage');
+const loadTeacherAssistantsTrackerPage = () => import('../components/TeacherAssistantsTrackerPage');
+const loadTeacherRevisionsPage = () => import('../components/TeacherRevisionsPage');
+const loadTeacherPastPapersPage = () => import('../components/TeacherPastPapersPage');
 
 const CoursePage = lazy(() =>
   loadCoursePage().then((m) => ({ default: m.CoursePage }))
@@ -29,12 +35,37 @@ const StudentHomeworkPortal = lazy(() =>
 const StudentManagementView = lazy(() =>
   loadStudentManagementView().then((m) => ({ default: m.StudentManagementView }))
 );
+const TeacherLessonsPage = lazy(() =>
+  loadTeacherLessonsPage().then((m) => ({ default: m.TeacherLessonsPage }))
+);
+const TeacherMonthlyExamsPage = lazy(() =>
+  loadTeacherMonthlyExamsPage().then((m) => ({ default: m.TeacherMonthlyExamsPage }))
+);
+const TeacherStudentsReportsPage = lazy(() =>
+  loadTeacherStudentsReportsPage().then((m) => ({ default: m.TeacherStudentsReportsPage }))
+);
+const TeacherAssistantsTrackerPage = lazy(() =>
+  loadTeacherAssistantsTrackerPage().then((m) => ({ default: m.TeacherAssistantsTrackerPage }))
+);
+const TeacherRevisionsPage = lazy(() =>
+  loadTeacherRevisionsPage().then((m) => ({ default: m.TeacherRevisionsPage }))
+);
+const TeacherPastPapersPage = lazy(() =>
+  loadTeacherPastPapersPage().then((m) => ({ default: m.TeacherPastPapersPage }))
+);
 
 function prefetchViewChunk(view: string) {
   if (view === 'course') void loadCoursePage();
   else if (view === 'progress') void loadProgressPage();
   else if (view === 'homework-studio') void loadStudentHomeworkPortal();
   else if (view === 'admin-console') void loadStudentManagementView();
+  else if (view === 'lessons-new' || view === 'lessons-edit') void loadTeacherLessonsPage();
+  else if (view === 'monthly-exams-new' || view === 'monthly-exams-edit')
+    void loadTeacherMonthlyExamsPage();
+  else if (view === 'students-reports') void loadTeacherStudentsReportsPage();
+  else if (view === 'assistants-tracker') void loadTeacherAssistantsTrackerPage();
+  else if (view === 'revisions') void loadTeacherRevisionsPage();
+  else if (view === 'past-papers') void loadTeacherPastPapersPage();
 }
 
 export function Layout() {
@@ -186,7 +217,21 @@ export function Layout() {
 
   const handleSelectView = (view: string) => {
     if (!isTeacher) {
-      if (view === 'modelkey' || view === 'upload-studio' || view === 'admin-console') return;
+      if (
+        view === 'modelkey' ||
+        view === 'upload-studio' ||
+        view === 'admin-console' ||
+        view === 'lessons-new' ||
+        view === 'lessons-edit' ||
+        view === 'monthly-exams-new' ||
+        view === 'monthly-exams-edit' ||
+        view === 'students-reports' ||
+        view === 'assistants-tracker' ||
+        view === 'revisions' ||
+        view === 'past-papers'
+      ) {
+        return;
+      }
       if (!isApprovedStudent && !isParent && (view === 'homework-studio' || view === 'course')) {
         setActiveView('dashboard');
         return;
@@ -451,6 +496,29 @@ export function Layout() {
                 }}
               />
             )}
+            {(activeView === 'lessons-new' || activeView === 'lessons-edit') && isTeacher && (
+              <TeacherLessonsPage
+                mode={activeView === 'lessons-new' ? 'new' : 'edit'}
+                onSwitchMode={(nextMode) =>
+                  handleSelectView(nextMode === 'new' ? 'lessons-new' : 'lessons-edit')
+                }
+              />
+            )}
+            {(activeView === 'monthly-exams-new' || activeView === 'monthly-exams-edit') &&
+              isTeacher && (
+                <TeacherMonthlyExamsPage
+                  mode={activeView === 'monthly-exams-new' ? 'new' : 'edit'}
+                  onSwitchMode={(nextMode) =>
+                    handleSelectView(
+                      nextMode === 'new' ? 'monthly-exams-new' : 'monthly-exams-edit'
+                    )
+                  }
+                />
+              )}
+            {activeView === 'students-reports' && isTeacher && <TeacherStudentsReportsPage />}
+            {activeView === 'assistants-tracker' && isTeacher && <TeacherAssistantsTrackerPage />}
+            {activeView === 'revisions' && isTeacher && <TeacherRevisionsPage />}
+            {activeView === 'past-papers' && isTeacher && <TeacherPastPapersPage />}
           </Suspense>
         </div>
 

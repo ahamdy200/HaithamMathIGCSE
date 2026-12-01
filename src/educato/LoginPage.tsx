@@ -4,6 +4,7 @@ import { DOMAINS } from './students';
 import { COURSES } from './courses';
 import { apiUrl } from '../utils/apiBase';
 import { TeacherBioCard } from '../components/TeacherBioCard';
+import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 
 export function LoginPage() {
   const { loginWithDirectory } = useAuth();
@@ -75,8 +76,12 @@ export function LoginPage() {
       <div className="relative w-full max-w-lg space-y-5">
         <div className="bg-white rounded-2xl shadow-xl border border-[#d3dfec] p-8">
           <div className="text-center mb-6">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-[#163252] rounded-2xl mb-4 shadow-lg text-white font-serif text-3xl font-black">
-              H
+            <div className="inline-flex items-center justify-center mb-4">
+              <img
+                src={HAITHAM_LOGO_SRC}
+                alt="Mr. Haitham Hussien Crest"
+                className="w-20 h-20 rounded-2xl object-cover shadow-xl ring-2 ring-[#163252]/20 bg-[#163252]"
+              />
             </div>
             <h1 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h1>
             <p className="text-[#5b7797] mt-1 text-sm">The Blue Notebook &bull; Cambridge &amp; Edexcel IGCSE Portal</p>

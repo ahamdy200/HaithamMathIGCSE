@@ -666,13 +666,20 @@ export function DashboardPage({
         </div>
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           <div className="lg:col-span-7 space-y-4">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="text-[10px] font-mono uppercase tracking-[0.18em] text-sky-200/80">
-                01 / A FRESH PAGE
-              </span>
-              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-sky-100 font-semibold">
-                Math Made Easy &bull; The Blue Notebook
-              </span>
+            <div className="flex items-center gap-3 flex-wrap">
+              <img
+                src={`${import.meta.env.BASE_URL}assets/haitham-logo.png`}
+                alt="Mr. Haitham Crest"
+                className="w-12 h-12 rounded-2xl object-cover shadow-lg ring-2 ring-sky-200/30 bg-[#163252] shrink-0"
+              />
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="text-[10px] font-mono uppercase tracking-[0.18em] text-sky-200/80">
+                  01 / A FRESH PAGE
+                </span>
+                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-sky-100 font-semibold">
+                  Math Made Easy &bull; The Blue Notebook
+                </span>
+              </div>
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-bold math-serif leading-tight tracking-tight text-white">
@@ -1524,15 +1531,40 @@ export function DashboardPage({
                         {l.homeworkMaxMarks > 0 && <span>HW: {l.homeworkTitle || 'Homework'} ({l.homeworkMaxMarks} marks)</span>}
                       </div>
                       {l.homeworkNotes && <p className="text-xs text-slate-600">{l.homeworkNotes}</p>}
-                      <div className="flex flex-wrap gap-2 pt-1">
+                      <div className="flex flex-wrap gap-2.5 pt-1">
+                        {l.quizFileUrl && (
+                          <a
+                            href={l.quizFileUrl.startsWith('/api/') ? apiUrl(l.quizFileUrl) : l.quizFileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-bold text-indigo-700 hover:underline"
+                          >
+                            {l.quizFileName || l.quizTitle || 'Open Quiz File'} &rarr;
+                          </a>
+                        )}
+                        {l.homeworkFileUrl && (
+                          <a
+                            href={l.homeworkFileUrl.startsWith('/api/') ? apiUrl(l.homeworkFileUrl) : l.homeworkFileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-bold text-emerald-700 hover:underline"
+                          >
+                            {l.homeworkFileName || l.homeworkTitle || 'Open Homework File'} &rarr;
+                          </a>
+                        )}
                         {l.youtubeUrl && (
                           <a href={l.youtubeUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-red-700 hover:underline">
                             Watch Lesson Video &rarr;
                           </a>
                         )}
                         {l.extraSheetsUrl && (
-                          <a href={l.extraSheetsUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-[#1B365D] hover:underline">
-                            {l.extraSheetsTitle || 'Open Extra Sheet'} &rarr;
+                          <a
+                            href={l.extraSheetsUrl.startsWith('/api/') ? apiUrl(l.extraSheetsUrl) : l.extraSheetsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-bold text-[#1B365D] hover:underline"
+                          >
+                            {l.extraSheetsFileName || l.extraSheetsTitle || 'Open Extra Sheet'} &rarr;
                           </a>
                         )}
                       </div>

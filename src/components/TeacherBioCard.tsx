@@ -7,14 +7,20 @@ interface TeacherBioCardProps {
 
 export const TeacherBioCard: React.FC<TeacherBioCardProps> = ({ compact = false }) => {
   const portraitSrc = `${import.meta.env.BASE_URL}assets/mr-haitham-portrait.jpg`;
+  const logoSrc = `${import.meta.env.BASE_URL}assets/haitham-logo.png`;
 
   return (
     <section
       aria-label="About the teacher"
-      className={`bg-white rounded-2xl border border-[#DCE5F0] shadow-xs overflow-hidden ${
+      className={`relative bg-white rounded-2xl border border-[#DCE5F0] shadow-xs overflow-hidden ${
         compact ? 'p-4' : 'p-5 sm:p-6'
       }`}
     >
+      <img
+        src={logoSrc}
+        alt="Haitham Emblem"
+        className="hidden sm:block absolute top-4 end-4 w-9 h-9 rounded-xl object-cover ring-1 ring-[#163252]/15 shadow-xs opacity-95"
+      />
       <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5">
         <div
           className={`shrink-0 rounded-2xl overflow-hidden border border-[#C5D6E8] bg-[#163252] shadow-sm ${

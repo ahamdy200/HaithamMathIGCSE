@@ -233,15 +233,26 @@ export interface TeacherLessonRecord {
   quizTitle?: string;
   quizMaxMarks: number;
   quizPrompt?: string;
+  quizFileUrl?: string;
+  quizFileName?: string;
   quizModelAnswer?: string;
+  quizModelAnswerUrl?: string;
+  quizModelAnswerFileName?: string;
   homeworkTitle?: string;
   homeworkMaxMarks: number;
   homeworkNotes?: string;
+  homeworkFileUrl?: string;
+  homeworkFileName?: string;
   homeworkModelAnswer?: string;
+  homeworkModelAnswerUrl?: string;
+  homeworkModelAnswerFileName?: string;
   youtubeUrl?: string;
   extraSheetsTitle?: string;
   extraSheetsUrl?: string;
+  extraSheetsFileName?: string;
   extraSheetsModelAnswer?: string;
+  extraSheetsModelAnswerUrl?: string;
+  extraSheetsModelAnswerFileName?: string;
   createdAt: string;
   updatedAt?: string;
   createdBy: string;
@@ -264,7 +275,10 @@ export interface MonthlyExamRecord {
   maxMarks: number;
   examNotes?: string;
   examFileUrl?: string;
+  examFileName?: string;
   modelAnswerText?: string;
+  modelAnswerUrl?: string;
+  modelAnswerFileName?: string;
   scores?: MonthlyExamScore[];
   createdAt: string;
   updatedAt?: string;
@@ -278,8 +292,12 @@ export interface RevisionPackRecord {
   courseTitle: string;
   topic?: string;
   resourceUrl?: string;
+  fileName?: string;
+  videoUrl?: string;
   notes?: string;
   modelAnswerText?: string;
+  modelAnswerUrl?: string;
+  modelAnswerFileName?: string;
   hiddenForStudents?: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -295,7 +313,9 @@ export interface PastPaperRecord {
   courseId: string;
   courseTitle: string;
   questionPaperUrl?: string;
+  questionPaperFileName?: string;
   markSchemeUrl?: string;
+  markSchemeFileName?: string;
   markSchemeText?: string;
   hiddenForStudents?: boolean;
   createdAt: string;
@@ -313,4 +333,19 @@ export interface AssistantActivityLog {
   courseId?: string;
   details?: string;
   createdAt: string;
+}
+
+export interface AssistantWorkloadSummary {
+  actorUsername: string;
+  actorName: string;
+  isAssistant: boolean;
+  status: 'active_today' | 'active_week' | 'idle';
+  lastActiveAt: string | null;
+  totalActions: number;
+  homeworkGraded: number;
+  quizzesGraded: number;
+  examMarksRecorded: number;
+  contentManaged: number;
+  approvalsHandled: number;
+  activeGroups: string[];
 }
