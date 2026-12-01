@@ -2379,6 +2379,8 @@ interface PortalState {
   directoryUsers: DirectorySeatUser[];
   customVideos: Record<string, any[]>;
   customMaterials: Record<string, any[]>;
+  deletedBuiltInVideos?: Record<string, string[]>;
+  deletedBuiltInMaterials?: Record<string, string[]>;
   courseFolders: Record<string, CourseMajorFolderRecord[]>;
   foldersDefaultHiddenApplied?: boolean;
   rubricCalibrations: Record<string, string[]>;
@@ -2557,24 +2559,21 @@ function createDefaultMajorFolders(): CourseMajorFolderRecord[] {
 
 function normalizeCourseFolders(existing?: CourseMajorFolderRecord[]): CourseMajorFolderRecord[] {
   const defaults = createDefaultMajorFolders();
-  if (!Array.isArray(existing) || existing.length === 0) return defaults;
-  return defaults.map((defMajor, mIdx) => {
-    const foundMajor = existing.find((m) => m?.id === defMajor.id) || existing[mIdx];
-    const existingSubs = Array.isArray(foundMajor?.subFolders) ? foundMajor.subFolders : [];
-    const normalizedSubs = defMajor.subFolders.map((defSub, sIdx) => {
-      const foundSub = existingSubs.find((s) => s?.id === defSub.id) || existingSubs[sIdx];
-      return {
-        id: defSub.id,
-        name: foundSub?.name && String(foundSub.name).trim() ? String(foundSub.name).trim() : defSub.name,
-        hiddenForStudents:
-          typeof foundSub?.hiddenForStudents === 'boolean' ? foundSub.hiddenForStudents : true,
-      };
-    });
-    return {
-      id: defMajor.id,
-      name: foundMajor?.name && String(foundMajor.name).trim() ? String(foundMajor.name).trim() : defMajor.name,
+  if (!Array.isArray(existing)) return defaults;
+  if (existing.length === 0) return [];
+  return existing.map((m, mIdx) => {
+    const rawSubs = Array.isArray(m?.subFolders) ? m.subFolders : [];
+    const normalizedSubs = rawSubs.map((s, sIdx) => ({
+      id: s?.id && String(s.id).trim() ? String(s.id).trim() : `sf-${sIdx + 1}`,
+      name: s?.name && String(s.name).trim() ? String(s.name).trim() : `Sub-Folder ${sIdx + 1}`,
       hiddenForStudents:
-        typeof foundMajor?.hiddenForStudents === 'boolean' ? foundMajor.hiddenForStudents : true,
+        typeof s?.hiddenForStudents === 'boolean' ? s.hiddenForStudents : true,
+    }));
+    return {
+      id: m?.id && String(m.id).trim() ? String(m.id).trim() : `mf-${mIdx + 1}`,
+      name: m?.name && String(m.name).trim() ? String(m.name).trim() : `Folder ${mIdx + 1}`,
+      hiddenForStudents:
+        typeof m?.hiddenForStudents === 'boolean' ? m.hiddenForStudents : true,
       subFolders: normalizedSubs,
     };
   });
@@ -2630,6 +2629,14 @@ function loadPortalState(): PortalState {
         directoryUsers: Array.isArray(parsed?.directoryUsers) ? parsed.directoryUsers : [],
         customVideos: parsed?.customVideos && typeof parsed.customVideos === 'object' ? parsed.customVideos : {},
         customMaterials: parsed?.customMaterials && typeof parsed.customMaterials === 'object' ? parsed.customMaterials : {},
+        deletedBuiltInVideos:
+          parsed?.deletedBuiltInVideos && typeof parsed.deletedBuiltInVideos === 'object'
+            ? parsed.deletedBuiltInVideos
+            : {},
+        deletedBuiltInMaterials:
+          parsed?.deletedBuiltInMaterials && typeof parsed.deletedBuiltInMaterials === 'object'
+            ? parsed.deletedBuiltInMaterials
+            : {},
         courseFolders: parsed?.courseFolders && typeof parsed.courseFolders === 'object' ? parsed.courseFolders : {},
         foldersDefaultHiddenApplied: Boolean(parsed?.foldersDefaultHiddenApplied),
         rubricCalibrations: parsed?.rubricCalibrations && typeof parsed.rubricCalibrations === 'object' ? parsed.rubricCalibrations : {},
@@ -2671,6 +2678,8 @@ function loadPortalState(): PortalState {
     directoryUsers: [],
     customVideos: {},
     customMaterials: {},
+    deletedBuiltInVideos: {},
+    deletedBuiltInMaterials: {},
     courseFolders: {},
     foldersDefaultHiddenApplied: true,
     rubricCalibrations: {},
@@ -4567,7 +4576,8 @@ app.get('/api/courses/:courseId/videos', requirePortalAuth, (req: Request, res: 
       return true;
     });
   }
-  return res.json({ success: true, videos });
+  const deletedBuiltInVideos = state.deletedBuiltInVideos?.[req.params.courseId] || [];
+  return res.json({ success: true, videos, deletedBuiltInVideos });
 });
 
 app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, res: Response) => {
@@ -4635,17 +4645,38 @@ app.patch('/api/courses/:courseId/videos/:videoId', requireEducatorAuth, (req: R
   return res.json({ success: true, video: updated, videos: list });
 });
 
-app.delete('/api/courses/:courseId/videos/:videoId', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/courses/:courseId/videos/:videoId', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
+  const videoId = req.params.videoId;
   const list = state.customVideos?.[courseId] || [];
-  const next = list.filter((v: any) => v.id !== req.params.videoId);
-  if (next.length === list.length) {
-    return res.status(404).json({ success: false, error: 'Video not found.' });
+  const next = list.filter((v: any) => v.id !== videoId);
+  if (next.length < list.length) {
+    state.customVideos = state.customVideos || {};
+    state.customVideos[courseId] = next;
+    recordAssistantActivity(state, req, 'Deleted Video', videoId, undefined, courseId);
+    savePortalState(state);
+    return res.json({
+      success: true,
+      videos: next,
+      deletedBuiltInVideos: state.deletedBuiltInVideos?.[courseId] || [],
+    });
   }
-  state.customVideos[courseId] = next;
-  savePortalState(state);
-  return res.json({ success: true, videos: next });
+  // If not in customVideos, mark as deleted built-in template video for this course
+  state.deletedBuiltInVideos = state.deletedBuiltInVideos || {};
+  const prevDel = Array.isArray(state.deletedBuiltInVideos[courseId])
+    ? state.deletedBuiltInVideos[courseId]
+    : [];
+  if (!prevDel.includes(videoId)) {
+    state.deletedBuiltInVideos[courseId] = [...prevDel, videoId];
+    recordAssistantActivity(state, req, 'Deleted Template Video', videoId, undefined, courseId);
+    savePortalState(state);
+  }
+  return res.json({
+    success: true,
+    videos: list,
+    deletedBuiltInVideos: state.deletedBuiltInVideos[courseId],
+  });
 });
 
 function formatFileSizeBytes(bytes: number): string {
@@ -4679,7 +4710,8 @@ app.get('/api/courses/:courseId/materials', requirePortalAuth, (req: Request, re
       return true;
     });
   }
-  return res.json({ success: true, materials });
+  const deletedBuiltInMaterials = state.deletedBuiltInMaterials?.[req.params.courseId] || [];
+  return res.json({ success: true, materials, deletedBuiltInMaterials });
 });
 
 app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request, res: Response) => {
@@ -4810,26 +4842,48 @@ app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request,
   }
 });
 
-app.delete('/api/courses/:courseId/materials/:materialId', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/courses/:courseId/materials/:materialId', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
+  const materialId = req.params.materialId;
   const list = state.customMaterials?.[courseId] || [];
-  const target = list.find((m: any) => m.id === req.params.materialId);
-  if (!target) {
-    return res.status(404).json({ success: false, error: 'Material not found.' });
-  }
-  if (target.storedFileName) {
-    try {
-      const diskPath = path.join(COURSE_MATERIALS_DIR, path.basename(String(target.storedFileName)));
-      if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
-    } catch {
-      // ignore disk cleanup error
+  const target = list.find((m: any) => m.id === materialId);
+  if (target) {
+    if (target.storedFileName) {
+      try {
+        const diskPath = path.join(COURSE_MATERIALS_DIR, path.basename(String(target.storedFileName)));
+        if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
+      } catch {
+        // ignore disk cleanup error
+      }
     }
+    const next = list.filter((m: any) => m.id !== materialId);
+    state.customMaterials = state.customMaterials || {};
+    state.customMaterials[courseId] = next;
+    recordAssistantActivity(state, req, 'Deleted Course Material', target.title || materialId, undefined, courseId);
+    savePortalState(state);
+    return res.json({
+      success: true,
+      materials: next,
+      deletedBuiltInMaterials: state.deletedBuiltInMaterials?.[courseId] || [],
+    });
   }
-  const next = list.filter((m: any) => m.id !== req.params.materialId);
-  state.customMaterials[courseId] = next;
-  savePortalState(state);
-  return res.json({ success: true, materials: next });
+
+  // Otherwise mark built-in template material as deleted for this course
+  state.deletedBuiltInMaterials = state.deletedBuiltInMaterials || {};
+  const prevDel = Array.isArray(state.deletedBuiltInMaterials[courseId])
+    ? state.deletedBuiltInMaterials[courseId]
+    : [];
+  if (!prevDel.includes(materialId)) {
+    state.deletedBuiltInMaterials[courseId] = [...prevDel, materialId];
+    recordAssistantActivity(state, req, 'Deleted Template Item', materialId, undefined, courseId);
+    savePortalState(state);
+  }
+  return res.json({
+    success: true,
+    materials: list,
+    deletedBuiltInMaterials: state.deletedBuiltInMaterials[courseId],
+  });
 });
 
 app.patch('/api/courses/:courseId/materials/:materialId', requireEducatorAuth, (req: Request, res: Response) => {
@@ -4899,6 +4953,86 @@ app.put('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request,
     if (hasName) targetMajor.name = String(name).trim();
     if (hasVisibility) targetMajor.hiddenForStudents = Boolean(hiddenForStudents);
   }
+  state.courseFolders = state.courseFolders || {};
+  state.courseFolders[courseId] = folders;
+  savePortalState(state);
+  return res.json({ success: true, folders });
+});
+
+app.post('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const { majorFolderId = null, name, hiddenForStudents } = req.body || {};
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    return res.status(400).json({ success: false, error: 'Folder name is required.' });
+  }
+  const state = loadPortalState();
+  const courseId = req.params.courseId;
+  const folders = normalizeCourseFolders(state.courseFolders?.[courseId]);
+  const defaultHidden = typeof hiddenForStudents === 'boolean' ? hiddenForStudents : true;
+
+  let created: any = null;
+  if (majorFolderId) {
+    const targetMajor = folders.find((f) => f.id === majorFolderId);
+    if (!targetMajor) {
+      return res.status(404).json({ success: false, error: 'Parent folder not found.' });
+    }
+    const newSub: CourseSubFolderRecord = {
+      id: `sf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      name: cleanName,
+      hiddenForStudents: defaultHidden,
+    };
+    targetMajor.subFolders = [...targetMajor.subFolders, newSub];
+    created = newSub;
+    recordAssistantActivity(state, req, 'Created Sub-Folder', cleanName, `Inside ${targetMajor.name}`, courseId);
+  } else {
+    const newMajor: CourseMajorFolderRecord = {
+      id: `mf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      name: cleanName,
+      hiddenForStudents: defaultHidden,
+      subFolders: [],
+    };
+    folders.push(newMajor);
+    created = newMajor;
+    recordAssistantActivity(state, req, 'Created Course Folder', cleanName, 'Hidden by default', courseId);
+  }
+
+  state.courseFolders = state.courseFolders || {};
+  state.courseFolders[courseId] = folders;
+  savePortalState(state);
+  return res.json({ success: true, folders, created });
+});
+
+app.delete('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const majorFolderId = String(req.body?.majorFolderId || req.query?.majorFolderId || '').trim();
+  const subFolderId = req.body?.subFolderId
+    ? String(req.body.subFolderId).trim()
+    : req.query?.subFolderId
+    ? String(req.query.subFolderId).trim()
+    : null;
+  if (!majorFolderId) {
+    return res.status(400).json({ success: false, error: 'majorFolderId is required.' });
+  }
+
+  const state = loadPortalState();
+  const courseId = req.params.courseId;
+  let folders = normalizeCourseFolders(state.courseFolders?.[courseId]);
+  const targetMajor = folders.find((f) => f.id === majorFolderId);
+  if (!targetMajor) {
+    return res.status(404).json({ success: false, error: 'Folder not found.' });
+  }
+
+  if (subFolderId) {
+    const targetSub = targetMajor.subFolders.find((sf) => sf.id === subFolderId);
+    if (!targetSub) {
+      return res.status(404).json({ success: false, error: 'Sub-folder not found.' });
+    }
+    targetMajor.subFolders = targetMajor.subFolders.filter((sf) => sf.id !== subFolderId);
+    recordAssistantActivity(state, req, 'Deleted Sub-Folder', targetSub.name, `From ${targetMajor.name}`, courseId);
+  } else {
+    folders = folders.filter((f) => f.id !== majorFolderId);
+    recordAssistantActivity(state, req, 'Deleted Course Folder', targetMajor.name, undefined, courseId);
+  }
+
   state.courseFolders = state.courseFolders || {};
   state.courseFolders[courseId] = folders;
   savePortalState(state);

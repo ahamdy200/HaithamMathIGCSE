@@ -789,6 +789,49 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
       body: JSON.stringify({ majorFolderId: 'mf-1', hiddenForStudents: true }),
     });
 
+    // 12. Create New Major Folder + Sub-Folder + Delete Folders & Template Items
+    const createMajorRes = await req('/api/courses/year-7/folders', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ name: 'Custom Unit 11' }),
+    });
+    assert.equal(createMajorRes.status, 200);
+    const createdMajorId = createMajorRes.json?.created?.id;
+    assert.ok(createdMajorId);
+    assert.equal(createMajorRes.json?.created?.hiddenForStudents, true);
+
+    const createSubRes = await req('/api/courses/year-7/folders', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: createdMajorId, name: 'Custom Sub A' }),
+    });
+    assert.equal(createSubRes.status, 200);
+    const createdSubId = createSubRes.json?.created?.id;
+    assert.ok(createdSubId);
+    assert.equal(createSubRes.json?.created?.hiddenForStudents, true);
+
+    const delSubRes = await req('/api/courses/year-7/folders', {
+      method: 'DELETE',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: createdMajorId, subFolderId: createdSubId }),
+    });
+    assert.equal(delSubRes.status, 200);
+
+    const delMajorRes = await req('/api/courses/year-7/folders', {
+      method: 'DELETE',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: createdMajorId }),
+    });
+    assert.equal(delMajorRes.status, 200);
+    assert.ok(!delMajorRes.json?.folders?.some((f: any) => f.id === createdMajorId));
+
+    const delTemplateRes = await req('/api/courses/year-7/materials/tpl_test_1', {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
+    assert.equal(delTemplateRes.status, 200);
+    assert.ok(delTemplateRes.json?.deletedBuiltInMaterials?.includes('tpl_test_1'));
+
     // Cleanup test submission & lesson
     await req(`/api/submissions/${hwSubId}`, { method: 'DELETE', headers: edHeaders });
     await req(`/api/lessons/${taLessonId}`, { method: 'DELETE', headers: edHeaders });

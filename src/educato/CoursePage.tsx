@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Folder, FolderOpen, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload, Trash2, CalendarClock } from 'lucide-react';
+import { Folder, FolderOpen, FolderPlus, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload, Trash2, CalendarClock } from 'lucide-react';
 import { Course, CourseVideo, CourseMaterial, DEFAULT_COURSE_QUIZZES } from './courses';
 import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
@@ -70,6 +70,8 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
   // Video & Materials Integration state
   const [customVideos, setCustomVideos] = useState<CourseVideo[]>([]);
   const [customMaterials, setCustomMaterials] = useState<(CourseMaterial & { isCustom?: boolean })[]>([]);
+  const [deletedBuiltInVideoIds, setDeletedBuiltInVideoIds] = useState<string[]>([]);
+  const [deletedBuiltInMaterialIds, setDeletedBuiltInMaterialIds] = useState<string[]>([]);
   const [playingVideo, setPlayingVideo] = useState<CourseVideo | null>(null);
   const [newMatTitle, setNewMatTitle] = useState('');
   const [newMatCategory, setNewMatCategory] = useState<'explain' | 'homework' | 'resource'>('explain');
@@ -116,6 +118,12 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
   } | null>(null);
   const [renameDraftText, setRenameDraftText] = useState('');
   const [savingRename, setSavingRename] = useState(false);
+  const [creatingFolderTarget, setCreatingFolderTarget] = useState<{
+    majorFolderId?: string;
+  } | null>(null);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [savingNewFolder, setSavingNewFolder] = useState(false);
+  const [deletingFolderKey, setDeletingFolderKey] = useState<string | null>(null);
 
   // Smart Lesson-Aware Sketch state
   const [hoveredVideoTopic, setHoveredVideoTopic] = useState<string>('');
@@ -152,6 +160,9 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
       if (vRes.ok) {
         const vData = await vRes.json();
         setCustomVideos(Array.isArray(vData?.videos) ? vData.videos : []);
+        setDeletedBuiltInVideoIds(
+          Array.isArray(vData?.deletedBuiltInVideos) ? vData.deletedBuiltInVideos : []
+        );
       }
       if (qRes.ok) {
         const qData = await qRes.json();
@@ -160,13 +171,16 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
       if (mRes.ok) {
         const mData = await mRes.json();
         setCustomMaterials(Array.isArray(mData?.materials) ? mData.materials : []);
+        setDeletedBuiltInMaterialIds(
+          Array.isArray(mData?.deletedBuiltInMaterials) ? mData.deletedBuiltInMaterials : []
+        );
       }
       if (fRes.ok) {
         const fData = await fRes.json();
-        const loadedFolders: CourseMajorFolder[] = Array.isArray(fData?.folders) ? fData.folders : [];
-        if (loadedFolders.length > 0) {
+        if (Array.isArray(fData?.folders)) {
+          const loadedFolders: CourseMajorFolder[] = fData.folders;
           setCourseFolders(loadedFolders);
-          if (!loadedFolders.some((f) => f.id === selectedMajorFolderId)) {
+          if (loadedFolders.length > 0 && !loadedFolders.some((f) => f.id === selectedMajorFolderId)) {
             setSelectedMajorFolderId(loadedFolders[0].id);
             setSelectedSubFolderId('all');
           }
@@ -542,6 +556,62 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
     }
   };
 
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!creatingFolderTarget || !newFolderName.trim()) return;
+    setSavingNewFolder(true);
+    try {
+      const parentMajorId = creatingFolderTarget.majorFolderId || null;
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/folders`), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          majorFolderId: parentMajorId,
+          name: newFolderName.trim(),
+          hiddenForStudents: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data?.folders)) {
+        setCourseFolders(data.folders);
+        if (parentMajorId) {
+          setExpandedMajorIds((prev) => ({ ...prev, [parentMajorId]: true }));
+        } else if (data?.created?.id) {
+          setSelectedMajorFolderId(data.created.id);
+          setExpandedMajorIds((prev) => ({ ...prev, [data.created.id]: true }));
+        }
+        setCreatingFolderTarget(null);
+        setNewFolderName('');
+      } else {
+        setQuizNotice(data?.error || 'Could not create folder.');
+      }
+    } catch {
+      setQuizNotice('Network error while creating folder.');
+    } finally {
+      setSavingNewFolder(false);
+    }
+  };
+
+  const handleDeleteFolder = async (majorFolderId: string, subFolderId?: string | null) => {
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/folders`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({ majorFolderId, subFolderId: subFolderId || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data?.folders)) {
+        setCourseFolders(data.folders);
+        setDeletingFolderKey(null);
+        await loadCourseExtensions();
+      } else {
+        setQuizNotice(data?.error || 'Could not delete folder.');
+      }
+    } catch {
+      setQuizNotice('Network error while deleting folder.');
+    }
+  };
+
   const resolveMaterialMajorId = (m: CourseMaterial): string => {
     if (m.majorFolderId) return m.majorFolderId;
     if (m.category === 'homework') return 'mf-2';
@@ -551,7 +621,10 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
 
   const resolveMaterialSubId = (m: CourseMaterial): string => m.subFolderId || 'sf-1';
 
-  const allVideos = [...customVideos, ...course.videos];
+  const allVideos = [
+    ...customVideos,
+    ...course.videos.filter((v) => !deletedBuiltInVideoIds.includes(v.id)),
+  ];
   const visibleVideos =
     isTeacher && !studentPreviewMode
       ? allVideos
@@ -573,7 +646,10 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
     if (res.ok) await loadCourseExtensions();
   };
 
-  const allCourseMaterials = [...customMaterials, ...course.materials];
+  const allCourseMaterials = [
+    ...customMaterials,
+    ...course.materials.filter((m) => !deletedBuiltInMaterialIds.includes(m.id)),
+  ];
   const visibleMaterials =
     isTeacher && !studentPreviewMode
       ? allCourseMaterials
@@ -1163,13 +1239,14 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                         >
                           Watch Video
                         </button>
-                        {isTeacher && !simulatingStudent && vid.id.startsWith('yt_') && (
+                        {isTeacher && !simulatingStudent && (
                           <button
                             type="button"
                             onClick={() => handleDeleteCourseVideo(vid.id)}
-                            className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
+                            title="Delete video"
+                            className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 rounded-lg transition inline-flex items-center gap-1"
                           >
-                            Remove
+                            <Trash2 className="w-3 h-3" /> Delete
                           </button>
                         )}
                       </div>
@@ -1264,13 +1341,14 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                             Submit Solved PDF
                           </button>
                         )}
-                        {isTeacher && !simulatingStudent && (mat as any).isCustom && (
+                        {isTeacher && !simulatingStudent && (
                           <button
                             type="button"
                             onClick={() => handleDeleteCourseMaterial(mat.id)}
-                            className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
+                            title="Delete item"
+                            className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 rounded-lg transition inline-flex items-center gap-1"
                           >
-                            Remove
+                            <Trash2 className="w-3 h-3" /> Delete
                           </button>
                         )}
                       </div>
@@ -1294,6 +1372,24 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {isTeacher && !simulatingStudent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreatingFolderTarget(
+                            creatingFolderTarget && !creatingFolderTarget.majorFolderId ? null : {}
+                          );
+                          setNewFolderName('');
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition inline-flex items-center gap-1 ${
+                          creatingFolderTarget && !creatingFolderTarget.majorFolderId
+                            ? 'bg-[#1B365D] text-white border-[#1B365D]'
+                            : 'bg-[#EEF3F9] text-[#1B365D] border-[#C5D6E8] hover:bg-[#DFE9F5]'
+                        }`}
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" /> + New Folder
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1339,6 +1435,41 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                     )}
                   </div>
                 </div>
+
+                {isTeacher && !simulatingStudent && creatingFolderTarget && !creatingFolderTarget.majorFolderId && (
+                  <form
+                    onSubmit={handleCreateFolder}
+                    className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-[#EEF3F9]/70 border border-[#C5D6E8]"
+                  >
+                    <FolderPlus className="w-4 h-4 text-[#1B365D] shrink-0" />
+                    <input
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="New unit folder name (starts Hidden by default)..."
+                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-[#C5D6E8] bg-white text-xs text-slate-900 outline-none focus:border-[#1B365D]"
+                      autoFocus
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingNewFolder}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-xs font-bold transition disabled:opacity-60"
+                    >
+                      {savingNewFolder ? 'Creating...' : 'Create Folder'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingFolderTarget(null);
+                        setNewFolderName('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-600 hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
 
                 {simulatingStudent && (
                   <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
@@ -1520,6 +1651,53 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                                     >
                                       <Pencil className="w-2.5 h-2.5" /> Rename
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCreatingFolderTarget(
+                                          creatingFolderTarget?.majorFolderId === major.id
+                                            ? null
+                                            : { majorFolderId: major.id }
+                                        );
+                                        setNewFolderName('');
+                                        setExpandedMajorIds((prev) => ({ ...prev, [major.id]: true }));
+                                      }}
+                                      title="Add a new sub-folder inside this unit folder"
+                                      className={`px-2 py-1 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 transition ${
+                                        creatingFolderTarget?.majorFolderId === major.id
+                                          ? 'bg-[#1B365D] text-white border-[#1B365D]'
+                                          : 'bg-white text-[#1B365D] border-[#DCE5F0] hover:bg-[#EEF3F9]'
+                                      }`}
+                                    >
+                                      <FolderPlus className="w-2.5 h-2.5" /> + Sub-Folder
+                                    </button>
+                                    {deletingFolderKey === `major:${major.id}` ? (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDeleteFolder(major.id)}
+                                          className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold"
+                                        >
+                                          Confirm Delete
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setDeletingFolderKey(null)}
+                                          className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-semibold"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setDeletingFolderKey(`major:${major.id}`)}
+                                        title="Delete this unit folder"
+                                        className="px-2 py-1 rounded-lg border border-red-200 bg-red-50/70 hover:bg-red-100 text-[10px] font-bold text-red-700 inline-flex items-center gap-1 transition"
+                                      >
+                                        <Trash2 className="w-2.5 h-2.5" /> Delete
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </>
@@ -1529,6 +1707,42 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                           {/* Nested Folder Direct Items & Sub-Folders with Left Hierarchy Connector Line */}
                           {isMajorOpen && (
                             <div className="ml-5 pl-3.5 border-l-2 border-[#DCE5F0] pb-3 pr-3 space-y-2">
+                              {isTeacher &&
+                                !simulatingStudent &&
+                                creatingFolderTarget?.majorFolderId === major.id && (
+                                  <form
+                                    onSubmit={handleCreateFolder}
+                                    className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#EEF3F9]/70 border border-[#C5D6E8]"
+                                  >
+                                    <FolderPlus className="w-3.5 h-3.5 text-[#1B365D] shrink-0" />
+                                    <input
+                                      type="text"
+                                      value={newFolderName}
+                                      onChange={(e) => setNewFolderName(e.target.value)}
+                                      placeholder={`New sub-folder inside ${major.name} (starts Hidden)...`}
+                                      className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-[#C5D6E8] bg-white text-xs text-slate-900 outline-none focus:border-[#1B365D]"
+                                      autoFocus
+                                      required
+                                    />
+                                    <button
+                                      type="submit"
+                                      disabled={savingNewFolder}
+                                      className="px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-bold disabled:opacity-60"
+                                    >
+                                      {savingNewFolder ? 'Creating...' : 'Create Sub-Folder'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCreatingFolderTarget(null);
+                                        setNewFolderName('');
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white text-[11px] font-semibold text-gray-600"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </form>
+                                )}
                               {renderInlineActionForm(major.id, 'root', `Unit ${idx + 1}: ${major.name}`)}
                               {(rootVideos.length > 0 || rootMats.length > 0) && (
                                 <div className="space-y-1.5">
@@ -1701,6 +1915,35 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                                               >
                                                 <Pencil className="w-2.5 h-2.5" /> Rename
                                               </button>
+                                              {deletingFolderKey === `sub:${major.id}::${sub.id}` ? (
+                                                <div className="flex items-center gap-1">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => void handleDeleteFolder(major.id, sub.id)}
+                                                    className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold"
+                                                  >
+                                                    Confirm
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setDeletingFolderKey(null)}
+                                                    className="px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-semibold"
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                </div>
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setDeletingFolderKey(`sub:${major.id}::${sub.id}`)
+                                                  }
+                                                  title="Delete Sub-Folder"
+                                                  className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50/70 hover:bg-red-100 text-[10px] font-bold text-red-700 inline-flex items-center gap-1"
+                                                >
+                                                  <Trash2 className="w-2.5 h-2.5" /> Delete
+                                                </button>
+                                              )}
                                             </div>
                                           )}
                                         </>
@@ -1994,13 +2237,14 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                           Submit Solved PDF
                         </button>
                       )}
-                      {isTeacher && (mat as any).isCustom && (
+                      {isTeacher && !studentPreviewMode && (
                         <button
                           type="button"
                           onClick={() => handleDeleteCourseMaterial(mat.id)}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
+                          title="Delete item"
+                          className="px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition inline-flex items-center gap-1"
                         >
-                          Remove
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
                         </button>
                       )}
                     </div>
