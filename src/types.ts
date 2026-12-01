@@ -91,7 +91,7 @@ export interface OutboxEmailRecord {
   from: string;
   subject: string;
   html: string;
-  provider: 'resend' | 'local-preview';
+  provider: 'resend' | 'gmail-smtp' | 'local-preview';
   status: 'sent' | 'logged_locally' | 'failed';
   resendId?: string;
   note?: string;

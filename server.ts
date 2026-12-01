@@ -21,7 +21,12 @@ import {
   normalizeGradingSystem,
   roundMarksHalf,
 } from './src/utils/gradingRules';
-import { notifyStudentHomeworkGraded } from './server/notifyStudentHomeworkGraded';
+import {
+  getGmailSmtpConfig,
+  isGmailSmtpConfigured,
+  notifyStudentHomeworkGraded,
+  sendGmailSmtpEmail,
+} from './server/notifyStudentHomeworkGraded';
 
 dotenv.config();
 
@@ -2291,7 +2296,7 @@ interface OutboxEmailRecord {
   from: string;
   subject: string;
   html: string;
-  provider: 'resend' | 'local-preview';
+  provider: 'resend' | 'gmail-smtp' | 'local-preview';
   status: 'sent' | 'logged_locally' | 'failed';
   resendId?: string;
   note?: string;
@@ -3065,6 +3070,7 @@ async function sendParentReportEmail(
   const html = buildParentReportHtml(sub, report);
   const apiKey = process.env.RESEND_API_KEY;
   const hasRealKey = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
+  const gmailCfg = getGmailSmtpConfig();
 
   let record: OutboxEmailRecord = {
     id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3074,12 +3080,15 @@ async function sendParentReportEmail(
     studentName: sub.studentName,
     parentName: `Parent of ${sub.studentName}`,
     to,
-    from,
+    from: hasRealKey ? from : gmailCfg ? gmailCfg.from : from,
     subject,
     html,
-    provider: hasRealKey ? 'resend' : 'local-preview',
+    provider: hasRealKey ? 'resend' : gmailCfg ? 'gmail-smtp' : 'local-preview',
     status: 'logged_locally',
-    note: hasRealKey ? undefined : 'RESEND_API_KEY not configured locally â€” saved to Local Email Outbox preview.',
+    note:
+      hasRealKey || gmailCfg
+        ? undefined
+        : 'Set GMAIL_USER + GMAIL_APP_PASSWORD (free, no domain needed) or RESEND_API_KEY — saved to Local Email Outbox preview.',
   };
 
   if (hasRealKey) {
@@ -3105,7 +3114,20 @@ async function sendParentReportEmail(
     } catch (err: any) {
       record.provider = 'local-preview';
       record.status = 'logged_locally';
-      record.note = `Resend network error (${err?.message || 'unknown'}) â€” logged locally`;
+      record.note = `Resend network error (${err?.message || 'unknown'}) — logged locally`;
+    }
+  } else if (gmailCfg) {
+    const sent = await sendGmailSmtpEmail({ to, subject, html });
+    if (sent.ok) {
+      record.provider = 'gmail-smtp';
+      record.status = 'sent';
+      record.from = sent.from;
+      record.resendId = sent.messageId;
+      record.note = `Delivered via Gmail SMTP (${gmailCfg.user})`;
+    } else {
+      record.provider = 'gmail-smtp';
+      record.status = 'failed';
+      record.note = `Gmail SMTP error: ${sent.error}`;
     }
   }
 
@@ -3153,6 +3175,7 @@ async function sendAssignmentEmailViaResend(
 
   const apiKey = process.env.RESEND_API_KEY;
   const hasRealKey = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
+  const gmailCfg = getGmailSmtpConfig();
 
   const record: OutboxEmailRecord = {
     id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3161,12 +3184,15 @@ async function sendAssignmentEmailViaResend(
     studentId,
     studentName,
     to: toEmail.trim(),
-    from,
+    from: hasRealKey ? from : gmailCfg ? gmailCfg.from : from,
     subject,
     html,
-    provider: hasRealKey ? 'resend' : 'local-preview',
+    provider: hasRealKey ? 'resend' : gmailCfg ? 'gmail-smtp' : 'local-preview',
     status: 'logged_locally',
-    note: hasRealKey ? undefined : 'RESEND_API_KEY not set â€” saved to Local Email Outbox preview.',
+    note:
+      hasRealKey || gmailCfg
+        ? undefined
+        : 'Set GMAIL_USER + GMAIL_APP_PASSWORD or RESEND_API_KEY — saved to Local Email Outbox preview.',
   };
 
   if (hasRealKey) {
@@ -3192,7 +3218,20 @@ async function sendAssignmentEmailViaResend(
     } catch (err: any) {
       record.provider = 'local-preview';
       record.status = 'logged_locally';
-      record.note = `Resend error (${err?.message || 'unknown'}) â€” saved locally`;
+      record.note = `Resend error (${err?.message || 'unknown'}) — saved locally`;
+    }
+  } else if (gmailCfg) {
+    const sent = await sendGmailSmtpEmail({ to: toEmail.trim(), subject, html });
+    if (sent.ok) {
+      record.provider = 'gmail-smtp';
+      record.status = 'sent';
+      record.from = sent.from;
+      record.resendId = sent.messageId;
+      record.note = `Delivered via Gmail SMTP (${gmailCfg.user})`;
+    } else {
+      record.provider = 'gmail-smtp';
+      record.status = 'failed';
+      record.note = `Gmail SMTP error: ${sent.error}`;
     }
   }
 
@@ -4259,24 +4298,32 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     note: mailRecord.note,
   };
 
-  // Modular Resend-ready student/parent notification hook
+  // Modular student/parent notification hook (uses Gmail SMTP when GMAIL_USER + GMAIL_APP_PASSWORD are set, else Resend placeholder)
   const dirStudent = (state.directoryUsers || []).find((u) => Number(u.id) === Number(sub.studentId));
-  const notificationHook = await notifyStudentHomeworkGraded(sub.studentId, sub.id, {
-    studentName: sub.studentName,
-    studentEmail: dirStudent?.email || null,
-    parentEmail: parentEmail || dirStudent?.parentEmail || state.parentEmails?.[String(sub.studentId)] || null,
-    lessonName: sub.assignment,
-    courseTitle: sub.courseTitle,
-    earnedMarks: finalizedReport.earnedMarks,
-    totalMarks: finalizedReport.totalMarks,
-    percentage: finalizedReport.percentage,
-    grade: finalizedReport.grade,
-    overallFeedback: finalizedReport.generalFeedback || updatedSub.teacherNote || '',
-    gradedBy: actor.fullName,
-    gradedByUsername: actor.username,
-    gradedByAssistant: actor.isAssistant,
-    gradedAt: publishedAt,
-  });
+  const notificationHook = await notifyStudentHomeworkGraded(
+    sub.studentId,
+    sub.id,
+    {
+      studentName: sub.studentName,
+      studentEmail: dirStudent?.email || null,
+      parentEmail:
+        parentEmail || dirStudent?.parentEmail || state.parentEmails?.[String(sub.studentId)] || null,
+      lessonName: sub.assignment,
+      courseTitle: sub.courseTitle,
+      earnedMarks: finalizedReport.earnedMarks,
+      totalMarks: finalizedReport.totalMarks,
+      percentage: finalizedReport.percentage,
+      grade: finalizedReport.grade,
+      overallFeedback: finalizedReport.generalFeedback || updatedSub.teacherNote || '',
+      gradedBy: actor.fullName,
+      gradedByUsername: actor.username,
+      gradedByAssistant: actor.isAssistant,
+      gradedAt: publishedAt,
+    },
+    {
+      alreadySentTo: mailRecord.status === 'sent' ? [mailRecord.to] : [],
+    }
+  );
 
   state.submissions[idx] = updatedSub;
   state.notifications = state.notifications || [];
@@ -6682,6 +6729,48 @@ app.get('/api/assistants/activity', requireLeadTeacherAuth, (req: Request, res: 
   });
 
   return res.json({ success: true, logs, summaries });
+});
+
+// Email provider status & 1-click Gmail SMTP / Resend test endpoint (lead teacher only)
+app.get('/api/email/status', requireLeadTeacherAuth, (_req: Request, res: Response) => {
+  const apiKey = process.env.RESEND_API_KEY;
+  const hasResend = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
+  const gmailCfg = getGmailSmtpConfig();
+  return res.json({
+    success: true,
+    provider: hasResend ? 'resend' : gmailCfg ? 'gmail-smtp' : 'local-preview',
+    configured: hasResend || Boolean(gmailCfg),
+    gmailConfigured: Boolean(gmailCfg),
+    resendConfigured: hasResend,
+    sender: hasResend
+      ? process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev'
+      : gmailCfg
+      ? gmailCfg.from
+      : null,
+  });
+});
+
+app.post('/api/email/test', requireLeadTeacherAuth, async (req: Request, res: Response) => {
+  const to = String(req.body?.to || getGmailSmtpConfig()?.user || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return res.status(400).json({ success: false, error: 'Please provide a valid recipient email address.' });
+  }
+  if (!isGmailSmtpConfigured()) {
+    return res.status(400).json({
+      success: false,
+      error: 'GMAIL_USER and GMAIL_APP_PASSWORD are not configured yet.',
+    });
+  }
+  const sent = await sendGmailSmtpEmail({
+    to,
+    subject: 'Mr. Haitham Portal — Gmail SMTP Connected!',
+    html: '<div style="font-family:Arial,sans-serif;padding:18px;border:1px solid #dce5f0;border-radius:12px;"><h2 style="color:#163252;margin-top:0;">Gmail SMTP is Active</h2><p>Your IGCSE Mathematics Portal can now automatically send graded homework reports and parent notifications directly via Gmail SMTP — no custom domain required.</p></div>',
+    text: 'Gmail SMTP is Active! Your IGCSE Mathematics Portal can now automatically send graded homework reports and parent notifications.',
+  });
+  if (!sent.ok) {
+    return res.status(502).json({ success: false, error: sent.error });
+  }
+  return res.json({ success: true, provider: 'gmail-smtp', to, messageId: sent.messageId });
 });
 
 // Serve frontend in dev or prod

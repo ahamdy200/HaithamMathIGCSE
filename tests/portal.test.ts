@@ -718,6 +718,13 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.ok(taSummary);
     assert.ok(taSummary.homeworkGraded >= 1);
 
+    // Verify email status endpoint (lead teacher allowed, assistant blocked)
+    const emailStatusTeacher = await req('/api/email/status', { method: 'GET', headers: edHeaders });
+    assert.equal(emailStatusTeacher.status, 200);
+    assert.ok(['gmail-smtp', 'resend', 'local-preview'].includes(emailStatusTeacher.json?.provider));
+    const emailStatusTA = await req('/api/email/status', { method: 'GET', headers: taHeaders });
+    assert.equal(emailStatusTA.status, 403);
+
     // Cleanup test submission & lesson
     await req(`/api/submissions/${hwSubId}`, { method: 'DELETE', headers: edHeaders });
     await req(`/api/lessons/${taLessonId}`, { method: 'DELETE', headers: edHeaders });
