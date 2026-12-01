@@ -41,12 +41,9 @@ import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
 import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
-import {
-  renderPdfPagesToImages,
-  loadImageForGrading,
-  rotateImageDataUrl,
-  RenderedPageImage,
-} from '../utils/pdfPageRenderer';
+import { computeGradeForSystem, recalculateReportTotals } from '../utils/gradingRules';
+import type { RenderedPageImage } from '../utils/pdfPageRenderer';
+import { readStored, writeStored, removeStored } from '../utils/safeStorage';
 import {
   PEARSON_EDEXCEL_EXAM_1_KEY,
   MODEL_KEY_TEMPLATES,
@@ -97,58 +94,6 @@ interface StoredSubmission {
     resendId?: string;
     note?: string;
   } | null;
-}
-
-function computeGradeLabel(
-  percentage: number,
-  earnedMarks = 0,
-  totalMarks = 1,
-  gradingSystem: GradingSystem = 'edexcel'
-): string {
-  if (gradingSystem === 'ib') {
-    if (percentage >= 88) return 'Band 7 (Excellent)';
-    if (percentage >= 75) return 'Band 6 (Very Good)';
-    if (percentage >= 62) return 'Band 5 (Good)';
-    if (percentage >= 50) return 'Band 4 (Satisfactory)';
-    if (percentage >= 38) return 'Band 3 (Mediocre)';
-    if (percentage >= 22) return 'Band 2 (Limited)';
-    return 'Band 1 (Minimal)';
-  }
-  if (gradingSystem === 'marks') {
-    return `${earnedMarks} / ${totalMarks} Marks (${percentage}%)`;
-  }
-  if (percentage >= 90) return 'A* (Level 9 — Outstanding)';
-  if (percentage >= 80) return 'A (Level 8 — Excellent)';
-  if (percentage >= 70) return 'B (Level 7 — Good)';
-  if (percentage >= 60) return 'C (Level 5-6 — Satisfactory)';
-  if (percentage >= 50) return 'D (Level 4 — Needs Improvement)';
-  return 'U (Ungraded — Requires Retest)';
-}
-
-function recalculateReportTotals(
-  report: HomeworkGradingReport,
-  overrideSystem?: GradingSystem
-): HomeworkGradingReport {
-  const sys: GradingSystem = overrideSystem || report.gradingSystem || 'edexcel';
-  const updatedQuestions = report.questions.map((q) => {
-    const earned = Math.max(0, Math.min(q.maxMarks, Number(q.earnedMarks) || 0));
-    const status: 'correct' | 'incorrect' = earned === q.maxMarks ? 'correct' : 'incorrect';
-    const statusLabel: any =
-      earned === q.maxMarks ? 'CORRECT' : earned > 0 ? `PARTIAL (${earned}/${q.maxMarks})` : 'INCORRECT';
-    return { ...q, earnedMarks: earned, status, statusLabel };
-  });
-  const totalMarks = updatedQuestions.reduce((s, q) => s + q.maxMarks, 0) || report.totalMarks || 1;
-  const earnedMarks = updatedQuestions.reduce((s, q) => s + q.earnedMarks, 0);
-  const percentage = Math.round((earnedMarks / totalMarks) * 100);
-  return {
-    ...report,
-    gradingSystem: sys,
-    totalMarks,
-    earnedMarks,
-    percentage,
-    grade: computeGradeLabel(percentage, earnedMarks, totalMarks, sys),
-    questions: updatedQuestions,
-  };
 }
 
 function downloadReportCsv(report: HomeworkGradingReport) {
@@ -965,9 +910,37 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       selectedSubmissionDetail?.draftStatus === 'generating' ||
       submissions.some((s) => s.status === 'pending' && (s.draftStatus === 'queued' || s.draftStatus === 'generating')));
 
+  const draftStorageKey = `igcse_hw_draft_${courseId}_${studentId}_${selectedAssignmentId || 'custom'}`;
+  const submissionIdemRef = useRef<string>(
+    `idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  );
+
+  // Restore auto-saved typed working draft cleanly when switching assignments
+  useEffect(() => {
+    if (isTeacher || isParent) return;
+    const saved = readStored(draftStorageKey);
+    if (saved && saved.trim()) {
+      setCustomTextWorking((prev) => (prev.trim() ? prev : saved));
+    }
+  }, [draftStorageKey, isTeacher, isParent]);
+
+  // Debounced auto-save for typed working (protects against reloads/network drops)
+  useEffect(() => {
+    if (isTeacher || isParent) return;
+    const t = setTimeout(() => {
+      if (customTextWorking.trim()) {
+        writeStored(draftStorageKey, customTextWorking);
+      } else {
+        removeStored(draftStorageKey);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [customTextWorking, draftStorageKey, isTeacher, isParent]);
+
   useEffect(() => {
     if (!hasGeneratingDraft) return;
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadSubmissions(undefined, true);
       if (selectedSubmissionId) {
         loadSubmissionDetail(selectedSubmissionId, true);
@@ -976,7 +949,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     return () => clearInterval(timer);
   }, [hasGeneratingDraft, selectedSubmissionId, loadSubmissionDetail, loadSubmissions]);
 
-  // Process uploaded PDF/Image into clean JPEG pages
+  // Process uploaded PDF/Image into clean JPEG pages (dynamically loads pdfjs-dist only when used)
   const processUploadedFile = async (file: File, enhanceContrast: boolean) => {
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     const isImage = file.type.startsWith('image/');
@@ -987,6 +960,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
     try {
       if (isPdf) {
+        const { renderPdfPagesToImages } = await import('../utils/pdfPageRenderer');
         const rendered = await renderPdfPagesToImages(file, {
           maxPages: 25,
           quality: 0.88,
@@ -1007,6 +981,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         }
         setFileBase64(null);
       } else if (isImage) {
+        const { loadImageForGrading } = await import('../utils/pdfPageRenderer');
         const page = await loadImageForGrading(file, {
           maxDimension: 1850,
           contrastBoost: enhanceContrast,
@@ -1031,6 +1006,11 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('error', 'File exceeds the 25 MB limit. Please upload a smaller PDF or photo.');
+      e.target.value = '';
+      return;
+    }
     setSelectedFile(file);
     setFileMimeType(file.type || 'application/pdf');
     await processUploadedFile(file, contrastBoost);
@@ -1048,6 +1028,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     const target = pageImages[pageIndex];
     if (!target) return;
     try {
+      const { rotateImageDataUrl } = await import('../utils/pdfPageRenderer');
       const rotated = await rotateImageDataUrl(target.dataUrl, 90);
       setPageImages((prev) =>
         prev.map((p, idx) =>
@@ -1067,11 +1048,13 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     setPdfPageInfo(null);
     setContrastBoost(false);
     setCustomTextWorking('');
+    removeStored(draftStorageKey);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Student submits homework -> stored cleanly as 'pending' (no automated grading shown to student)
+  // Student submits homework -> stored cleanly as 'pending' with Idempotency-Key deduplication
   const handleStudentSubmitHomework = async () => {
+    if (isSubmittingHomework) return;
     if (pageImages.length === 0 && !fileBase64 && !customTextWorking.trim()) {
       showToast('error', 'Please upload a PDF/photo or write your working before submitting.');
       return;
@@ -1080,9 +1063,13 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     setIsSubmittingHomework(true);
     try {
       const selectedHw = groupAssignments.find((a) => a.id === selectedAssignmentId) || null;
+      const baseHeaders = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
       const res = await fetch(apiUrl('/api/submissions'), {
         method: 'POST',
-        headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders(),
+        headers: {
+          ...baseHeaders,
+          'Idempotency-Key': submissionIdemRef.current,
+        },
         body: JSON.stringify({
           studentId,
           studentUsername,
@@ -1114,6 +1101,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         throw new Error(data?.error || `Server error (${res.status})`);
       }
 
+      submissionIdemRef.current = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       handleClearUpload();
       showToast(
         'success',
@@ -1126,6 +1114,29 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       setIsSubmittingHomework(false);
     }
   };
+
+  // Keyboard shortcuts: Escape closes modals/lightbox, Ctrl/Cmd+Enter triggers primary submit/publish
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxImage) setLightboxImage(null);
+        else if (isModelKeyModalOpen) setIsModelKeyModalOpen(false);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        if (isTeacher && teacherMode === 'inbox' && editableReport && !isPublishingReport) {
+          e.preventDefault();
+          void handlePublishToStudent();
+        } else if (!isTeacher && !isParent && !isSubmittingHomework) {
+          if (pageImages.length > 0 || fileBase64 || customTextWorking.trim()) {
+            e.preventDefault();
+            void handleStudentSubmitHomework();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   // Educator Model Key handlers
   const handleSaveModelKey = async (title: string, text: string) => {
@@ -2178,6 +2189,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                             const nextMode = a3SplitMode === 'auto' ? 'off' : 'auto';
                             setA3SplitMode(nextMode);
                             if (selectedFile && (selectedFile.type === 'application/pdf' || selectedFile.name.toLowerCase().endsWith('.pdf'))) {
+                              const { renderPdfPagesToImages } = await import('../utils/pdfPageRenderer');
                               const rendered = await renderPdfPagesToImages(selectedFile, {
                                 maxPages: 25,
                                 quality: 0.88,

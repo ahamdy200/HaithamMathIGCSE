@@ -1,3 +1,21 @@
 User-agent: *
 Disallow: /api/
 Allow: /
+
+User-agent: Googlebot
+Disallow: /api/
+Allow: /
+
+User-agent: OAI-SearchBot
+Disallow: /api/
+Allow: /
+
+User-agent: PerplexityBot
+Disallow: /api/
+Allow: /
+
+User-agent: ClaudeBot
+Disallow: /api/
+Allow: /
+
+Sitemap: https://ahamdy200.github.io/HaithamMathIGCSE/sitemap.xml

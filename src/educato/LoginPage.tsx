@@ -23,8 +23,8 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#f7f9fc] math-paper">
-      <div className="relative w-full max-w-md mx-4">
+    <main className="min-h-screen flex flex-col items-center justify-center bg-[#f7f9fc] math-paper py-10 px-4">
+      <div className="relative w-full max-w-md">
         <div className="bg-white rounded-2xl shadow-xl border border-[#d3dfec] p-8">
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-16 h-16 bg-[#163252] rounded-2xl mb-4 shadow-lg text-white font-serif text-3xl font-black">
@@ -131,7 +131,35 @@ export function LoginPage() {
             </p>
           </div>
         </div>
+
+        {/* Crawlable Curriculum & Portal Overview for Search/AI Discovery & First-Time Visitors */}
+        <section
+          aria-label="Portal Overview and Curriculum"
+          className="mt-5 bg-white/90 rounded-2xl border border-[#DCE5F0] p-5 text-xs text-slate-600 space-y-3 shadow-xs"
+        >
+          <h2 className="font-bold text-[#13294B] text-sm math-serif">
+            Cambridge &amp; Pearson Edexcel IGCSE Mathematics Learning Studio
+          </h2>
+          <p className="leading-relaxed">
+            Built for Mr. Haitham Hussien&apos;s Year 8, Year 9 Pre-IGCSE, OL Cambridge (0580 / 0980),
+            and Pearson Edexcel International GCSE (Linear 4MA1 &amp; Modular 4XMA1) cohorts.
+          </p>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            <div className="bg-[#FAF9F5] border border-[#E5E7EB] rounded-xl p-3">
+              <dt className="font-bold text-[#13294B]">Structured Courses &amp; PDFs</dt>
+              <dd className="mt-0.5 text-[11px] text-slate-500">
+                Download printable homework sheets, study explain notes, and recorded lesson walkthroughs.
+              </dd>
+            </div>
+            <div className="bg-[#FAF9F5] border border-[#E5E7EB] rounded-xl p-3">
+              <dt className="font-bold text-[#13294B]">3-Phase Teacher Feedback</dt>
+              <dd className="mt-0.5 text-[11px] text-slate-500">
+                Every paper receives line-by-line working checks, mistake analysis, and parent portal updates.
+              </dd>
+            </div>
+          </dl>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

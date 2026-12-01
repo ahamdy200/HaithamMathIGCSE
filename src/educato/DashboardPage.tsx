@@ -6,6 +6,7 @@ import { STUDENTS, RCIS_CAPACITY } from './students';
 import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
+import { swrFetch } from '../utils/swrCache';
 import type { DirectorySeatUser, HomeworkAssignmentRecord, PortalNotification } from '../types';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 
@@ -115,12 +116,19 @@ export function DashboardPage({
     if (!isParent || !user?.linkedStudentId) return;
     setParentLoading(true);
     try {
-      const res = await fetch(apiUrl(`/api/stats?role=parent&studentId=${user.linkedStudentId}`), {
-        headers: portalAuthHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setParentStats(data?.stats || null);
+      const data = await swrFetch(
+        `parent-stats:${user.linkedStudentId}`,
+        async () => {
+          const res = await fetch(apiUrl(`/api/stats?role=parent&studentId=${user.linkedStudentId}`), {
+            headers: portalAuthHeaders(),
+          });
+          if (!res.ok) return null;
+          return res.json();
+        },
+        { ttlMs: 8000 }
+      );
+      if (data?.stats) {
+        setParentStats(data.stats);
       }
     } catch (err) {
       console.error('Failed to load parent dashboard stats:', err);

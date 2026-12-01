@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Bell, Menu } from 'lucide-react';
+import { Bell, Menu, Languages } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { DashboardPage } from './DashboardPage';
 import { COURSES, CourseEnrollment } from './courses';
@@ -8,27 +8,44 @@ import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { AdminPinModal, hasEducatorSession, clearEducatorSession } from '../components/Auth/AdminPinModal';
 import { verifyEducatorSessionServer, educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
+import { readStored, writeStored } from '../utils/safeStorage';
 import { apiUrl } from '../utils/apiBase';
 import type { PortalNotification } from '../types';
 
+const loadCoursePage = () => import('./CoursePage');
+const loadProgressPage = () => import('./ProgressPage');
+const loadStudentHomeworkPortal = () => import('../components/StudentHomeworkPortal');
+const loadTeacherModelKeyViewer = () => import('../components/TeacherModelKeyViewer');
+const loadCourseMaterialsStudio = () => import('../components/CourseMaterialsStudio');
+const loadStudentManagementView = () => import('../components/Admin/StudentManagementView');
+
 const CoursePage = lazy(() =>
-  import('./CoursePage').then((m) => ({ default: m.CoursePage }))
+  loadCoursePage().then((m) => ({ default: m.CoursePage }))
 );
 const ProgressPage = lazy(() =>
-  import('./ProgressPage').then((m) => ({ default: m.ProgressPage }))
+  loadProgressPage().then((m) => ({ default: m.ProgressPage }))
 );
 const StudentHomeworkPortal = lazy(() =>
-  import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
+  loadStudentHomeworkPortal().then((m) => ({ default: m.StudentHomeworkPortal }))
 );
 const TeacherModelKeyViewer = lazy(() =>
-  import('../components/TeacherModelKeyViewer').then((m) => ({ default: m.TeacherModelKeyViewer }))
+  loadTeacherModelKeyViewer().then((m) => ({ default: m.TeacherModelKeyViewer }))
 );
 const CourseMaterialsStudio = lazy(() =>
-  import('../components/CourseMaterialsStudio').then((m) => ({ default: m.CourseMaterialsStudio }))
+  loadCourseMaterialsStudio().then((m) => ({ default: m.CourseMaterialsStudio }))
 );
 const StudentManagementView = lazy(() =>
-  import('../components/Admin/StudentManagementView').then((m) => ({ default: m.StudentManagementView }))
+  loadStudentManagementView().then((m) => ({ default: m.StudentManagementView }))
 );
+
+function prefetchViewChunk(view: string) {
+  if (view === 'course') void loadCoursePage();
+  else if (view === 'progress') void loadProgressPage();
+  else if (view === 'homework-studio') void loadStudentHomeworkPortal();
+  else if (view === 'modelkey') void loadTeacherModelKeyViewer();
+  else if (view === 'upload-studio') void loadCourseMaterialsStudio();
+  else if (view === 'admin-console') void loadStudentManagementView();
+}
 
 export function Layout() {
   const { user } = useAuth();
@@ -36,6 +53,15 @@ export function Layout() {
   const [activeView, setActiveView] = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [textDir, setTextDir] = useState<'ltr' | 'rtl'>(() =>
+    readStored('igcse_portal_dir') === 'rtl' ? 'rtl' : 'ltr'
+  );
+
+  const toggleTextDir = () => {
+    const next = textDir === 'ltr' ? 'rtl' : 'ltr';
+    setTextDir(next);
+    writeStored('igcse_portal_dir', next);
+  };
 
   const [enrollment, setEnrollment] = useState<CourseEnrollment | null>(null);
   const [enrollmentLoading, setEnrollmentLoading] = useState<boolean>(
@@ -135,12 +161,25 @@ export function Layout() {
 
   const handleMarkNotificationRead = async (notifId: string) => {
     if (!user) return;
-    await fetch(apiUrl(`/api/notifications/${notifId}/read`), {
-      method: 'POST',
-      headers: portalAuthHeaders(),
-      body: JSON.stringify({ userId: user.id }),
-    }).catch(() => {});
-    await loadNotifications();
+    // Optimistic UI update with rollback on error
+    const previous = notifications;
+    setNotifications((prev) =>
+      prev.map((n) =>
+        n.id === notifId && !n.readByUserIds.includes(user.id)
+          ? { ...n, readByUserIds: [...n.readByUserIds, user.id] }
+          : n
+      )
+    );
+    try {
+      const res = await fetch(apiUrl(`/api/notifications/${notifId}/read`), {
+        method: 'POST',
+        headers: portalAuthHeaders(),
+        body: JSON.stringify({ userId: user.id }),
+      });
+      if (!res.ok) throw new Error('Failed');
+    } catch {
+      setNotifications(previous);
+    }
   };
 
   const unreadCount = user
@@ -182,7 +221,7 @@ export function Layout() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F6F2]">
+    <div dir={textDir} className="min-h-screen bg-[#F7F6F2]">
       <Sidebar
         activeCourseId={activeCourseId}
         activeView={activeView}
@@ -194,14 +233,15 @@ export function Layout() {
           setMobileMenuOpen(false);
         }}
         onSelectView={handleSelectView}
+        onPrefetchView={prefetchViewChunk}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
       <main
-        className={`relative min-h-screen transition-all duration-300 ml-0 ${
-          sidebarCollapsed ? 'md:ml-[68px]' : 'md:ml-64'
+        className={`relative min-h-screen transition-all duration-300 ms-0 ${
+          sidebarCollapsed ? 'md:ms-[68px]' : 'md:ms-64'
         }`}
       >
         {/* Large 30% Transparent Dynamic Math Shape Watermark (updates per chosen course/lesson) */}
@@ -234,6 +274,16 @@ export function Layout() {
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTextDir}
+            aria-label={textDir === 'ltr' ? 'Switch layout to Arabic RTL' : 'Switch layout to English LTR'}
+            title={textDir === 'ltr' ? 'Switch to RTL (Arabic Layout)' : 'Switch to LTR (English Layout)'}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-[#E5E7EB] hover:border-[#1B365D]/40 shadow-2xs text-xs font-semibold text-gray-700 transition"
+          >
+            <Languages className="w-3.5 h-3.5 text-[#1B365D]" />
+            <span>{textDir === 'ltr' ? 'EN' : 'AR'}</span>
+          </button>
           {isParent && parentChildIds.length > 1 && (
             <select
               value={targetStudentId || ''}
@@ -342,7 +392,19 @@ export function Layout() {
         </div>
 
         <div className="relative z-10 p-6 lg:p-8 pt-4">
-          <Suspense fallback={<div className="py-12 text-center text-xs text-slate-500">Loading workspace...</div>}>
+          <Suspense
+            fallback={
+              <div className="max-w-6xl mx-auto min-h-[420px] space-y-5 animate-pulse" aria-busy="true" aria-label="Loading workspace">
+                <div className="h-24 rounded-2xl bg-white border border-[#E5E7EB]" />
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="h-32 rounded-2xl bg-white border border-[#E5E7EB]" />
+                  <div className="h-32 rounded-2xl bg-white border border-[#E5E7EB]" />
+                  <div className="h-32 rounded-2xl bg-white border border-[#E5E7EB]" />
+                </div>
+                <div className="h-64 rounded-2xl bg-white border border-[#E5E7EB]" />
+              </div>
+            }
+          >
             {activeView === 'dashboard' && (
               <DashboardPage
                 enrollment={enrollment}

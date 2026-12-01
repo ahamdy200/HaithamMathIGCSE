@@ -15,6 +15,11 @@ import {
   Type,
 } from '@google/genai';
 import { PEARSON_EDEXCEL_EXAM_1_KEY, DEFAULT_CAMBRIDGE_BIDMAS_KEY } from './src/data/modelAnswerKey';
+import {
+  computeGradeForSystem,
+  recalculateReportTotals,
+  normalizeGradingSystem,
+} from './src/utils/gradingRules';
 
 dotenv.config();
 
@@ -71,13 +76,32 @@ app.use((req: Request, res: Response, next) => {
     res.header('Vary', 'Origin');
   }
   res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Educator-Token');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Educator-Token, Idempotency-Key');
+  res.header('Access-Control-Expose-Headers', 'X-Response-Time-Ms');
   if (req.method === 'OPTIONS') {
     if (origin && !ALLOWED_ORIGIN_SET.has('*') && !ALLOWED_ORIGIN_SET.has(origin)) {
       return res.sendStatus(403);
     }
     return res.sendStatus(204);
   }
+  next();
+});
+
+// Lightweight server latency telemetry (>300ms slow path alerts, zero PII)
+app.use((req: Request, res: Response, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  const start = performance.now();
+  const originalEnd = res.end.bind(res);
+  res.end = ((...args: any[]) => {
+    const elapsedMs = Math.round(performance.now() - start);
+    if (!res.headersSent) {
+      res.setHeader('X-Response-Time-Ms', String(elapsedMs));
+    }
+    if (elapsedMs > 300) {
+      console.warn(`[Perf Slow API] ${req.method} ${req.path} -> ${res.statusCode} (${elapsedMs}ms)`);
+    }
+    return originalEnd(...args);
+  }) as any;
   next();
 });
 
@@ -1653,63 +1677,6 @@ async function buildStudentMediaParts(params: {
   };
 }
 
-function computeGradeForSystem(
-  percentage: number,
-  earnedMarks: number,
-  totalMarks: number,
-  gradingSystem: 'edexcel' | 'ib' | 'marks' = 'edexcel'
-): { grade: string; performanceLevel: string } {
-  if (gradingSystem === 'ib') {
-    const band =
-      percentage >= 88
-        ? 'Band 7 (Excellent)'
-        : percentage >= 75
-        ? 'Band 6 (Very Good)'
-        : percentage >= 62
-        ? 'Band 5 (Good)'
-        : percentage >= 50
-        ? 'Band 4 (Satisfactory)'
-        : percentage >= 38
-        ? 'Band 3 (Mediocre)'
-        : percentage >= 22
-        ? 'Band 2 (Limited)'
-        : 'Band 1 (Minimal)';
-    return {
-      grade: band,
-      performanceLevel: `IB MYP/DP Scale • ${earnedMarks}/${totalMarks} (${percentage}%)`,
-    };
-  }
-  if (gradingSystem === 'marks') {
-    return {
-      grade: `${earnedMarks} / ${totalMarks} Marks (${percentage}%)`,
-      performanceLevel:
-        percentage >= 85
-          ? 'High Mastery'
-          : percentage >= 70
-          ? 'Proficient'
-          : percentage >= 50
-          ? 'Developing'
-          : 'Requires Support',
-    };
-  }
-  const edexcelGrade =
-    percentage >= 90
-      ? 'A* (Level 9 — Outstanding)'
-      : percentage >= 80
-      ? 'A (Level 8 — Excellent)'
-      : percentage >= 70
-      ? 'B (Level 7 — Good)'
-      : percentage >= 60
-      ? 'C (Level 5-6 — Satisfactory)'
-      : percentage >= 50
-      ? 'D (Level 4 — Needs Improvement)'
-      : 'U (Ungraded — Requires Retest)';
-  return {
-    grade: edexcelGrade,
-    performanceLevel: `Edexcel IGCSE Scale • ${earnedMarks}/${totalMarks} (${percentage}%)`,
-  };
-}
-
 async function runHomeworkCorrectionDraft(params: {
   studentName?: string;
   assignment?: string;
@@ -2537,6 +2504,31 @@ function ensureDataDirs() {
 }
 
 let cachedPortalState: PortalState | null = null;
+const statsMemoCache = new Map<string, { data: any; computedAt: number }>();
+const idempotencyStore = new Map<string, { payload: any; createdAt: number }>();
+
+function getIdempotentResponse(actorId: number, route: string, key?: string): any | null {
+  const cleanKey = String(key || '').trim();
+  if (!cleanKey) return null;
+  const fullKey = `${actorId}:${route}:${cleanKey}`;
+  const found = idempotencyStore.get(fullKey);
+  if (!found) return null;
+  if (Date.now() - found.createdAt > 10 * 60_000) {
+    idempotencyStore.delete(fullKey);
+    return null;
+  }
+  return found.payload;
+}
+
+function setIdempotentResponse(actorId: number, route: string, key: string | undefined, payload: any): void {
+  const cleanKey = String(key || '').trim();
+  if (!cleanKey) return;
+  if (idempotencyStore.size > 500) {
+    const oldest = idempotencyStore.keys().next().value;
+    if (oldest) idempotencyStore.delete(oldest);
+  }
+  idempotencyStore.set(`${actorId}:${route}:${cleanKey}`, { payload, createdAt: Date.now() });
+}
 
 function loadPortalState(): PortalState {
   if (cachedPortalState) return cachedPortalState;
@@ -2584,6 +2576,7 @@ function loadPortalState(): PortalState {
 function savePortalState(state: PortalState) {
   ensureDataDirs();
   cachedPortalState = state;
+  statsMemoCache.clear();
   const tmpPath = `${PORTAL_STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
   fs.renameSync(tmpPath, PORTAL_STATE_FILE);
@@ -3527,6 +3520,11 @@ app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) =>
     if (actor.role === 'parent') {
       return res.status(403).json({ success: false, error: 'Parents have view-only access to approved reports.' });
     }
+    const idemKey = req.header('Idempotency-Key');
+    const cachedReply = getIdempotentResponse(actor.userId, '/api/submissions', idemKey);
+    if (cachedReply) {
+      return res.json(cachedReply);
+    }
     const {
       studentId: bodyStudentId,
       studentUsername,
@@ -3614,10 +3612,12 @@ app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) =>
       void autoGenerateDraftForSubmission(record.id);
     });
 
-    return res.json({
+    const responsePayload = {
       success: true,
       submission: sanitizeSubmissionForStudent(record),
-    });
+    };
+    setIdempotentResponse(actor.userId, '/api/submissions', idemKey, responsePayload);
+    return res.json(responsePayload);
   } catch (err: any) {
     console.error('Error creating homework submission:', err);
     return res.status(500).json({ success: false, error: 'Failed to save submission.' });
@@ -3848,51 +3848,20 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     return res.status(400).json({ success: false, error: 'No graded report to publish.' });
   }
 
-  const chosenSystem: 'edexcel' | 'ib' | 'marks' =
-    gradingSystem === 'ib' || gradingSystem === 'marks' || gradingSystem === 'edexcel'
-      ? gradingSystem
-      : sourceReport.gradingSystem || sub.gradingSystem || 'edexcel';
-
-  const questions = Array.isArray(sourceReport.questions) ? sourceReport.questions : [];
-  const normalizedQuestions = questions.map((q: any) => {
-    const maxM = Number(q.maxMarks) || 1;
-    const earnedM = Math.max(0, Math.min(maxM, Number(q.earnedMarks) || 0));
-    const status = earnedM === maxM ? 'correct' : earnedM > 0 ? 'partial' : 'incorrect';
-    const statusLabel = earnedM === maxM ? 'CORRECT' : earnedM > 0 ? `PARTIAL (${earnedM}/${maxM})` : 'INCORRECT';
-    const phase1 = q.phase1Extraction || q.studentWorkingFound || '';
-    const phase2 = q.phase2ErrorAnalysis || q.errorAnalysis || '';
-    const phase3 = q.phase3Solution || q.modelSolution || '';
-    return {
-      ...q,
-      earnedMarks: earnedM,
-      status,
-      statusLabel,
-      studentWorkingFound: phase1,
-      phase1Extraction: phase1,
-      errorAnalysis: phase2,
-      phase2ErrorAnalysis: phase2,
-      modelSolution: phase3,
-      phase3Solution: phase3,
-    };
-  });
-
-  const totalMarks = normalizedQuestions.reduce((s: number, q: any) => s + (Number(q.maxMarks) || 0), 0) || sourceReport.totalMarks || 1;
-  const earnedMarks = normalizedQuestions.reduce((s: number, q: any) => s + (Number(q.earnedMarks) || 0), 0);
-  const percentage = Math.round((earnedMarks / totalMarks) * 100);
-  const computed = computeGradeForSystem(percentage, earnedMarks, totalMarks, chosenSystem);
+  const chosenSystem = normalizeGradingSystem(
+    gradingSystem || sourceReport.gradingSystem || sub.gradingSystem
+  );
+  const recalculated = recalculateReportTotals(sourceReport, chosenSystem);
+  const normalizedQuestions = recalculated.questions || [];
+  const totalMarks = recalculated.totalMarks || 1;
+  const earnedMarks = recalculated.earnedMarks || 0;
+  const percentage = recalculated.percentage || 0;
 
   const finalizedReport = {
-    ...sourceReport,
+    ...recalculated,
     studentName: sub.studentName,
     teacherName: 'Mr. Haitham Hussien',
-    totalMarks,
-    earnedMarks,
-    percentage,
-    grade: computed.grade,
-    performanceLevel: computed.performanceLevel,
-    gradingSystem: chosenSystem,
     assignmentKind: sub.assignmentKind || sourceReport.assignmentKind || 'homework',
-    questions: normalizedQuestions,
     publishedAt: new Date().toISOString(),
   };
 
@@ -4389,6 +4358,11 @@ app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res:
     if (actor.role === 'parent') {
       return res.status(403).json({ success: false, error: 'Parents cannot submit student assessments.' });
     }
+    const idemKey = req.header('Idempotency-Key');
+    const cachedReply = getIdempotentResponse(actor.userId, '/api/assessments/submit', idemKey);
+    if (cachedReply) {
+      return res.json(cachedReply);
+    }
     const {
       studentId: bodyStudentId,
       studentUsername,
@@ -4446,10 +4420,12 @@ app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res:
     appendTeacherSubmissionNotification(state, record);
     savePortalState(state);
 
-    return res.json({
+    const responsePayload = {
       success: true,
       submission: sanitizeSubmissionForStudent(record),
-    });
+    };
+    setIdempotentResponse(actor.userId, '/api/assessments/submit', idemKey, responsePayload);
+    return res.json(responsePayload);
   } catch (err: any) {
     console.error('Error submitting quiz/essay:', err);
     return res.status(500).json({ success: false, error: 'Failed to save assessment submission.' });
@@ -4972,11 +4948,16 @@ app.post('/api/outbox/:id/send', requireEducatorAuth, async (req: Request, res: 
   return res.json({ success: true, mailRecord: freshRecord });
 });
 
-// Statistics Tracker (Stat)
+// Statistics Tracker (Stat) — memoized per actor/scope and invalidated automatically on savePortalState
 app.get('/api/stats', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
-  const state = loadPortalState();
   const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
+  const memoKey = `${actor.role}:${actor.userId}:${actor.linkedStudentIds.join(',')}:${requestedStudentId ?? 'all'}`;
+  const cached = statsMemoCache.get(memoKey);
+  if (cached && Date.now() - cached.computedAt < 60_000) {
+    return res.json(cached.data);
+  }
+  const state = loadPortalState();
 
   let subs = state.submissions || [];
   if (actor.role === 'teacher') {
@@ -5037,7 +5018,7 @@ app.get('/api/stats', requirePortalAuth, (req: Request, res: Response) => {
   const approvedEnrollments = enrollments.filter((e) => e.status === 'approved').length;
   const pendingEnrollments = enrollments.filter((e) => e.status === 'pending').length;
 
-  return res.json({
+  const payload = {
     success: true,
     stats: {
       totalSubmissions: actor.role === 'parent' ? gradedSubs.length : subs.length,
@@ -5073,7 +5054,10 @@ app.get('/api/stats', requirePortalAuth, (req: Request, res: Response) => {
           }
         : {}),
     },
-  });
+  };
+  if (statsMemoCache.size > 200) statsMemoCache.clear();
+  statsMemoCache.set(memoKey, { data: payload, computedAt: Date.now() });
+  return res.json(payload);
 });
 
 // ============================================================================

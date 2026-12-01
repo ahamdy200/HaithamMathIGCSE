@@ -99,6 +99,9 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const [selectedQuiz, setSelectedQuiz] = useState<QuizDefinition | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [quizSubmitting, setQuizSubmitting] = useState(false);
+  const [quizIdemKey, setQuizIdemKey] = useState<string>(
+    () => `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+  );
   const [quizNotice, setQuizNotice] = useState<string | null>(null);
 
   // Teacher Quiz/Essay Creator state
@@ -242,13 +245,16 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
 
   const handleSubmitAssessment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedQuiz) return;
+    if (!user || !selectedQuiz || quizSubmitting) return;
     setQuizSubmitting(true);
     setQuizNotice(null);
     try {
       const res = await fetch(apiUrl('/api/assessments/submit'), {
         method: 'POST',
-        headers: portalAuthHeaders(),
+        headers: {
+          ...portalAuthHeaders(),
+          'Idempotency-Key': quizIdemKey,
+        },
         body: JSON.stringify({
           studentId: user.id,
           studentUsername: user.username,
@@ -264,6 +270,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         }),
       });
       if (res.ok) {
+        setQuizIdemKey(`quiz_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
         setQuizNotice(
           `Your ${selectedQuiz.kind} "${selectedQuiz.title}" has been sent to Mr. Haitham Hussien for review. Your 3-Phase report will appear under Homework & Reports once approved.`
         );

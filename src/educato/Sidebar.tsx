@@ -12,6 +12,7 @@ interface SidebarProps {
   unreadNotificationCount?: number;
   onSelectCourse: (courseId: string) => void;
   onSelectView: (view: string) => void;
+  onPrefetchView?: (view: string) => void;
   collapsed: boolean;
   onToggle: () => void;
   mobileOpen?: boolean;
@@ -26,6 +27,7 @@ export function Sidebar({
   unreadNotificationCount = 0,
   onSelectCourse,
   onSelectView,
+  onPrefetchView,
   collapsed,
   onToggle,
   mobileOpen = false,
@@ -58,9 +60,10 @@ export function Sidebar({
         />
       )}
       <aside
-        className={`bg-white border-r border-gray-200 flex flex-col transition-all duration-300 ${
+        aria-label="Primary Sidebar Navigation"
+        className={`bg-white border-e border-gray-200 flex flex-col transition-all duration-300 ${
           collapsed ? 'w-64 md:w-[68px]' : 'w-64'
-        } h-screen fixed left-0 top-0 z-40 ${
+        } h-screen fixed start-0 top-0 z-40 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -109,6 +112,8 @@ export function Sidebar({
 
         <button
           onClick={() => onSelectView('progress')}
+          onMouseEnter={() => onPrefetchView?.('progress')}
+          onFocus={() => onPrefetchView?.('progress')}
           className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
             activeView === 'progress' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
           }`}
@@ -138,7 +143,9 @@ export function Sidebar({
             <button
               key={item.id}
               onClick={() => onSelectView(item.id)}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-left ${
+              onMouseEnter={() => onPrefetchView?.(item.id)}
+              onFocus={() => onPrefetchView?.(item.id)}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
                 activeView === item.id
                   ? 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
                   : 'text-gray-600 hover:bg-gray-50'
@@ -193,7 +200,9 @@ export function Sidebar({
               onSelectCourse(course.id);
               onSelectView('course');
             }}
-            className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl mb-0.5 transition text-left ${
+            onMouseEnter={() => onPrefetchView?.('course')}
+            onFocus={() => onPrefetchView?.('course')}
+            className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
               activeCourseId === course.id && activeView === 'course'
                 ? 'bg-blue-50 text-blue-700 font-medium'
                 : 'text-gray-600 hover:bg-gray-50'
