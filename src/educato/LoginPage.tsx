@@ -1,11 +1,27 @@
-import React, { useState } from 'react';
-import { GraduationCap, ShieldCheck, UserCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Calendar,
+  ChevronDown,
+  Compass,
+  GraduationCap,
+  Menu,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { DOMAINS } from './students';
 import { COURSES } from './courses';
 import { apiUrl } from '../utils/apiBase';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
+import { WhyHaithamFeatureSection } from '../components/landing/WhyHaithamFeatureSection';
+import { FreeDemoPromoSection } from '../components/landing/FreeDemoPromoSection';
+import { BookFreeDemoModal } from '../components/landing/BookFreeDemoModal';
+import { GuestDemoTestModal, type DemoTrackId } from '../components/landing/GuestDemoTestModal';
+import { PlatformPreviewTour } from '../components/landing/PlatformPreviewTour';
 
 type LoginPortalTab = 'student' | 'teacher' | 'assistant';
 
@@ -25,7 +41,48 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Discovery Header & Modals state
+  const headerRef = useRef<HTMLElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const loginCardRef = useRef<HTMLDivElement | null>(null);
+  const [demoDropdownOpen, setDemoDropdownOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [demoTestModalOpen, setDemoTestModalOpen] = useState(false);
+  const [demoTestTrack, setDemoTestTrack] = useState<DemoTrackId>('full');
+  const [tourOpen, setTourOpen] = useState(false);
+
   const isRegistering = portalTab === 'student' && studentAction === 'register';
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDemoDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const launchDemoTest = (track: DemoTrackId) => {
+    setDemoDropdownOpen(false);
+    setMobileMenuOpen(false);
+    setDemoTestTrack(track);
+    setDemoTestModalOpen(true);
+  };
+
+  const scrollToLogin = () => {
+    setMobileMenuOpen(false);
+    loginCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const handleHeaderMouseMove = (e: React.MouseEvent<HTMLElement>) => {
+    const el = headerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    el.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  };
 
   const switchPortalTab = (next: LoginPortalTab) => {
     setPortalTab(next);
@@ -119,336 +176,571 @@ export function LoginPage() {
         };
 
   return (
-    <main className="min-h-screen flex flex-col items-center justify-center bg-[#f7f9fc] math-paper py-10 px-4">
-      <div className="relative w-full max-w-lg space-y-5">
-        <div className="bg-white rounded-2xl shadow-xl border border-[#d3dfec] p-8">
-          <div className="text-center mb-6">
-            <div className="inline-flex items-center justify-center mb-4">
-              <img
-                src={HAITHAM_LOGO_SRC}
-                alt="Mr. Haitham Hussien Crest"
-                className="w-20 h-20 rounded-2xl object-cover shadow-xl ring-2 ring-[#163252]/20 bg-[#163252]"
-              />
+    <div className="min-h-screen bg-[#F7F6F2] text-[#13294B] flex flex-col">
+      {/* 1. Sticky Apple Liquid-Glass Header + Discovery Pills */}
+      <header
+        ref={headerRef}
+        onMouseMove={handleHeaderMouseMove}
+        className="apple-glass-header px-4 sm:px-6 lg:px-8"
+      >
+        <div className="apple-glass-spotlight" aria-hidden="true" />
+        <div className="relative z-10 max-w-7xl mx-auto h-16 flex items-center justify-between gap-3">
+          {/* Brand Crest */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={HAITHAM_LOGO_SRC}
+              alt="Mr. Haitham Hussien Crest"
+              className="w-10 h-10 rounded-xl object-cover shadow-sm ring-1 ring-[#163252]/20 bg-[#163252] shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="font-bold text-[#13294B] text-sm sm:text-base block truncate math-serif leading-tight">
+                Math Made Easy
+              </span>
+              <span className="text-[11px] text-[#5b7797] block truncate teacher-handwriting">
+                The Blue Notebook &bull; Mr. Haitham Hussien
+              </span>
             </div>
-            <h1 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h1>
-            <p className="text-[#5b7797] mt-1 text-sm">
-              The Blue Notebook &bull; Cambridge &amp; Edexcel IGCSE Portal
-            </p>
           </div>
 
-          {/* Separate Role Login Switcher: Student | Teacher | Assistant */}
-          <div
-            role="tablist"
-            aria-label="Portal Login Type"
-            className="grid grid-cols-3 gap-1.5 bg-[#F4F7FB] p-1.5 rounded-xl border border-[#DCE5F0] mb-4"
-          >
+          {/* Center Desktop Discovery Pills */}
+          <div className="hidden lg:flex items-center gap-1.5 xl:gap-2">
+            {/* Pill 1: Book Free Demo */}
             <button
               type="button"
-              role="tab"
-              aria-selected={portalTab === 'student'}
-              onClick={() => switchPortalTab('student')}
-              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                portalTab === 'student'
-                  ? 'bg-[#163252] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-white'
-              }`}
+              onClick={() => setBookingModalOpen(true)}
+              className="anim-header-pill px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] inline-flex items-center gap-1.5 hover:scale-105 active:scale-95 transition cursor-pointer"
             >
-              <GraduationCap className="w-3.5 h-3.5 shrink-0" />
-              <span>Student</span>
+              <Calendar size={13} className="anim-calendar-tilt text-[#163252]" />
+              <span>Book Free Demo</span>
+              <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-[#163252] text-white">
+                LIVE
+              </span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={portalTab === 'teacher'}
-              onClick={() => switchPortalTab('teacher')}
-              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                portalTab === 'teacher'
-                  ? 'bg-[#163252] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-white'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Teacher</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={portalTab === 'assistant'}
-              onClick={() => switchPortalTab('assistant')}
-              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                portalTab === 'assistant'
-                  ? 'bg-indigo-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-white'
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Assistant</span>
-            </button>
-          </div>
 
-          {/* Active Portal Context Banner */}
-          <div className={`rounded-xl border px-3.5 py-2.5 mb-4 text-xs ${tabMeta.badgeBg}`}>
-            <p className="font-bold">{tabMeta.title}</p>
-            <p className="opacity-85 mt-0.5 text-[11px]">{tabMeta.subtitle}</p>
-          </div>
-
-          {/* Student-only Sign In / Register Sub-toggle */}
-          {portalTab === 'student' && (
-            <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-1 rounded-xl border border-gray-200 mb-4">
+            {/* Pill 2: Free Demo Test / Diagnostic Dropdown */}
+            <div ref={dropdownRef} className="relative">
               <button
                 type="button"
-                onClick={() => {
-                  setStudentAction('signin');
-                  setError('');
-                }}
-                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                  studentAction === 'signin'
-                    ? 'bg-white text-[#163252] shadow-2xs border border-gray-200'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
+                onClick={() => setDemoDropdownOpen((prev) => !prev)}
+                aria-expanded={demoDropdownOpen}
+                className="anim-header-pill px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] inline-flex items-center gap-1.5 hover:scale-105 active:scale-95 transition cursor-pointer"
               >
-                Existing Student Sign In
+                <Compass size={14} className="anim-compass-wiggle text-[#163252]" />
+                <span>Free Demo Test</span>
+                <ChevronDown
+                  size={13}
+                  className={`transition-transform duration-200 ${demoDropdownOpen ? 'rotate-180' : ''}`}
+                />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setStudentAction('register');
-                  setError('');
-                  setSuccessMsg('');
-                }}
-                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                  studentAction === 'register'
-                    ? 'bg-white text-[#163252] shadow-2xs border border-gray-200'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                New Student Register
-              </button>
-            </div>
-          )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {successMsg && (
-              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-semibold">
-                {successMsg}
-              </div>
-            )}
-            {error && (
-              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
-                <svg className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+              {demoDropdownOpen && (
+                <div className="absolute left-0 mt-2 min-w-[260px] rounded-xl bg-white border border-[#B8CCE0] shadow-xl p-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <button
+                    type="button"
+                    onClick={() => launchDemoTest('full')}
+                    className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-[#EEF4FA] transition flex items-start justify-between gap-2 cursor-pointer"
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-[#13294B]">Full OL IGCSE Demo Test</p>
+                      <p className="text-[11px] text-[#5b7797] mt-0.5">
+                        Edexcel 4MA1 &amp; Cambridge 0580 diagnostics
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => launchDemoTest('foundations')}
+                    className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-[#EEF4FA] transition flex items-start justify-between gap-2 cursor-pointer"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs font-bold text-[#13294B]">Foundations Demo Test</p>
+                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-[#163252] text-[#7DD3FC]">
+                          NEW
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#5b7797] mt-0.5">
+                        Year 6–9 Pre-IGCSE readiness check
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Animated Hand-Drawn SVG Pointer Arrow (widest desktop viewports) */}
+            <div className="hidden min-[1420px]:flex items-center pointer-events-none select-none pl-1">
+              <div className="anim-simple-arrow-box">
+                <svg width="105" height="34" viewBox="0 0 105 34" fill="none" className="overflow-visible">
+                  <text x="6" y="13" fill="#163252" fontSize="11" fontWeight="bold" fontStyle="italic">
+                    peek inside! ✏️
+                  </text>
                   <path
-                    fillRule="evenodd"
-                    d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                    clipRule="evenodd"
+                    d="M 6 23 C 32 21, 65 24, 96 23"
+                    stroke="#1E3D59"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    className="anim-simple-arrow-path"
+                  />
+                  <path
+                    d="M 88 17 L 98 23 L 88 29"
+                    stroke="#1E3D59"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="anim-simple-arrow-path"
                   />
                 </svg>
-                {error}
-              </div>
-            )}
-
-            {isRegistering && (
-              <>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm"
-                    placeholder="Student full name"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Class / Math Group
-                  </label>
-                  <select
-                    value={regCourseId}
-                    onChange={(e) => setRegCourseId(e.target.value)}
-                    className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
-                  >
-                    {COURSES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Parent Email (Optional)
-                    </label>
-                    <input
-                      type="email"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
-                      placeholder="parent@example.com"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Phone / WhatsApp (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
-                      placeholder="+20 1..."
-                    />
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">School Domain</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9"
-                    />
-                  </svg>
-                </span>
-                <select
-                  value={domain}
-                  onChange={(e) => setDomain(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-gray-900 bg-gray-50 focus:bg-white font-medium"
-                >
-                  {DOMAINS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
               </div>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Username</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
-                    />
-                  </svg>
-                </span>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-gray-900 bg-gray-50 focus:bg-white"
-                  placeholder={tabMeta.usernamePlaceholder}
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                    />
-                  </svg>
-                </span>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-10 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-gray-900 bg-gray-50 focus:bg-white"
-                  placeholder={isRegistering ? 'Choose a password (min 6 chars)' : 'Enter your password'}
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                >
-                  {showPassword ? (
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21"
-                      />
-                    </svg>
-                  ) : (
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                      />
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                      />
-                    </svg>
-                  )}
-                </button>
-              </div>
-            </div>
-
+            {/* Pill 3: Take a Sneak Peek */}
             <button
-              type="submit"
-              disabled={isSubmitting}
-              className={`w-full py-2.5 text-white font-semibold rounded-xl transition shadow-md hover:shadow-lg active:scale-[0.98] disabled:opacity-60 ${tabMeta.btnBg}`}
+              type="button"
+              onClick={() => setTourOpen(true)}
+              className="anim-sneak-peek-pill px-2.5 xl:px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black text-[#163252] bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {isSubmitting
-                ? isRegistering
-                  ? 'Submitting Registration...'
-                  : 'Signing In...'
-                : tabMeta.cta}
+              <span className="anim-sneak-peek-sparkle inline-flex">
+                <Sparkles size={13} className="text-[#2563EB]" />
+              </span>
+              <span>Take a Sneak Peek</span>
             </button>
-          </form>
+          </div>
 
-          <div className="mt-6 pt-5 border-t border-gray-100 space-y-1.5">
-            <p className="text-xs text-center text-gray-500">
-              Select the matching portal tab above for{' '}
-              <span className="font-semibold text-[#163252]">Student</span>,{' '}
-              <span className="font-semibold text-[#163252]">Teacher</span>, or{' '}
-              <span className="font-semibold text-indigo-700">Assistant</span> access.
-            </p>
+          {/* Right Sign-In & Mobile Hamburger */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={scrollToLogin}
+              className="px-4 py-2 rounded-full bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold transition shadow-xs cursor-pointer"
+            >
+              Portal Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Open discovery menu"
+              aria-expanded={mobileMenuOpen}
+              className="lg:hidden w-9 h-9 rounded-full bg-white border border-[#C5D6E8] text-[#163252] flex items-center justify-center transition"
+            >
+              {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
           </div>
         </div>
 
-        <TeacherBioCard compact />
+        {/* Mobile < lg Discovery Drawer */}
+        {mobileMenuOpen && (
+          <div className="lg:hidden relative z-10 max-w-7xl mx-auto pb-4 pt-2 border-t border-[#D3DFEC]/80 animate-in slide-in-from-top-2 duration-150">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setBookingModalOpen(true);
+                }}
+                className="p-2.5 rounded-xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-bold flex items-center gap-1.5 text-left"
+              >
+                <Calendar size={14} className="shrink-0" />
+                <span>Book Free Demo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setTourOpen(true);
+                }}
+                className="p-2.5 rounded-xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-bold flex items-center gap-1.5 text-left"
+              >
+                <Sparkles size={14} className="text-[#2563EB] shrink-0" />
+                <span>Sneak Peek</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => launchDemoTest('full')}
+                className="p-2.5 rounded-xl bg-white border border-[#D3DFEC] text-[#13294B] text-xs font-bold flex items-center gap-1.5 text-left"
+              >
+                <Compass size={14} className="text-[#163252] shrink-0" />
+                <span>OL Demo Test</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => launchDemoTest('foundations')}
+                className="p-2.5 rounded-xl bg-white border border-[#D3DFEC] text-[#13294B] text-xs font-bold flex items-center gap-1.5 text-left"
+              >
+                <Compass size={14} className="text-[#163252] shrink-0" />
+                <span>Foundations Test</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
 
-        <section
-          aria-label="Portal Overview and Curriculum"
-          className="bg-white/90 rounded-2xl border border-[#DCE5F0] p-5 text-xs text-slate-600 space-y-3 shadow-xs"
-        >
-          <h2 className="font-bold text-[#13294B] text-sm math-serif">
-            Cambridge &amp; Pearson Edexcel IGCSE Mathematics Learning Studio
-          </h2>
-          <p className="leading-relaxed">
-            Built for Mr. Haitham Hussien&apos;s Year 6 Checkpoint, Year 7, Year 8, Year 9
-            Pre-IGCSE, OL Cambridge (0580 / 0980), and Pearson Edexcel International GCSE (Linear
-            4MA1 &amp; Modular 4XMA1) cohorts.
-          </p>
+      {/* Main Public Content + Embedded Portal Login */}
+      <main className="flex-1 math-paper">
+        {/* Hero Split */}
+        <section className="px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 pb-6">
+          <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* Left Editorial Landing Intro */}
+            <div className="lg:col-span-6 space-y-6 pt-2">
+              <div className="space-y-3">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-black uppercase tracking-wider">
+                  Cambridge 0580/0980 &bull; Edexcel 4MA1/4XMA1 &bull; Pre-IGCSE
+                </span>
+                <h1 className="text-3xl sm:text-5xl font-bold math-serif text-[#13294B] leading-[1.12] tracking-tight">
+                  IGCSE Mathematics Taught Clearly — One Step at a Time.
+                </h1>
+                <p className="text-sm sm:text-base text-[#355070] leading-relaxed max-w-xl">
+                  Join Mr. Haitham Hussien&apos;s Blue Notebook studio: structured video &amp; unit
+                  folders, 7-page A3 homework checking with method marks, and educator-verified
+                  parent reports.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setBookingModalOpen(true)}
+                  className="px-5 py-3 rounded-full bg-gradient-to-b from-[#214672] to-[#13294B] text-white text-xs sm:text-sm font-bold shadow-[0_4px_0_#0A192F,0_8px_16px_rgba(19,41,75,0.2)] active:translate-y-0.5 inline-flex items-center gap-2 transition cursor-pointer"
+                >
+                  <Calendar size={15} /> Book Free 30-Min Live Demo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTourOpen(true)}
+                  className="px-5 py-3 rounded-full bg-white hover:bg-[#EEF4FA] border-2 border-[#C5D6E8] text-[#163252] text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer"
+                >
+                  <Sparkles size={15} className="text-[#2563EB]" /> Take a Sneak Peek
+                </button>
+                <button
+                  type="button"
+                  onClick={() => launchDemoTest('full')}
+                  className="px-4 py-2.5 rounded-full bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  Try Free Demo Test <ArrowRight size={13} />
+                </button>
+              </div>
+
+              <TeacherBioCard compact />
+            </div>
+
+            {/* Right Column: Student / Teacher / Assistant Portal Sign In Card */}
+            <div ref={loginCardRef} id="portal-login" className="lg:col-span-6">
+              <div className="bg-white rounded-3xl shadow-xl border border-[#d3dfec] p-6 sm:p-8 max-w-lg mx-auto lg:ml-auto">
+                <div className="text-center mb-5">
+                  <div className="inline-flex items-center justify-center mb-3">
+                    <img
+                      src={HAITHAM_LOGO_SRC}
+                      alt="Mr. Haitham Hussien Crest"
+                      className="w-20 h-20 rounded-2xl object-cover shadow-xl ring-2 ring-[#163252]/20 bg-[#163252]"
+                    />
+                  </div>
+                  <h2 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h2>
+                  <p className="text-[#5b7797] mt-1 text-sm">
+                    The Blue Notebook &bull; Cambridge &amp; Edexcel IGCSE Portal
+                  </p>
+                </div>
+
+                {/* Separate Role Login Switcher: Student | Teacher | Assistant */}
+                <div
+                  role="tablist"
+                  aria-label="Portal Login Type"
+                  className="grid grid-cols-3 gap-1.5 bg-[#F4F7FB] p-1.5 rounded-xl border border-[#DCE5F0] mb-4"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={portalTab === 'student'}
+                    onClick={() => switchPortalTab('student')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                      portalTab === 'student'
+                        ? 'bg-[#163252] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                    <span>Student</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={portalTab === 'teacher'}
+                    onClick={() => switchPortalTab('teacher')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                      portalTab === 'teacher'
+                        ? 'bg-[#163252] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Teacher</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={portalTab === 'assistant'}
+                    onClick={() => switchPortalTab('assistant')}
+                    className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                      portalTab === 'assistant'
+                        ? 'bg-indigo-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Assistant</span>
+                  </button>
+                </div>
+
+                {/* Active Portal Context Banner */}
+                <div className={`rounded-xl border px-3.5 py-2.5 mb-4 text-xs ${tabMeta.badgeBg}`}>
+                  <p className="font-bold">{tabMeta.title}</p>
+                  <p className="opacity-85 mt-0.5 text-[11px]">{tabMeta.subtitle}</p>
+                </div>
+
+                {/* Student-only Sign In / Register Sub-toggle */}
+                {portalTab === 'student' && (
+                  <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-1 rounded-xl border border-gray-200 mb-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentAction('signin');
+                        setError('');
+                      }}
+                      className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                        studentAction === 'signin'
+                          ? 'bg-white text-[#163252] shadow-2xs border border-gray-200'
+                          : 'text-gray-500 hover:text-gray-700'
+                      }`}
+                    >
+                      Existing Student Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentAction('register');
+                        setError('');
+                        setSuccessMsg('');
+                      }}
+                      className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                        studentAction === 'register'
+                          ? 'bg-white text-[#163252] shadow-2xs border border-gray-200'
+                          : 'text-gray-500 hover:text-gray-700'
+                      }`}
+                    >
+                      New Student Register
+                    </button>
+                  </div>
+                )}
+
+                <form onSubmit={handleSubmit} className="space-y-3.5">
+                  {successMsg && (
+                    <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-semibold">
+                      {successMsg}
+                    </div>
+                  )}
+                  {error && (
+                    <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+                      <svg className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                        <path
+                          fillRule="evenodd"
+                          d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                      {error}
+                    </div>
+                  )}
+
+                  {isRegistering && (
+                    <>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                        <input
+                          type="text"
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                          placeholder="Student full name"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Class / Math Group
+                        </label>
+                        <select
+                          value={regCourseId}
+                          onChange={(e) => setRegCourseId(e.target.value)}
+                          className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
+                        >
+                          {COURSES.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">
+                            Parent Email (Optional)
+                          </label>
+                          <input
+                            type="email"
+                            value={regEmail}
+                            onChange={(e) => setRegEmail(e.target.value)}
+                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
+                            placeholder="parent@example.com"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">
+                            Phone / WhatsApp (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={regPhone}
+                            onChange={(e) => setRegPhone(e.target.value)}
+                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
+                            placeholder="+20 1..."
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">School Domain</label>
+                    <select
+                      value={domain}
+                      onChange={(e) => setDomain(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
+                    >
+                      {DOMAINS.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Username</label>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                      placeholder={tabMeta.usernamePlaceholder}
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full px-3.5 pr-10 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                        placeholder={isRegistering ? 'Choose a password (min 6 chars)' : 'Enter your password'}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className={`w-full py-2.5 text-white font-semibold rounded-xl transition shadow-md hover:shadow-lg active:scale-[0.98] disabled:opacity-60 ${tabMeta.btnBg}`}
+                  >
+                    {isSubmitting
+                      ? isRegistering
+                        ? 'Submitting Registration...'
+                        : 'Signing In...'
+                      : tabMeta.cta}
+                  </button>
+                </form>
+
+                {/* Undecided Visitor Footer Link */}
+                <div className="mt-5 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-gray-500">
+                    Select <strong className="text-[#163252]">Student</strong>,{' '}
+                    <strong className="text-[#163252]">Teacher</strong>, or{' '}
+                    <strong className="text-indigo-700">Assistant</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTourOpen(true)}
+                    className="font-bold text-[#163252] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Sparkles size={12} className="text-[#2563EB]" /> Still exploring? Take a Sneak Peek &rarr;
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
-      </div>
-    </main>
+
+        {/* 2. Feature Grid with Highlighter + Demo Test Card + Preview Modals */}
+        <WhyHaithamFeatureSection
+          onStartDemoTest={(track) => launchDemoTest(track)}
+          onOpenBookingModal={() => setBookingModalOpen(true)}
+        />
+
+        {/* 3. Free Live Demo Promo Section */}
+        <FreeDemoPromoSection
+          onOpenBookingModal={() => setBookingModalOpen(true)}
+          onScrollToPortalLogin={scrollToLogin}
+        />
+
+        {/* Overview Footer */}
+        <footer className="px-4 sm:px-6 lg:px-8 pb-10">
+          <section
+            aria-label="Portal Overview and Curriculum"
+            className="max-w-4xl mx-auto bg-white/90 rounded-2xl border border-[#DCE5F0] p-5 text-xs text-slate-600 space-y-2 shadow-xs"
+          >
+            <h2 className="font-bold text-[#13294B] text-sm math-serif">
+              Cambridge &amp; Pearson Edexcel IGCSE Mathematics Learning Studio
+            </h2>
+            <p className="leading-relaxed">
+              Built for Mr. Haitham Hussien&apos;s Year 6 Checkpoint, Year 7, Year 8, Year 9
+              Pre-IGCSE, OL Cambridge (0580 / 0980), and Pearson Edexcel International GCSE (Linear
+              4MA1 &amp; Modular 4XMA1) cohorts.
+            </p>
+          </section>
+        </footer>
+      </main>
+
+      {/* Guest Demo Diagnostic Modal */}
+      <GuestDemoTestModal
+        isOpen={demoTestModalOpen}
+        initialTrack={demoTestTrack}
+        onClose={() => setDemoTestModalOpen(false)}
+        onBookLiveDemo={() => setBookingModalOpen(true)}
+      />
+
+      {/* Free Live Demo Booking Modal */}
+      <BookFreeDemoModal
+        isOpen={bookingModalOpen}
+        onClose={() => setBookingModalOpen(false)}
+      />
+
+      {/* Full-Screen Interactive Platform Preview Tour */}
+      <PlatformPreviewTour
+        isOpen={tourOpen}
+        onClose={() => setTourOpen(false)}
+        onBookLiveDemo={() => setBookingModalOpen(true)}
+        onStartDemoTest={(track) => launchDemoTest(track)}
+      />
+    </div>
   );
 }

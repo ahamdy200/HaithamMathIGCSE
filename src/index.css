@@ -144,3 +144,233 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #4b5563;
 }
+
+/* Apple-Style Liquid Glass Sticky Header & Mouse Spotlight (Blue Notebook Paper) */
+.apple-glass-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(247, 246, 242, 0.8);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  backdrop-filter: blur(22px) saturate(190%);
+  border-bottom: 1px solid rgba(211, 223, 236, 0.9);
+}
+
+.apple-glass-spotlight {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(22, 50, 82, 0.08),
+    rgba(125, 211, 252, 0.1) 42%,
+    transparent 70%
+  );
+  transition: opacity 0.25s ease;
+}
+
+html.dark .apple-glass-header {
+  background: rgba(16, 37, 62, 0.78);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.2);
+}
+
+html.dark .apple-glass-spotlight {
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(125, 211, 252, 0.14),
+    transparent 65%
+  );
+}
+
+/* Discovery Pills, Feature Grid & Tour Motion Physics */
+@keyframes headerPillBreathe {
+  0%, 100% {
+    box-shadow: 0 1px 4px rgba(22, 50, 82, 0.08), 0 0 0 0 rgba(22, 50, 82, 0.14);
+  }
+  50% {
+    box-shadow: 0 3px 10px rgba(22, 50, 82, 0.14), 0 0 0 3px rgba(125, 211, 252, 0.22);
+  }
+}
+
+@keyframes calendarTilt {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(-9deg); }
+  45% { transform: rotate(8deg); }
+  70% { transform: rotate(-4deg); }
+}
+
+@keyframes compassWiggle {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(16deg) scale(1.06); }
+  55% { transform: rotate(-14deg) scale(1.06); }
+  80% { transform: rotate(6deg) scale(1); }
+}
+
+@keyframes whyHeadingFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes whyHighlightWipe {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0% 0 0);
+  }
+}
+
+@keyframes whyCardSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes simpleArrowSlide {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(5px); }
+}
+
+@keyframes simpleArrowDraw {
+  0% {
+    stroke-dashoffset: 140;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  40%, 85% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  96%, 100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes sneakPeekHeaderGlow {
+  0%, 100% {
+    box-shadow: 0 2px 6px rgba(22, 50, 82, 0.1), 0 0 0 0 rgba(217, 130, 43, 0.2);
+  }
+  50% {
+    box-shadow: 0 4px 14px rgba(22, 50, 82, 0.18), 0 0 0 3px rgba(248, 210, 71, 0.35);
+  }
+}
+
+@keyframes sneakPeekSparkleTwinkle {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(18deg) scale(1.25); }
+  50% { transform: rotate(-10deg) scale(0.95); }
+  75% { transform: rotate(22deg) scale(1.2); }
+}
+
+@keyframes pathGuidePulse {
+  0%, 100% { opacity: 0.85; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes pathArrowBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(5px); }
+}
+
+.anim-header-pill {
+  animation: headerPillBreathe 3.6s ease-in-out infinite;
+}
+
+.anim-calendar-tilt {
+  animation: calendarTilt 4.5s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.anim-compass-wiggle {
+  animation: compassWiggle 5s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.anim-why-heading {
+  opacity: 0;
+  animation: whyHeadingFadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.anim-why-highlight {
+  clip-path: inset(0 100% 0 0);
+  animation: whyHighlightWipe 0.4s cubic-bezier(0.25, 1, 0.5, 1) 250ms forwards;
+}
+
+.anim-why-card {
+  opacity: 0;
+  animation: whyCardSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.why-feature-card {
+  transition: transform 0.3s cubic-bezier(0.2, 0, 0.2, 1), box-shadow 0.3s cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+.why-feature-card:hover {
+  transform: translateY(-5px) scale(1.02);
+  box-shadow: 0 14px 28px -10px rgba(22, 50, 82, 0.16);
+}
+
+.anim-simple-arrow-box {
+  animation: simpleArrowSlide 2s ease-in-out infinite;
+}
+
+.anim-simple-arrow-path {
+  stroke-dasharray: 140;
+  stroke-dashoffset: 140;
+  animation: simpleArrowDraw 5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.anim-sneak-peek-pill {
+  animation: sneakPeekHeaderGlow 2.8s ease-in-out infinite;
+}
+
+.anim-sneak-peek-sparkle {
+  animation: sneakPeekSparkleTwinkle 2.5s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.anim-path-guide-pulse {
+  animation: pathGuidePulse 2.4s ease-in-out infinite;
+}
+
+.anim-path-arrow-bounce {
+  animation: pathArrowBounce 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-header-pill,
+  .anim-calendar-tilt,
+  .anim-compass-wiggle,
+  .anim-why-heading,
+  .anim-why-highlight,
+  .anim-why-card,
+  .anim-simple-arrow-box,
+  .anim-simple-arrow-path,
+  .anim-sneak-peek-pill,
+  .anim-sneak-peek-sparkle,
+  .anim-path-guide-pulse,
+  .anim-path-arrow-bounce {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+  .why-feature-card:hover {
+    transform: none !important;
+  }
+}

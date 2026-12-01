@@ -2391,6 +2391,7 @@ interface PortalState {
   revisions: any[];
   pastPapers: any[];
   assistantLogs: any[];
+  demoBookings?: any[];
 }
 
 const DATA_DIR = path.resolve(__dirname, 'data');
@@ -7087,6 +7088,57 @@ app.post('/api/email/test', requireLeadTeacherAuth, async (req: Request, res: Re
   return res.json({ success: true, provider: 'gmail-smtp', to, messageId: sent.messageId });
 });
 
+app.post('/api/demo-bookings', (req: Request, res: Response) => {
+  const name = String(req.body?.name || '').trim();
+  const phone = String(req.body?.phone || '').trim();
+  const level = String(req.body?.level || '').trim();
+  const targetDate = String(req.body?.targetDate || '').trim();
+  const targetDateIso = String(req.body?.targetDateIso || '').trim();
+  const timeSlot = String(req.body?.timeSlot || '').trim();
+  const attendeeType = req.body?.attendeeType === 'student' ? 'student' : 'student_parent';
+  const notes = String(req.body?.notes || '').trim().slice(0, 800);
+
+  if (name.length < 2 || phone.replace(/\D/g, '').length < 8) {
+    return res.status(400).json({
+      success: false,
+      error: 'Valid student name and WhatsApp phone number are required.',
+    });
+  }
+
+  const booking = {
+    id: `demo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    phone,
+    level,
+    targetDate,
+    targetDateIso,
+    timeSlot,
+    attendeeType,
+    notes,
+    createdAt: new Date().toISOString(),
+  };
+
+  const state = loadPortalState();
+  if (!Array.isArray(state.demoBookings)) {
+    state.demoBookings = [];
+  }
+  state.demoBookings.unshift(booking);
+  if (state.demoBookings.length > 200) {
+    state.demoBookings = state.demoBookings.slice(0, 200);
+  }
+  savePortalState(state);
+
+  return res.json({ success: true, booking });
+});
+
+app.get('/api/demo-bookings', requireLeadTeacherAuth, (_req: Request, res: Response) => {
+  const state = loadPortalState();
+  return res.json({
+    success: true,
+    bookings: Array.isArray(state.demoBookings) ? state.demoBookings : [],
+  });
+});
+
 // Ensure unknown /api/* paths always return JSON 404 instead of SPA index.html
 app.all('/api/*', (req: Request, res: Response) => {
   return res.status(404).json({
@@ -7114,8 +7166,14 @@ async function startServer() {
     app.use(
       '/assets',
       express.static(path.join(distDir, 'assets'), {
-        maxAge: '1y',
-        immutable: true,
+        maxAge: 0,
+        setHeaders: (res, filePath) => {
+          if (/-[A-Za-z0-9_-]{8}\.(js|css|mjs)$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
       })
     );
     app.use(

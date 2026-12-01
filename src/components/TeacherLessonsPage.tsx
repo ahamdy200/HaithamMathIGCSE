@@ -445,7 +445,7 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 sm:p-6 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <img
-            src={`${import.meta.env.BASE_URL}assets/haitham-logo.png`}
+            src={`${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`}
             alt="Haitham Emblem"
             className="w-11 h-11 rounded-xl object-cover shrink-0 shadow-xs ring-1 ring-[#163252]/15 bg-[#163252]"
           />

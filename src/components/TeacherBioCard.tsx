@@ -1,13 +1,15 @@
 import React from 'react';
 import { Award } from 'lucide-react';
 
+import { HAITHAM_LOGO_SRC } from './TeacherResourceUploadField';
+
 interface TeacherBioCardProps {
   compact?: boolean;
 }
 
 export const TeacherBioCard: React.FC<TeacherBioCardProps> = ({ compact = false }) => {
   const portraitSrc = `${import.meta.env.BASE_URL}assets/mr-haitham-portrait.jpg`;
-  const logoSrc = `${import.meta.env.BASE_URL}assets/haitham-logo.png`;
+  const logoSrc = HAITHAM_LOGO_SRC;
 
   return (
     <section

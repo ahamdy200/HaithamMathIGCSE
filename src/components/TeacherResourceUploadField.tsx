@@ -3,7 +3,7 @@ import { ExternalLink, FileCheck2, FileText, Link as LinkIcon, Lock, Upload, X }
 import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 
-export const HAITHAM_LOGO_SRC = `${import.meta.env.BASE_URL}assets/haitham-logo.png`;
+export const HAITHAM_LOGO_SRC = `${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`;
 
 export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

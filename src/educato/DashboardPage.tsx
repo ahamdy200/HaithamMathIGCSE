@@ -668,7 +668,7 @@ export function DashboardPage({
           <div className="lg:col-span-7 space-y-4">
             <div className="flex items-center gap-3 flex-wrap">
               <img
-                src={`${import.meta.env.BASE_URL}assets/haitham-logo.png`}
+                src={`${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`}
                 alt="Mr. Haitham Crest"
                 className="w-12 h-12 rounded-2xl object-cover shadow-lg ring-2 ring-sky-200/30 bg-[#163252] shrink-0"
               />
