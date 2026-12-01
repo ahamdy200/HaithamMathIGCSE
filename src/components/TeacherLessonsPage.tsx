@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { COURSES } from '../educato/courses';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import type { TeacherLessonRecord } from '../types';
 
@@ -297,9 +297,9 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       const res = await fetch(apiUrl('/api/lessons'), {
         headers: educatorAuthHeaders(),
       });
-      if (!res.ok) throw new Error('Failed to load lessons.');
-      const data = await res.json();
-      setLessons(Array.isArray(data?.lessons) ? data.lessons : []);
+      const parsed = await safeParseJson(res);
+      if (!parsed.ok) throw new Error(parsed.error || 'Failed to load lessons.');
+      setLessons(Array.isArray(parsed.data?.lessons) ? parsed.data.lessons : []);
     } catch (err: any) {
       showNotice('err', err?.message || 'Could not load lessons.');
     } finally {

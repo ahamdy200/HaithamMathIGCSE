@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { COURSES } from '../educato/courses';
 import { STUDENTS } from '../educato/students';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import {
   FileOrLinkField,
@@ -93,12 +93,17 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
         fetch(apiUrl('/api/monthly-exams'), { headers }),
         fetch(apiUrl('/api/directory/users'), { headers }),
       ]);
-      if (exRes.ok) {
-        const d = await exRes.json();
-        setExams(Array.isArray(d?.exams) ? d.exams : []);
+      const [exParsed, dirParsed] = await Promise.all([
+        safeParseJson(exRes),
+        safeParseJson(dirRes),
+      ]);
+      if (exParsed.ok) {
+        setExams(Array.isArray(exParsed.data?.exams) ? exParsed.data.exams : []);
+      } else if (exParsed.error) {
+        showNotice('err', exParsed.error);
       }
-      if (dirRes.ok) {
-        const d = await dirRes.json();
+      if (dirParsed.ok) {
+        const d = dirParsed.data;
         const list = Array.isArray(d?.customUsers)
           ? d.customUsers
           : Array.isArray(d?.users)

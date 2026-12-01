@@ -50,3 +50,57 @@ export function apiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   return base ? `${base}${normalizedPath}` : normalizedPath;
 }
+
+/**
+ * Safely parses an API Response as JSON without throwing raw
+ * `Unexpected token '<', "<!doctype "...` syntax errors if an HTML fallback
+ * or proxy page is returned during a server restart/deploy.
+ */
+export async function safeParseJson<T = any>(
+  res: Response
+): Promise<{ ok: boolean; data: T | null; isHtml: boolean; error?: string }> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const text = await res.text().catch(() => '');
+  const trimmed = text.trim();
+  const looksHtml =
+    ct.includes('text/html') ||
+    trimmed.startsWith('<!DOCTYPE') ||
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<html');
+
+  if (looksHtml) {
+    return {
+      ok: false,
+      data: null,
+      isHtml: true,
+      error: 'The backend server is restarting or updating. Please refresh in a few seconds.',
+    };
+  }
+
+  if (!trimmed) {
+    return {
+      ok: res.ok,
+      data: null,
+      isHtml: false,
+      error: res.ok ? undefined : `Request failed (HTTP ${res.status}).`,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as T;
+    const errMsg =
+      !res.ok && parsed && typeof parsed === 'object' && 'error' in (parsed as any)
+        ? String((parsed as any).error)
+        : !res.ok
+        ? `Request failed (HTTP ${res.status}).`
+        : undefined;
+    return { ok: res.ok, data: parsed, isHtml: false, error: errMsg };
+  } catch {
+    return {
+      ok: false,
+      data: null,
+      isHtml: false,
+      error: `Unexpected server response (HTTP ${res.status}). Please refresh.`,
+    };
+  }
+}

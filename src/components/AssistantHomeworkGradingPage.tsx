@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { COURSES } from '../educato/courses';
 import { useAuth } from '../educato/AuthContext';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { computeGradeForSystem, roundMarksHalf } from '../utils/gradingRules';
 import {
@@ -193,13 +193,17 @@ export const AssistantHomeworkGradingPage: React.FC<AssistantHomeworkGradingPage
         fetch(apiUrl('/api/submissions?limit=200'), { headers }),
         fetch(apiUrl('/api/lessons'), { headers }),
       ]);
-      if (subRes.ok) {
-        const d = await subRes.json();
-        setSubmissions(Array.isArray(d?.submissions) ? d.submissions : []);
+      const [subParsed, lesParsed] = await Promise.all([
+        safeParseJson(subRes),
+        safeParseJson(lesRes),
+      ]);
+      if (subParsed.ok) {
+        setSubmissions(Array.isArray(subParsed.data?.submissions) ? subParsed.data.submissions : []);
+      } else if (subParsed.error) {
+        showNotice('err', subParsed.error);
       }
-      if (lesRes.ok) {
-        const d = await lesRes.json();
-        setLessons(Array.isArray(d?.lessons) ? d.lessons : []);
+      if (lesParsed.ok) {
+        setLessons(Array.isArray(lesParsed.data?.lessons) ? lesParsed.data.lessons : []);
       }
     } catch {
       showNotice('err', 'Failed to load incoming student homework queue.');

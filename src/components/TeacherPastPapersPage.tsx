@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { COURSES } from '../educato/courses';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import {
   FileOrLinkField,
@@ -75,9 +75,9 @@ export const TeacherPastPapersPage: React.FC = () => {
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/past-papers'), { headers: educatorAuthHeaders() });
-      if (!res.ok) throw new Error('Failed to load past papers.');
-      const data = await res.json();
-      setPastPapers(Array.isArray(data?.pastPapers) ? data.pastPapers : []);
+      const parsed = await safeParseJson(res);
+      if (!parsed.ok) throw new Error(parsed.error || 'Failed to load past papers.');
+      setPastPapers(Array.isArray(parsed.data?.pastPapers) ? parsed.data.pastPapers : []);
     } catch (err: any) {
       showNotice('err', err?.message || 'Could not load past papers.');
     } finally {

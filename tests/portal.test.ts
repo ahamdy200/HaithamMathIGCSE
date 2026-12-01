@@ -725,6 +725,57 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     const emailStatusTA = await req('/api/email/status', { method: 'GET', headers: taHeaders });
     assert.equal(emailStatusTA.status, 403);
 
+    // 11. All course folders & subfolders are hidden by default until teacher marks them visible
+    const studentFoldersDefault = await req('/api/courses/year-7/folders', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(studentFoldersDefault.status, 200);
+    assert.equal(studentFoldersDefault.json?.folders?.length, 0);
+
+    const teacherFoldersDefault = await req('/api/courses/year-7/folders', {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(teacherFoldersDefault.status, 200);
+    assert.equal(teacherFoldersDefault.json?.folders?.length, 10);
+    assert.ok(teacherFoldersDefault.json.folders.every((f: any) => f.hiddenForStudents === true));
+
+    const showMajor = await req('/api/courses/year-7/folders', {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: 'mf-1', hiddenForStudents: false }),
+    });
+    assert.equal(showMajor.status, 200);
+    const showSub = await req('/api/courses/year-7/folders', {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: 'mf-1', subFolderId: 'sf-1', hiddenForStudents: false }),
+    });
+    assert.equal(showSub.status, 200);
+
+    const studentFoldersAfterShow = await req('/api/courses/year-7/folders', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(studentFoldersAfterShow.status, 200);
+    assert.equal(studentFoldersAfterShow.json?.folders?.length, 1);
+    assert.equal(studentFoldersAfterShow.json?.folders?.[0]?.id, 'mf-1');
+    assert.equal(studentFoldersAfterShow.json?.folders?.[0]?.subFolders?.length, 1);
+    assert.equal(studentFoldersAfterShow.json?.folders?.[0]?.subFolders?.[0]?.id, 'sf-1');
+
+    // Restore hidden state on mf-1 & sf-1 so default hidden state stays clean
+    await req('/api/courses/year-7/folders', {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: 'mf-1', subFolderId: 'sf-1', hiddenForStudents: true }),
+    });
+    await req('/api/courses/year-7/folders', {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ majorFolderId: 'mf-1', hiddenForStudents: true }),
+    });
+
     // Cleanup test submission & lesson
     await req(`/api/submissions/${hwSubId}`, { method: 'DELETE', headers: edHeaders });
     await req(`/api/lessons/${taLessonId}`, { method: 'DELETE', headers: edHeaders });

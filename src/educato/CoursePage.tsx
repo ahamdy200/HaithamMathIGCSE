@@ -33,11 +33,11 @@ const DEFAULT_FALLBACK_FOLDERS: CourseMajorFolder[] = [
 ].map((name, idx) => ({
   id: `mf-${idx + 1}`,
   name,
-  hiddenForStudents: false,
+  hiddenForStudents: true,
   subFolders: Array.from({ length: 10 }, (_, sIdx) => ({
     id: `sf-${sIdx + 1}`,
     name: `Sub-Folder ${sIdx + 1}`,
-    hiddenForStudents: false,
+    hiddenForStudents: true,
   })),
 }));
 

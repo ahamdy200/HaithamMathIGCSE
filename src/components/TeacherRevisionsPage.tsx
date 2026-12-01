@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { COURSES } from '../educato/courses';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import {
   FileOrLinkField,
@@ -75,9 +75,9 @@ export const TeacherRevisionsPage: React.FC = () => {
     setLoading(true);
     try {
       const res = await fetch(apiUrl('/api/revisions'), { headers: educatorAuthHeaders() });
-      if (!res.ok) throw new Error('Failed to load revisions.');
-      const data = await res.json();
-      setRevisions(Array.isArray(data?.revisions) ? data.revisions : []);
+      const parsed = await safeParseJson(res);
+      if (!parsed.ok) throw new Error(parsed.error || 'Failed to load revisions.');
+      setRevisions(Array.isArray(parsed.data?.revisions) ? parsed.data.revisions : []);
     } catch (err: any) {
       showNotice('err', err?.message || 'Could not load revisions.');
     } finally {

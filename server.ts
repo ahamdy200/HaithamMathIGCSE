@@ -2380,6 +2380,7 @@ interface PortalState {
   customVideos: Record<string, any[]>;
   customMaterials: Record<string, any[]>;
   courseFolders: Record<string, CourseMajorFolderRecord[]>;
+  foldersDefaultHiddenApplied?: boolean;
   rubricCalibrations: Record<string, string[]>;
   customQuizzes: any[];
   parentEmails: Record<string, string>;
@@ -2529,13 +2530,14 @@ function createDefaultSubFolders(): CourseSubFolderRecord[] {
   return Array.from({ length: 10 }, (_, idx) => ({
     id: `sf-${idx + 1}`,
     name: `Sub-Folder ${idx + 1}`,
+    hiddenForStudents: true,
   }));
 }
 
 function createDefaultMajorFolders(): CourseMajorFolderRecord[] {
   const defaultNames = [
-    'Major Folder 1 â€” Explain Notes & Study Guides',
-    'Major Folder 2 â€” Homework (HW) & Worksheets',
+    'Major Folder 1 — Explain Notes & Study Guides',
+    'Major Folder 2 — Homework (HW) & Worksheets',
     'Major Folder 3',
     'Major Folder 4',
     'Major Folder 5',
@@ -2543,11 +2545,12 @@ function createDefaultMajorFolders(): CourseMajorFolderRecord[] {
     'Major Folder 7',
     'Major Folder 8',
     'Major Folder 9',
-    'Major Folder 10 â€” Revision & Keys',
+    'Major Folder 10 — Revision & Keys',
   ];
   return defaultNames.map((name, idx) => ({
     id: `mf-${idx + 1}`,
     name,
+    hiddenForStudents: true,
     subFolders: createDefaultSubFolders(),
   }));
 }
@@ -2563,13 +2566,15 @@ function normalizeCourseFolders(existing?: CourseMajorFolderRecord[]): CourseMaj
       return {
         id: defSub.id,
         name: foundSub?.name && String(foundSub.name).trim() ? String(foundSub.name).trim() : defSub.name,
-        hiddenForStudents: Boolean(foundSub?.hiddenForStudents),
+        hiddenForStudents:
+          typeof foundSub?.hiddenForStudents === 'boolean' ? foundSub.hiddenForStudents : true,
       };
     });
     return {
       id: defMajor.id,
       name: foundMajor?.name && String(foundMajor.name).trim() ? String(foundMajor.name).trim() : defMajor.name,
-      hiddenForStudents: Boolean(foundMajor?.hiddenForStudents),
+      hiddenForStudents:
+        typeof foundMajor?.hiddenForStudents === 'boolean' ? foundMajor.hiddenForStudents : true,
       subFolders: normalizedSubs,
     };
   });
@@ -2626,6 +2631,7 @@ function loadPortalState(): PortalState {
         customVideos: parsed?.customVideos && typeof parsed.customVideos === 'object' ? parsed.customVideos : {},
         customMaterials: parsed?.customMaterials && typeof parsed.customMaterials === 'object' ? parsed.customMaterials : {},
         courseFolders: parsed?.courseFolders && typeof parsed.courseFolders === 'object' ? parsed.courseFolders : {},
+        foldersDefaultHiddenApplied: Boolean(parsed?.foldersDefaultHiddenApplied),
         rubricCalibrations: parsed?.rubricCalibrations && typeof parsed.rubricCalibrations === 'object' ? parsed.rubricCalibrations : {},
         customQuizzes: Array.isArray(parsed?.customQuizzes) ? parsed.customQuizzes : [],
         parentEmails: parsed?.parentEmails && typeof parsed.parentEmails === 'object' ? parsed.parentEmails : {},
@@ -2635,6 +2641,22 @@ function loadPortalState(): PortalState {
         pastPapers: Array.isArray(parsed?.pastPapers) ? parsed.pastPapers : [],
         assistantLogs: Array.isArray(parsed?.assistantLogs) ? parsed.assistantLogs : [],
       };
+      if (!cachedPortalState.foldersDefaultHiddenApplied) {
+        const migrated: Record<string, CourseMajorFolderRecord[]> = {};
+        for (const [cId, folderList] of Object.entries(cachedPortalState.courseFolders || {})) {
+          migrated[cId] = normalizeCourseFolders(folderList).map((mf) => ({
+            ...mf,
+            hiddenForStudents: true,
+            subFolders: mf.subFolders.map((sf) => ({
+              ...sf,
+              hiddenForStudents: true,
+            })),
+          }));
+        }
+        cachedPortalState.courseFolders = migrated;
+        cachedPortalState.foldersDefaultHiddenApplied = true;
+        savePortalState(cachedPortalState);
+      }
       return cachedPortalState;
     }
   } catch (err) {
@@ -2650,6 +2672,7 @@ function loadPortalState(): PortalState {
     customVideos: {},
     customMaterials: {},
     courseFolders: {},
+    foldersDefaultHiddenApplied: true,
     rubricCalibrations: {},
     customQuizzes: [],
     parentEmails: {},
@@ -4706,7 +4729,7 @@ app.get('/api/courses/:courseId/folders', requirePortalAuth, (req: Request, res:
   return res.json({ success: true, folders });
 });
 
-app.put('/api/courses/:courseId/folders', requireEducatorAuth, (req: Request, res: Response) => {
+app.put('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const { majorFolderId, subFolderId = null, name, hiddenForStudents } = req.body || {};
   const hasName = name !== undefined && String(name).trim().length > 0;
   const hasVisibility = typeof hiddenForStudents === 'boolean';
@@ -6771,6 +6794,14 @@ app.post('/api/email/test', requireLeadTeacherAuth, async (req: Request, res: Re
     return res.status(502).json({ success: false, error: sent.error });
   }
   return res.json({ success: true, provider: 'gmail-smtp', to, messageId: sent.messageId });
+});
+
+// Ensure unknown /api/* paths always return JSON 404 instead of SPA index.html
+app.all('/api/*', (req: Request, res: Response) => {
+  return res.status(404).json({
+    success: false,
+    error: `API route not found: ${req.method} ${req.path}`,
+  });
 });
 
 // Serve frontend in dev or prod

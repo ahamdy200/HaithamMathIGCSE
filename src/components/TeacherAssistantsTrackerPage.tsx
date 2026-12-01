@@ -13,7 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { COURSES } from '../educato/courses';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { HAITHAM_LOGO_SRC } from './TeacherResourceUploadField';
 import type { AssistantActivityLog, AssistantWorkloadSummary } from '../types';
@@ -49,10 +49,10 @@ export const TeacherAssistantsTrackerPage: React.FC = () => {
         apiUrl(`/api/assistants/activity?onlyAssistants=${onlyAssistants}`),
         { headers: educatorAuthHeaders() }
       );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error || 'Failed to load assistant activity.');
-      setLogs(Array.isArray(data?.logs) ? data.logs : []);
-      setSummaries(Array.isArray(data?.summaries) ? data.summaries : []);
+      const parsed = await safeParseJson(res);
+      if (!parsed.ok) throw new Error(parsed.error || 'Failed to load assistant activity.');
+      setLogs(Array.isArray(parsed.data?.logs) ? parsed.data.logs : []);
+      setSummaries(Array.isArray(parsed.data?.summaries) ? parsed.data.summaries : []);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not load assistant tracker.');
     } finally {

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { COURSES, CourseEnrollment } from '../educato/courses';
 import { STUDENTS } from '../educato/students';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { HAITHAM_LOGO_SRC } from './TeacherResourceUploadField';
 import type { DirectorySeatUser } from '../types';
@@ -85,18 +85,23 @@ export const TeacherStudentsReportsPage: React.FC = () => {
         fetch(apiUrl('/api/directory/users'), { headers }),
         fetch(apiUrl('/api/enrollments'), { headers }),
       ]);
-      if (dirRes.ok) {
-        const d = await dirRes.json();
+      const [dirParsed, enrParsed] = await Promise.all([
+        safeParseJson(dirRes),
+        safeParseJson(enrRes),
+      ]);
+      if (dirParsed.ok) {
+        const d = dirParsed.data;
         const list = Array.isArray(d?.customUsers)
           ? d.customUsers
           : Array.isArray(d?.users)
           ? d.users
           : [];
         setDirectorySeats(list);
+      } else if (dirParsed.error) {
+        setErrorMsg(dirParsed.error);
       }
-      if (enrRes.ok) {
-        const d = await enrRes.json();
-        setEnrollments(Array.isArray(d?.enrollments) ? d.enrollments : []);
+      if (enrParsed.ok) {
+        setEnrollments(Array.isArray(enrParsed.data?.enrollments) ? enrParsed.data.enrollments : []);
       }
     } catch {
       setErrorMsg('Failed to load student roster.');
@@ -172,11 +177,11 @@ export const TeacherStudentsReportsPage: React.FC = () => {
       const res = await fetch(apiUrl(`/api/reports/student/${studentId}`), {
         headers: educatorAuthHeaders(),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Could not load student report.');
+      const parsed = await safeParseJson(res);
+      if (!parsed.ok || !parsed.data?.success) {
+        throw new Error(parsed.error || 'Could not load student report.');
       }
-      setReport(data as StudentReportPayload);
+      setReport(parsed.data as StudentReportPayload);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load student report.');
       setReport(null);
