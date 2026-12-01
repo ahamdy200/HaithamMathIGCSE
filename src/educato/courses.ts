@@ -21,6 +21,10 @@ export interface CourseVideo {
   thumbnail: string;
   url: string;
   youtubeUrl?: string;
+  majorFolderId?: string;
+  subFolderId?: string;
+  hiddenForStudents?: boolean;
+  isCustom?: boolean;
 }
 
 export interface CourseMaterial {
@@ -197,6 +201,38 @@ export const COURSES: Course[] = [
       { id: 'rcis-m1', title: 'Explain Booklet — Mr.HaithamHusseinig Edexcel Modular Unit 1H', type: 'pdf', size: '2.6 MB', url: '#', category: 'explain' },
       { id: 'rcis-m3', title: 'HW Booklet 1 — Unit 1H Quadratics & Surds (A3 Double Spread)', type: 'pdf', size: '1.9 MB', url: '#', category: 'homework', isA3: true },
       { id: 'rcis-m2', title: 'Mr.HaithamHusseinig Monthly Exam & Official Model Key', type: 'pdf', size: '1.7 MB', url: '#', category: 'resource', teacherOnly: true },
+    ],
+  },
+  {
+    id: 'year-6-checkpoint',
+    name: 'Year 6 Checkpoint',
+    code: 'CHECKPOINT Y6',
+    board: 'Cambridge Primary Checkpoint',
+    icon: 'H',
+    color: '#0d9488',
+    teacher: 'Mr. Haitham Hussien',
+    description:
+      'Cambridge Primary Checkpoint Mathematics (Year 6) building strong foundations in number sense, fractions, geometry, measurement, and problem solving.',
+    videos: [],
+    materials: [
+      { id: 'y6-m1', title: 'Year 6 Checkpoint Core Notes & Fractions Guide', type: 'pdf', size: '1.4 MB', url: '#', category: 'explain' },
+      { id: 'y6-m2', title: 'Checkpoint Practice Homework Pack 1', type: 'pdf', size: '1.2 MB', url: '#', category: 'homework' },
+    ],
+  },
+  {
+    id: 'year-7',
+    name: 'Year 7',
+    code: 'KS3-Y7',
+    board: 'Lower Secondary Math',
+    icon: 'H',
+    color: '#2563eb',
+    teacher: 'Mr. Haitham Hussien',
+    description:
+      'Year 7 Cambridge Lower Secondary Mathematics covering directed numbers, basic algebra, ratios, polygons, and structured reasoning.',
+    videos: [],
+    materials: [
+      { id: 'y7-m1', title: 'Year 7 Explain Notes — Directed Numbers & Algebra', type: 'pdf', size: '1.6 MB', url: '#', category: 'explain' },
+      { id: 'y7-m2', title: 'Year 7 Weekly Homework Booklet', type: 'pdf', size: '1.3 MB', url: '#', category: 'homework' },
     ],
   },
 ];

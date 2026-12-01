@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Folder, FolderOpen, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload } from 'lucide-react';
+import { Folder, FolderOpen, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload, Trash2, CalendarClock } from 'lucide-react';
 import { Course, CourseVideo, CourseMaterial, DEFAULT_COURSE_QUIZZES } from './courses';
 import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
@@ -10,16 +10,36 @@ const StudentHomeworkPortal = lazy(() =>
 import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
-import type { GradingSystem, QuizDefinition, CourseMajorFolder } from '../types';
+import type { GradingSystem, QuizDefinition, CourseMajorFolder, TeacherLessonRecord } from '../types';
 
-type CourseTab = 'videos' | 'materials' | 'quizzes' | 'homework';
+type CourseTab = 'materials' | 'quizzes' | 'homework';
 
 interface CoursePageProps {
   course: Course;
-  onOpenModelKey?: () => void;
-  onOpenUploadStudio?: () => void;
   onActiveTopicChange?: (topic: string) => void;
 }
+
+const DEFAULT_FALLBACK_FOLDERS: CourseMajorFolder[] = [
+  'Algebra',
+  'Geometry',
+  'Number & BIDMAS',
+  'Coordinate Geometry',
+  'Trigonometry',
+  'Graphs & Functions',
+  'Quadratics & Equations',
+  'Vectors & Matrices',
+  'Probability & Statistics',
+  'Revision & Keys',
+].map((name, idx) => ({
+  id: `mf-${idx + 1}`,
+  name,
+  hiddenForStudents: false,
+  subFolders: Array.from({ length: 10 }, (_, sIdx) => ({
+    id: `sf-${sIdx + 1}`,
+    name: `Sub-Folder ${sIdx + 1}`,
+    hiddenForStudents: false,
+  })),
+}));
 
 function toYouTubeEmbedUrl(url?: string): string | null {
   if (!url || url === '#') return null;
@@ -40,20 +60,17 @@ function toYouTubeEmbedUrl(url?: string): string | null {
   return null;
 }
 
-export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiveTopicChange }: CoursePageProps) {
+export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
   const { user } = useAuth();
   const isTeacher = user?.role === 'teacher';
   const isParent = user?.role === 'parent';
   const effectiveStudentId = isParent ? user?.linkedStudentId : user?.id;
-  const [activeTab, setActiveTab] = useState<CourseTab>('videos');
+  const [activeTab, setActiveTab] = useState<CourseTab>('materials');
 
   // Video & Materials Integration state
   const [customVideos, setCustomVideos] = useState<CourseVideo[]>([]);
   const [customMaterials, setCustomMaterials] = useState<(CourseMaterial & { isCustom?: boolean })[]>([]);
   const [playingVideo, setPlayingVideo] = useState<CourseVideo | null>(null);
-  const [newVidTitle, setNewVidTitle] = useState('');
-  const [newVidUrl, setNewVidUrl] = useState('');
-  const [newVidDuration, setNewVidDuration] = useState('25:00');
   const [newMatTitle, setNewMatTitle] = useState('');
   const [newMatCategory, setNewMatCategory] = useState<'explain' | 'homework' | 'resource'>('explain');
   const [newMatUrl, setNewMatUrl] = useState('');
@@ -63,10 +80,11 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const [newMatHidden, setNewMatHidden] = useState(false);
   const [uploadingMat, setUploadingMat] = useState(false);
 
-  // Inline Sub-Folder Upload Tool state
+  // Inline Folder & Sub-Folder Upload / Video Link Tool state
   const [inlineUploadTarget, setInlineUploadTarget] = useState<{
     majorFolderId: string;
     subFolderId: string;
+    mode: 'material' | 'video';
   } | null>(null);
   const [inlineMatTitle, setInlineMatTitle] = useState('');
   const [inlineMatCategory, setInlineMatCategory] = useState<'explain' | 'homework' | 'resource'>('explain');
@@ -77,8 +95,16 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
   const [inlineMatHidden, setInlineMatHidden] = useState(false);
   const [uploadingInline, setUploadingInline] = useState(false);
 
+  const [inlineVidTitle, setInlineVidTitle] = useState('');
+  const [inlineVidUrl, setInlineVidUrl] = useState('');
+  const [inlineVidDuration, setInlineVidDuration] = useState('25:00');
+  const [inlineVidHidden, setInlineVidHidden] = useState(false);
+  const [uploadingInlineVid, setUploadingInlineVid] = useState(false);
+
   // 10 Major Folders x 10 Sub-Folders state (Renameable at any time)
-  const [courseFolders, setCourseFolders] = useState<CourseMajorFolder[]>([]);
+  const [courseFolders, setCourseFolders] = useState<CourseMajorFolder[]>(DEFAULT_FALLBACK_FOLDERS);
+  const [courseLessons, setCourseLessons] = useState<TeacherLessonRecord[]>([]);
+  const [editingCourseLesson, setEditingCourseLesson] = useState<TeacherLessonRecord | null>(null);
   const [selectedMajorFolderId, setSelectedMajorFolderId] = useState<string>('mf-1');
   const [selectedSubFolderId, setSelectedSubFolderId] = useState<string>('all');
   const [expandedMajorIds, setExpandedMajorIds] = useState<Record<string, boolean>>({ 'mf-1': true });
@@ -116,11 +142,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     try {
       const roleParam = encodeURIComponent(user?.role || 'student');
       const headers = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
-      const [vRes, qRes, mRes, fRes] = await Promise.all([
-        fetch(apiUrl(`/api/courses/${course.id}/videos`), { headers }),
+      const [vRes, qRes, mRes, fRes, lRes] = await Promise.all([
+        fetch(apiUrl(`/api/courses/${course.id}/videos?role=${roleParam}`), { headers }),
         fetch(apiUrl(`/api/quizzes?courseId=${course.id}`), { headers }),
         fetch(apiUrl(`/api/courses/${course.id}/materials?role=${roleParam}`), { headers }),
         fetch(apiUrl(`/api/courses/${course.id}/folders?role=${roleParam}`), { headers }),
+        fetch(apiUrl(`/api/lessons?courseId=${course.id}`), { headers }),
       ]);
       if (vRes.ok) {
         const vData = await vRes.json();
@@ -137,11 +164,17 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
       if (fRes.ok) {
         const fData = await fRes.json();
         const loadedFolders: CourseMajorFolder[] = Array.isArray(fData?.folders) ? fData.folders : [];
-        setCourseFolders(loadedFolders);
-        if (loadedFolders.length > 0 && !loadedFolders.some((f) => f.id === selectedMajorFolderId)) {
-          setSelectedMajorFolderId(loadedFolders[0].id);
-          setSelectedSubFolderId('all');
+        if (loadedFolders.length > 0) {
+          setCourseFolders(loadedFolders);
+          if (!loadedFolders.some((f) => f.id === selectedMajorFolderId)) {
+            setSelectedMajorFolderId(loadedFolders[0].id);
+            setSelectedSubFolderId('all');
+          }
         }
+      }
+      if (lRes.ok) {
+        const lData = await lRes.json();
+        setCourseLessons(Array.isArray(lData?.lessons) ? lData.lessons : []);
       }
     } catch {
       // ignore offline transient fetch error
@@ -155,7 +188,6 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     setQuizNotice(null);
   }, [loadCourseExtensions]);
 
-  const allVideos = [...customVideos, ...course.videos];
   const courseQuizzes: QuizDefinition[] = [
     ...customQuizzes,
     ...DEFAULT_COURSE_QUIZZES.filter((q) => q.courseId === course.id),
@@ -179,32 +211,6 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     ],
   };
   const availableQuizzes = courseQuizzes.length > 0 ? courseQuizzes : [fallbackCourseQuiz];
-
-  const handleAddYouTubeVideo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newVidTitle.trim() || !newVidUrl.trim()) return;
-    try {
-      const res = await fetch(apiUrl(`/api/courses/${course.id}/videos`), {
-        method: 'POST',
-        headers: educatorAuthHeaders(),
-        body: JSON.stringify({
-          title: newVidTitle.trim(),
-          youtubeUrl: newVidUrl.trim(),
-          duration: newVidDuration.trim() || '20:00',
-        }),
-      });
-      if (res.ok) {
-        setNewVidTitle('');
-        setNewVidUrl('');
-        await loadCourseExtensions();
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        setQuizNotice(errData?.error || 'Could not add YouTube video link.');
-      }
-    } catch {
-      setQuizNotice('Network error adding video link.');
-    }
-  };
 
   const handleCreateQuizOrEssay = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -407,6 +413,58 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
     }
   };
 
+  const handleInlineVideoUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inlineUploadTarget || !inlineVidTitle.trim() || !inlineVidUrl.trim()) return;
+    setUploadingInlineVid(true);
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/videos`), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          title: inlineVidTitle.trim(),
+          youtubeUrl: inlineVidUrl.trim(),
+          duration: inlineVidDuration.trim() || '25:00',
+          majorFolderId: inlineUploadTarget.majorFolderId,
+          subFolderId: inlineUploadTarget.subFolderId,
+          hiddenForStudents: inlineVidHidden,
+        }),
+      });
+      if (res.ok) {
+        setInlineVidTitle('');
+        setInlineVidUrl('');
+        setInlineVidDuration('25:00');
+        setInlineVidHidden(false);
+        setInlineUploadTarget(null);
+        await loadCourseExtensions();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setQuizNotice(errData?.error || 'Could not add video link to folder.');
+      }
+    } catch {
+      setQuizNotice('Network error while adding folder video link.');
+    } finally {
+      setUploadingInlineVid(false);
+    }
+  };
+
+  const handleToggleVideoVisibility = async (videoId: string, nextHidden: boolean) => {
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/videos/${videoId}`), {
+        method: 'PATCH',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({ hiddenForStudents: nextHidden }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.videos)) setCustomVideos(data.videos);
+        else await loadCourseExtensions();
+      }
+    } catch {
+      setQuizNotice('Network error while updating video visibility.');
+    }
+  };
+
   const handleToggleMaterialVisibility = async (matId: string, nextHidden: boolean) => {
     try {
       const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), {
@@ -493,6 +551,12 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
 
   const resolveMaterialSubId = (m: CourseMaterial): string => m.subFolderId || 'sf-1';
 
+  const allVideos = [...customVideos, ...course.videos];
+  const visibleVideos =
+    isTeacher && !studentPreviewMode
+      ? allVideos
+      : allVideos.filter((v) => !v.hiddenForStudents);
+
   const handleDeleteCourseMaterial = async (matId: string) => {
     const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), {
       method: 'DELETE',
@@ -520,23 +584,8 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
 
   const tabs: { key: CourseTab; label: string; icon: React.ReactNode }[] = [
     {
-      key: 'videos',
-      label: 'YouTube Videos',
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-          />
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-      ),
-    },
-    {
       key: 'materials',
-      label: 'Explain & HW PDFs',
+      label: 'Folders, Videos & PDFs',
       icon: (
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path
@@ -660,8 +709,123 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
         ))}
       </div>
 
-      {activeTab === 'videos' && (
-        <div className="space-y-4">
+      {activeTab === 'materials' && (
+        <div className="space-y-6">
+          {courseLessons.length > 0 && (
+            <div className="bg-white rounded-2xl border border-[#DCE5F0] p-5 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
+                <h3 className="math-serif text-base font-bold text-[#13294B]">
+                  Created Lessons ({courseLessons.length})
+                </h3>
+              </div>
+              {editingCourseLesson && isTeacher && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const res = await fetch(apiUrl(`/api/lessons/${editingCourseLesson.id}`), {
+                      method: 'PUT',
+                      headers: educatorAuthHeaders(),
+                      body: JSON.stringify(editingCourseLesson),
+                    });
+                    if (res.ok) {
+                      setEditingCourseLesson(null);
+                      await loadCourseExtensions();
+                    }
+                  }}
+                  className="bg-[#FAF9F5] border border-[#1B365D]/30 rounded-xl p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#13294B]">Edit Lesson: {editingCourseLesson.name}</span>
+                    <button type="button" onClick={() => setEditingCourseLesson(null)} className="text-xs text-slate-500">Cancel</button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={editingCourseLesson.name}
+                      onChange={(e) => setEditingCourseLesson({ ...editingCourseLesson, name: e.target.value })}
+                      className="px-2.5 py-1.5 rounded border border-slate-200 bg-white text-xs"
+                      required
+                    />
+                    <input
+                      type="datetime-local"
+                      value={editingCourseLesson.deadline}
+                      onChange={(e) => setEditingCourseLesson({ ...editingCourseLesson, deadline: e.target.value })}
+                      className="px-2.5 py-1.5 rounded border border-slate-200 bg-white text-xs"
+                    />
+                    <input
+                      type="url"
+                      value={editingCourseLesson.youtubeUrl || ''}
+                      onChange={(e) => setEditingCourseLesson({ ...editingCourseLesson, youtubeUrl: e.target.value })}
+                      placeholder="YouTube Link"
+                      className="px-2.5 py-1.5 rounded border border-slate-200 bg-white text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[#163252] text-white text-xs font-bold">
+                      Save Lesson
+                    </button>
+                  </div>
+                </form>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {courseLessons.map((lesson) => (
+                  <div key={lesson.id} className="rounded-xl border border-[#DCE5F0] bg-[#FAF9F5] p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[#13294B]">{lesson.name}</p>
+                        <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 mt-1">
+                          {lesson.deadline && (
+                            <span className="inline-flex items-center gap-1 text-amber-800 bg-amber-50 px-2 py-0.5 rounded">
+                              <CalendarClock className="w-3 h-3" /> {new Date(lesson.deadline).toLocaleString('en-GB')}
+                            </span>
+                          )}
+                          {lesson.quizMaxMarks > 0 && <span>Quiz: {lesson.quizMaxMarks}m</span>}
+                          {lesson.homeworkMaxMarks > 0 && <span>HW: {lesson.homeworkMaxMarks}m</span>}
+                        </div>
+                      </div>
+                      {isTeacher && !studentPreviewMode && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCourseLesson(lesson)}
+                            className="px-2 py-1 rounded-lg border border-[#DCE5F0] bg-white hover:bg-[#EEF3F9] text-[#1B365D] text-[10px] font-bold inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await fetch(apiUrl(`/api/lessons/${lesson.id}`), {
+                                method: 'DELETE',
+                                headers: educatorAuthHeaders(),
+                              });
+                              if (res.ok) await loadCourseExtensions();
+                            }}
+                            className="px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-bold inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" /> Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-xs">
+                      {lesson.youtubeUrl && (
+                        <a href={lesson.youtubeUrl} target="_blank" rel="noopener noreferrer" className="text-red-700 font-semibold hover:underline inline-flex items-center gap-1">
+                          <Video className="w-3.5 h-3.5" /> Video Lesson
+                        </a>
+                      )}
+                      {lesson.extraSheetsUrl && (
+                        <a href={lesson.extraSheetsUrl} target="_blank" rel="noopener noreferrer" className="text-[#1B365D] font-semibold hover:underline">
+                          {lesson.extraSheetsTitle || 'Extra Sheet'}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {playingVideo && (
             <div className="bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-lg">
               <div className="flex items-center justify-between px-4 py-3 text-white border-b border-slate-800">
@@ -670,6 +834,7 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                   <p className="text-[11px] text-slate-400">YouTube Lesson Player · {playingVideo.duration}</p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setPlayingVideo(null)}
                   className="text-xs px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
                 >
@@ -687,115 +852,408 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                   />
                 </div>
               ) : (
-                <div className="p-8 text-center text-slate-300 text-sm">
-                  No YouTube URL attached to this lesson yet. {isTeacher ? 'Use the form below to attach a YouTube link.' : 'Mr. Haitham will upload the lesson link soon.'}
+                <div className="p-6 text-center text-slate-300 text-xs">
+                  Invalid or missing YouTube link for this lesson.
                 </div>
               )}
             </div>
           )}
 
-          {isTeacher && (
-            <form onSubmit={handleAddYouTubeVideo} className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap gap-2 items-center">
-              <span className="text-xs font-bold text-[#163252] mr-1">+ Add YouTube Video Link:</span>
-              <input
-                type="text"
-                value={newVidTitle}
-                onChange={(e) => setNewVidTitle(e.target.value)}
-                placeholder="Lesson Title"
-                className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-gray-200 text-xs"
-                required
-              />
-              <input
-                type="url"
-                value={newVidUrl}
-                onChange={(e) => setNewVidUrl(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=..."
-                className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-gray-200 text-xs"
-                required
-              />
-              <input
-                type="text"
-                value={newVidDuration}
-                onChange={(e) => setNewVidDuration(e.target.value)}
-                placeholder="25:00"
-                className="w-20 px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs"
-              />
-              <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[#163252] text-white text-xs font-semibold hover:bg-[#214266]">
-                Save Link
-              </button>
-            </form>
-          )}
-
-          {allVideos.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-dashed border-[#E5E7EB] py-12 px-4 text-center">
-              <Video className="w-8 h-8 text-[#1B365D]/40 mx-auto" />
-              <p className="text-slate-600 font-medium text-sm mt-3">No lesson videos added yet.</p>
-              {isTeacher && (
-                <p className="text-slate-400 text-xs mt-1">
-                  Paste a YouTube link above to publish a recorded lesson for this class.
-                </p>
-              )}
-            </div>
-          ) : (
-            allVideos.map((video, i) => {
-              const hasYt = Boolean(toYouTubeEmbedUrl(video.youtubeUrl || video.url));
-              return (
-                <div
-                  key={video.id}
-                  onMouseEnter={() => setHoveredVideoTopic(video.title)}
-                  onMouseLeave={() => setHoveredVideoTopic('')}
-                  className="flex items-center gap-4 p-4 bg-white rounded-xl border border-[#d3dfec] hover:border-[#163252] hover:shadow-sm transition group"
-                >
-                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition flex-shrink-0 ${hasYt ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-400'}`}>
-                    <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
-                      <path d="M8 5v14l11-7z" />
-                    </svg>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-medium text-gray-900">{video.title}</p>
-                      {hasYt && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-semibold">
-                          YouTube Ready
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-400 mt-0.5">
-                      Lesson {i + 1} &middot; {video.duration}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setPlayingVideo(video)}
-                      className="px-4 py-2 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                    >
-                      Watch
-                    </button>
-                    {isTeacher && video.id.startsWith('yt_') && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCourseVideo(video.id)}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {activeTab === 'materials' && (
-        <div className="space-y-6">
           {/* Lined Expandable Folder & Sub-Folder Tree */}
           {(() => {
             const simulatingStudent = isTeacher && studentPreviewMode;
             const displayedMajors = simulatingStudent
               ? courseFolders.filter((f) => !f.hiddenForStudents)
               : courseFolders;
+
+            const openFolderInlineAction = (
+              majorId: string,
+              subId: string,
+              mode: 'material' | 'video',
+              defaultHidden: boolean
+            ) => {
+              const isSame =
+                inlineUploadTarget?.majorFolderId === majorId &&
+                inlineUploadTarget?.subFolderId === subId &&
+                inlineUploadTarget?.mode === mode;
+              setSelectedMajorFolderId(majorId);
+              if (subId !== 'root') setSelectedSubFolderId(subId);
+              if (isSame) {
+                setInlineUploadTarget(null);
+                return;
+              }
+              setExpandedMajorIds((prev) => ({ ...prev, [majorId]: true }));
+              if (subId !== 'root') {
+                setExpandedSubIds((prev) => ({ ...prev, [`${majorId}::${subId}`]: true }));
+              }
+              setInlineUploadTarget({ majorFolderId: majorId, subFolderId: subId, mode });
+              if (mode === 'material') {
+                setInlineMatTitle('');
+                setInlineMatUrl('');
+                setInlineMatFile(null);
+                setInlineMatFileBase64(null);
+                setInlineMatCategory('explain');
+                setInlineMatIsA3(false);
+                setInlineMatHidden(defaultHidden);
+              } else {
+                setInlineVidTitle('');
+                setInlineVidUrl('');
+                setInlineVidDuration('25:00');
+                setInlineVidHidden(defaultHidden);
+              }
+            };
+
+            const renderInlineActionForm = (majorId: string, subId: string, folderLabel: string) => {
+              if (
+                !isTeacher ||
+                simulatingStudent ||
+                inlineUploadTarget?.majorFolderId !== majorId ||
+                inlineUploadTarget?.subFolderId !== subId
+              ) {
+                return null;
+              }
+              if (inlineUploadTarget.mode === 'video') {
+                return (
+                  <form
+                    onSubmit={handleInlineVideoUpload}
+                    className="bg-white rounded-xl border border-[#1B365D]/30 p-3 space-y-2.5 shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#13294B] inline-flex items-center gap-1.5">
+                        <Video className="w-3.5 h-3.5 text-red-600" />
+                        Add Video Link into {folderLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setInlineVidHidden((prev) => !prev)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+                          inlineVidHidden
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        {inlineVidHidden ? (
+                          <>
+                            <EyeOff className="w-3 h-3" /> Hidden from Students
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3" /> Visible to Students
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        value={inlineVidTitle}
+                        onChange={(e) => setInlineVidTitle(e.target.value)}
+                        placeholder="Video Lesson Title"
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
+                        required
+                      />
+                      <input
+                        type="url"
+                        value={inlineVidUrl}
+                        onChange={(e) => setInlineVidUrl(e.target.value)}
+                        placeholder="https://www.youtube.com/watch?v=..."
+                        className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={inlineVidDuration}
+                        onChange={(e) => setInlineVidDuration(e.target.value)}
+                        placeholder="25:00"
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setInlineUploadTarget(null)}
+                        className="px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-[11px] text-slate-600 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={uploadingInlineVid || !inlineVidTitle.trim() || !inlineVidUrl.trim()}
+                        className="px-3 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] disabled:opacity-50 text-white text-[11px] font-bold transition"
+                      >
+                        {uploadingInlineVid ? 'Saving...' : 'Add Video Link'}
+                      </button>
+                    </div>
+                  </form>
+                );
+              }
+              return (
+                <form
+                  onSubmit={handleInlineSubUpload}
+                  className="bg-white rounded-xl border border-[#1B365D]/30 p-3 space-y-2.5 shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#13294B]">
+                      Upload Material into {folderLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (inlineMatCategory !== 'resource') {
+                          setInlineMatHidden((prev) => !prev);
+                        }
+                      }}
+                      disabled={inlineMatCategory === 'resource'}
+                      title="Toggle whether students can see this uploaded material"
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+                        inlineMatCategory === 'resource' || inlineMatHidden
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}
+                    >
+                      {inlineMatCategory === 'resource' || inlineMatHidden ? (
+                        <>
+                          <EyeOff className="w-3 h-3" /> Hidden from Students
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3 h-3" /> Visible to Students
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select
+                      value={inlineMatCategory}
+                      onChange={(e) => {
+                        const val = e.target.value as 'explain' | 'homework' | 'resource';
+                        setInlineMatCategory(val);
+                        if (val === 'resource') setInlineMatHidden(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold"
+                    >
+                      <option value="explain">Explain Notes</option>
+                      <option value="homework">Homework (HW) PDF</option>
+                      <option value="resource">Educator Model Key</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={inlineMatTitle}
+                      onChange={(e) => setInlineMatTitle(e.target.value)}
+                      placeholder="Material / PDF Title"
+                      className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
+                      required
+                    />
+                    <input
+                      type="url"
+                      value={inlineMatUrl}
+                      onChange={(e) => setInlineMatUrl(e.target.value)}
+                      placeholder="Optional URL (or choose PDF)"
+                      className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="px-2.5 py-1 rounded-lg bg-[#EEF3F9] hover:bg-[#DCE5F0] border border-[#C5D6E8] text-[#1B365D] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1">
+                        <Upload className="w-3 h-3" />
+                        <span>{inlineMatFile ? inlineMatFile.name : 'Choose PDF / File'}</span>
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.png,.jpg,.jpeg"
+                          onChange={handleSelectInlineMaterialFile}
+                          className="hidden"
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={inlineMatIsA3}
+                          onChange={(e) => setInlineMatIsA3(e.target.checked)}
+                        />
+                        <span>A3 Spread</span>
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setInlineUploadTarget(null)}
+                        className="px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-[11px] text-slate-600 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={uploadingInline || (!inlineMatFileBase64 && !inlineMatUrl.trim())}
+                        className="px-3 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] disabled:opacity-50 text-white text-[11px] font-bold transition"
+                      >
+                        {uploadingInline ? 'Uploading...' : 'Publish to Folder'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              );
+            };
+
+            const renderFolderItems = (folderVideos: CourseVideo[], folderMats: CourseMaterial[]) => (
+              <>
+                {folderVideos.map((vid) => {
+                  const vidHidden = Boolean(vid.hiddenForStudents);
+                  return (
+                    <div
+                      key={vid.id}
+                      className={`flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 bg-white rounded-lg border transition ${
+                        vidHidden && !simulatingStudent
+                          ? 'border-dashed border-slate-300 opacity-80'
+                          : 'border-[#E5E7EB] hover:border-red-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 bg-red-50 text-red-600 rounded-lg flex items-center justify-center shrink-0">
+                          <Video className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">{vid.title}</p>
+                          <p className="text-[11px] text-slate-500">Video Link &middot; {vid.duration}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isTeacher && !simulatingStudent && vid.id.startsWith('yt_') && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleVideoVisibility(vid.id, !vidHidden)}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+                              vidHidden
+                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {vidHidden ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
+                            {vidHidden ? 'Hidden' : 'Visible'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPlayingVideo(vid)}
+                          className="px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded-lg transition"
+                        >
+                          Watch Video
+                        </button>
+                        {isTeacher && !simulatingStudent && vid.id.startsWith('yt_') && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCourseVideo(vid.id)}
+                            className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {folderMats.map((mat) => {
+                  const matHidden = Boolean(mat.hiddenForStudents || mat.teacherOnly);
+                  return (
+                    <div
+                      key={mat.id}
+                      className={`flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 bg-white rounded-lg border transition ${
+                        matHidden && !simulatingStudent
+                          ? 'border-dashed border-slate-300 opacity-80'
+                          : 'border-[#E5E7EB] hover:border-[#1B365D]/30'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 bg-[#EEF3F9] rounded-lg flex items-center justify-center shrink-0">
+                          <FileText className="w-4 h-4 text-[#1B365D]" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">{mat.title}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {mat.type.toUpperCase()} &middot;{' '}
+                            {mat.category === 'homework'
+                              ? 'Homework (HW)'
+                              : mat.teacherOnly
+                              ? 'Educator Key'
+                              : 'Explain'}{' '}
+                            &middot; {mat.size}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isTeacher && !simulatingStudent && (mat as any).isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleMaterialVisibility(mat.id, !matHidden)}
+                            title={
+                              matHidden
+                                ? 'Hidden from students — click to show'
+                                : 'Visible to students — click to hide'
+                            }
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+                              matHidden
+                                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {matHidden ? (
+                              <>
+                                <EyeOff className="w-2.5 h-2.5" /> Hidden
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-2.5 h-2.5" /> Visible
+                              </>
+                            )}
+                          </button>
+                        )}
+                        {mat.url && mat.url !== '#' && sanitizeSafeHref(mat.url) ? (
+                          mat.url.startsWith('/api/') && matHidden ? (
+                            <button
+                              type="button"
+                              onClick={() => void openEducatorProtectedUrl(mat.url).catch(() => {})}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
+                            >
+                              Open Protected PDF
+                            </button>
+                          ) : (
+                            <a
+                              href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : sanitizeSafeHref(mat.url) || '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
+                            >
+                              Open PDF / Link
+                            </a>
+                          )
+                        ) : (
+                          <span className="px-2 py-1 text-[10px] font-medium text-gray-400 bg-[#f7f9fc] rounded-lg">
+                            Template Item
+                          </span>
+                        )}
+                        {mat.category === 'homework' && !isParent && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('homework')}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1B365D] hover:bg-[#13294B] rounded-lg transition"
+                          >
+                            Submit Solved PDF
+                          </button>
+                        )}
+                        {isTeacher && !simulatingStudent && (mat as any).isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCourseMaterial(mat.id)}
+                            className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            );
 
             return (
               <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 space-y-4 shadow-xs">
@@ -806,8 +1264,8 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {isTeacher && !simulatingStudent
-                        ? 'Expand any unit or subfolder inline to browse files, toggle visibility, or rename.'
-                        : 'Expand a unit and subfolder below to open your notes and homework sheets.'}
+                        ? 'Upload materials or add video links directly inside any unit folder or sub-folder.'
+                        : 'Expand a unit and subfolder below to watch videos and open your notes and homework sheets.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -883,6 +1341,9 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                       const itemsInMajor = visibleMaterials.filter(
                         (m) => resolveMaterialMajorId(m) === major.id
                       );
+                      const videosInMajor = visibleVideos.filter((v) => (v.majorFolderId || 'mf-1') === major.id);
+                      const rootMats = itemsInMajor.filter((m) => resolveMaterialSubId(m) === 'root');
+                      const rootVideos = videosInMajor.filter((v) => !v.subFolderId || v.subFolderId === 'root');
                       const visibleSubs = simulatingStudent
                         ? major.subFolders.filter((sf) => !sf.hiddenForStudents)
                         : major.subFolders;
@@ -960,11 +1421,44 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                                   </span>
                                   <span className="text-[11px] text-slate-400 font-medium shrink-0">
                                     {visibleSubs.length} subfolders &middot; {itemsInMajor.length} file{itemsInMajor.length === 1 ? '' : 's'}
+                                    {videosInMajor.length > 0 ? ` · ${videosInMajor.length} video${videosInMajor.length === 1 ? '' : 's'}` : ''}
                                   </span>
                                 </button>
 
                                 {isTeacher && !simulatingStudent && (
-                                  <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openFolderInlineAction(major.id, 'root', 'material', Boolean(major.hiddenForStudents))
+                                      }
+                                      title="Upload PDF or Material directly into this unit folder"
+                                      className={`px-2 py-1 rounded-lg border text-[10px] font-bold transition inline-flex items-center gap-1 ${
+                                        inlineUploadTarget?.majorFolderId === major.id &&
+                                        inlineUploadTarget?.subFolderId === 'root' &&
+                                        inlineUploadTarget?.mode === 'material'
+                                          ? 'bg-[#1B365D] text-white border-[#1B365D]'
+                                          : 'bg-white text-[#1B365D] border-[#DCE5F0] hover:bg-[#EEF3F9]'
+                                      }`}
+                                    >
+                                      <Upload className="w-2.5 h-2.5" /> + Material
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openFolderInlineAction(major.id, 'root', 'video', Boolean(major.hiddenForStudents))
+                                      }
+                                      title="Add a YouTube video link directly into this unit folder"
+                                      className={`px-2 py-1 rounded-lg border text-[10px] font-bold transition inline-flex items-center gap-1 ${
+                                        inlineUploadTarget?.majorFolderId === major.id &&
+                                        inlineUploadTarget?.subFolderId === 'root' &&
+                                        inlineUploadTarget?.mode === 'video'
+                                          ? 'bg-red-600 text-white border-red-600'
+                                          : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
+                                      }`}
+                                    >
+                                      <Video className="w-2.5 h-2.5" /> + Video
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1007,12 +1501,20 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                             )}
                           </div>
 
-                          {/* Nested Sub-Folders with Left Hierarchy Connector Line */}
+                          {/* Nested Folder Direct Items & Sub-Folders with Left Hierarchy Connector Line */}
                           {isMajorOpen && (
-                            <div className="ml-5 pl-3.5 border-l-2 border-[#DCE5F0] pb-3 pr-3 space-y-1.5">
+                            <div className="ml-5 pl-3.5 border-l-2 border-[#DCE5F0] pb-3 pr-3 space-y-2">
+                              {renderInlineActionForm(major.id, 'root', `Unit ${idx + 1}: ${major.name}`)}
+                              {(rootVideos.length > 0 || rootMats.length > 0) && (
+                                <div className="space-y-1.5">
+                                  {renderFolderItems(rootVideos, rootMats)}
+                                </div>
+                              )}
+
                               {visibleSubs.map((sub, sIdx) => {
                                 const subKey = `${major.id}::${sub.id}`;
                                 const subItems = itemsInMajor.filter((m) => resolveMaterialSubId(m) === sub.id);
+                                const subVideos = videosInMajor.filter((v) => v.subFolderId === sub.id);
                                 const isSubOpen = Boolean(expandedSubIds[subKey]);
                                 const isEditingSub =
                                   renamingFolderTarget?.majorFolderId === major.id &&
@@ -1082,46 +1584,53 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                                             </span>
                                             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 font-semibold shrink-0">
                                               {subItems.length} file{subItems.length === 1 ? '' : 's'}
+                                              {subVideos.length > 0 ? ` · ${subVideos.length} vid` : ''}
                                             </span>
                                           </button>
 
                                           {isTeacher && !simulatingStudent && (
-                                            <div className="flex items-center gap-1.5 shrink-0">
+                                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                               <button
                                                 type="button"
-                                                onClick={() => {
-                                                  const isSame =
-                                                    inlineUploadTarget?.majorFolderId === major.id &&
-                                                    inlineUploadTarget?.subFolderId === sub.id;
-                                                  setSelectedMajorFolderId(major.id);
-                                                  setSelectedSubFolderId(sub.id);
-                                                  if (isSame) {
-                                                    setInlineUploadTarget(null);
-                                                  } else {
-                                                    setExpandedMajorIds((prev) => ({ ...prev, [major.id]: true }));
-                                                    setExpandedSubIds((prev) => ({ ...prev, [subKey]: true }));
-                                                    setInlineUploadTarget({
-                                                      majorFolderId: major.id,
-                                                      subFolderId: sub.id,
-                                                    });
-                                                    setInlineMatTitle('');
-                                                    setInlineMatUrl('');
-                                                    setInlineMatFile(null);
-                                                    setInlineMatFileBase64(null);
-                                                    setInlineMatCategory('explain');
-                                                    setInlineMatIsA3(false);
-                                                    setInlineMatHidden(Boolean(sub.hiddenForStudents || major.hiddenForStudents));
-                                                  }
-                                                }}
+                                                onClick={() =>
+                                                  openFolderInlineAction(
+                                                    major.id,
+                                                    sub.id,
+                                                    'material',
+                                                    Boolean(sub.hiddenForStudents || major.hiddenForStudents)
+                                                  )
+                                                }
                                                 title="Upload PDF or Link directly into this sub-folder"
                                                 className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition inline-flex items-center gap-1 ${
                                                   inlineUploadTarget?.majorFolderId === major.id &&
-                                                  inlineUploadTarget?.subFolderId === sub.id
+                                                  inlineUploadTarget?.subFolderId === sub.id &&
+                                                  inlineUploadTarget?.mode === 'material'
                                                     ? 'bg-[#1B365D] text-white border-[#1B365D]'
                                                     : 'bg-white text-[#1B365D] border-[#DCE5F0] hover:bg-[#EEF3F9]'
                                                 }`}
                                               >
-                                                <Upload className="w-2.5 h-2.5" /> Upload
+                                                <Upload className="w-2.5 h-2.5" /> + Material
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  openFolderInlineAction(
+                                                    major.id,
+                                                    sub.id,
+                                                    'video',
+                                                    Boolean(sub.hiddenForStudents || major.hiddenForStudents)
+                                                  )
+                                                }
+                                                title="Add a YouTube Video Link directly into this sub-folder"
+                                                className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition inline-flex items-center gap-1 ${
+                                                  inlineUploadTarget?.majorFolderId === major.id &&
+                                                  inlineUploadTarget?.subFolderId === sub.id &&
+                                                  inlineUploadTarget?.mode === 'video'
+                                                    ? 'bg-red-600 text-white border-red-600'
+                                                    : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
+                                                }`}
+                                              >
+                                                <Video className="w-2.5 h-2.5" /> + Video
                                               </button>
                                               <button
                                                 type="button"
@@ -1173,247 +1682,53 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                                       )}
                                     </div>
 
-                                    {/* Nested Upload Tool & Files Inside Sub-Folder with Connector Line */}
+                                    {/* Nested Upload Tool & Videos/Files Inside Sub-Folder with Connector Line */}
                                     {(isSubOpen ||
                                       (isTeacher &&
                                         !simulatingStudent &&
                                         inlineUploadTarget?.majorFolderId === major.id &&
                                         inlineUploadTarget?.subFolderId === sub.id)) && (
                                       <div className="ml-4 pl-3 border-l-2 border-[#E5E7EB] pb-2.5 pr-2.5 space-y-2">
-                                        {isTeacher &&
-                                          !simulatingStudent &&
-                                          inlineUploadTarget?.majorFolderId === major.id &&
-                                          inlineUploadTarget?.subFolderId === sub.id && (
-                                            <form
-                                              onSubmit={handleInlineSubUpload}
-                                              className="bg-white rounded-xl border border-[#1B365D]/30 p-3 space-y-2.5 shadow-2xs"
-                                            >
-                                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <span className="text-[11px] font-bold text-[#13294B]">
-                                                  Upload Material into Sub #{sIdx + 1}: {sub.name}
-                                                </span>
+                                        {renderInlineActionForm(major.id, sub.id, `Sub #${sIdx + 1}: ${sub.name}`)}
+
+                                        {subItems.length === 0 && subVideos.length === 0 ? (
+                                          <div className="px-3 py-2 rounded-lg bg-white border border-dashed border-slate-200 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                                            <span>No files or videos inside this subfolder yet.</span>
+                                            {isTeacher && !simulatingStudent && (
+                                              <div className="flex items-center gap-3">
                                                 <button
                                                   type="button"
-                                                  onClick={() => {
-                                                    if (inlineMatCategory !== 'resource') {
-                                                      setInlineMatHidden((prev) => !prev);
-                                                    }
-                                                  }}
-                                                  disabled={inlineMatCategory === 'resource'}
-                                                  title="Toggle whether students can see this uploaded material"
-                                                  className={`px-2 py-0.5 rounded text-[10px] font-bold border transition inline-flex items-center gap-1 ${
-                                                    inlineMatCategory === 'resource' || inlineMatHidden
-                                                      ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                  }`}
+                                                  onClick={() =>
+                                                    openFolderInlineAction(
+                                                      major.id,
+                                                      sub.id,
+                                                      'material',
+                                                      Boolean(sub.hiddenForStudents || major.hiddenForStudents)
+                                                    )
+                                                  }
+                                                  className="text-[#1B365D] font-semibold hover:underline inline-flex items-center gap-1"
                                                 >
-                                                  {inlineMatCategory === 'resource' || inlineMatHidden ? (
-                                                    <>
-                                                      <EyeOff className="w-3 h-3" /> Hidden from Students
-                                                    </>
-                                                  ) : (
-                                                    <>
-                                                      <Eye className="w-3 h-3" /> Visible to Students
-                                                    </>
-                                                  )}
+                                                  <Upload className="w-3 h-3" /> Upload file
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    openFolderInlineAction(
+                                                      major.id,
+                                                      sub.id,
+                                                      'video',
+                                                      Boolean(sub.hiddenForStudents || major.hiddenForStudents)
+                                                    )
+                                                  }
+                                                  className="text-red-700 font-semibold hover:underline inline-flex items-center gap-1"
+                                                >
+                                                  <Video className="w-3 h-3" /> Add video link
                                                 </button>
                                               </div>
-                                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                                <select
-                                                  value={inlineMatCategory}
-                                                  onChange={(e) => {
-                                                    const val = e.target.value as 'explain' | 'homework' | 'resource';
-                                                    setInlineMatCategory(val);
-                                                    if (val === 'resource') setInlineMatHidden(true);
-                                                  }}
-                                                  className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold"
-                                                >
-                                                  <option value="explain">Explain Notes</option>
-                                                  <option value="homework">Homework (HW) PDF</option>
-                                                  <option value="resource">Educator Model Key</option>
-                                                </select>
-                                                <input
-                                                  type="text"
-                                                  value={inlineMatTitle}
-                                                  onChange={(e) => setInlineMatTitle(e.target.value)}
-                                                  placeholder="Material / PDF Title"
-                                                  className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
-                                                  required
-                                                />
-                                                <input
-                                                  type="url"
-                                                  value={inlineMatUrl}
-                                                  onChange={(e) => setInlineMatUrl(e.target.value)}
-                                                  placeholder="Optional URL (or choose PDF)"
-                                                  className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-[11px]"
-                                                />
-                                              </div>
-                                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div className="flex flex-wrap items-center gap-2.5">
-                                                  <label className="px-2.5 py-1 rounded-lg bg-[#EEF3F9] hover:bg-[#DCE5F0] border border-[#C5D6E8] text-[#1B365D] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1">
-                                                    <Upload className="w-3 h-3" />
-                                                    <span>{inlineMatFile ? inlineMatFile.name : 'Choose PDF / File'}</span>
-                                                    <input
-                                                      type="file"
-                                                      accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.png,.jpg,.jpeg"
-                                                      onChange={handleSelectInlineMaterialFile}
-                                                      className="hidden"
-                                                    />
-                                                  </label>
-                                                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
-                                                    <input
-                                                      type="checkbox"
-                                                      checked={inlineMatIsA3}
-                                                      onChange={(e) => setInlineMatIsA3(e.target.checked)}
-                                                    />
-                                                    <span>A3 Spread</span>
-                                                  </label>
-                                                </div>
-                                                <div className="flex items-center gap-1.5">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => setInlineUploadTarget(null)}
-                                                    className="px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-[11px] text-slate-600 hover:bg-slate-50"
-                                                  >
-                                                    Cancel
-                                                  </button>
-                                                  <button
-                                                    type="submit"
-                                                    disabled={uploadingInline || (!inlineMatFileBase64 && !inlineMatUrl.trim())}
-                                                    className="px-3 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] disabled:opacity-50 text-white text-[11px] font-bold transition"
-                                                  >
-                                                    {uploadingInline ? 'Uploading...' : 'Publish to Sub-Folder'}
-                                                  </button>
-                                                </div>
-                                              </div>
-                                            </form>
-                                          )}
-
-                                        {subItems.length === 0 ? (
-                                          <div className="px-3 py-2 rounded-lg bg-white border border-dashed border-slate-200 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
-                                            <span>No files inside this subfolder yet.</span>
-                                            {isTeacher && !simulatingStudent && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setSelectedMajorFolderId(major.id);
-                                                  setSelectedSubFolderId(sub.id);
-                                                  setInlineUploadTarget({
-                                                    majorFolderId: major.id,
-                                                    subFolderId: sub.id,
-                                                  });
-                                                  setInlineMatHidden(Boolean(sub.hiddenForStudents || major.hiddenForStudents));
-                                                }}
-                                                className="text-[#1B365D] font-semibold hover:underline inline-flex items-center gap-1"
-                                              >
-                                                <Upload className="w-3 h-3" /> Upload file here
-                                              </button>
                                             )}
                                           </div>
                                         ) : (
-                                          subItems.map((mat) => {
-                                            const matHidden = Boolean(mat.hiddenForStudents || mat.teacherOnly);
-                                            return (
-                                            <div
-                                              key={mat.id}
-                                              className={`flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 bg-white rounded-lg border transition ${
-                                                matHidden && !simulatingStudent
-                                                  ? 'border-dashed border-slate-300 opacity-80'
-                                                  : 'border-[#E5E7EB] hover:border-[#1B365D]/30'
-                                              }`}
-                                            >
-                                              <div className="flex items-center gap-2.5 min-w-0">
-                                                <div className="w-8 h-8 bg-[#EEF3F9] rounded-lg flex items-center justify-center shrink-0">
-                                                  <FileText className="w-4 h-4 text-[#1B365D]" />
-                                                </div>
-                                                <div className="min-w-0">
-                                                  <p className="text-xs font-bold text-slate-900 truncate">
-                                                    {mat.title}
-                                                  </p>
-                                                  <p className="text-[11px] text-slate-500">
-                                                    {mat.type.toUpperCase()} &middot;{' '}
-                                                    {mat.category === 'homework'
-                                                      ? 'Homework (HW)'
-                                                      : mat.teacherOnly
-                                                      ? 'Educator Key'
-                                                      : 'Explain'}{' '}
-                                                    &middot; {mat.size}
-                                                  </p>
-                                                </div>
-                                              </div>
-                                              <div className="flex items-center gap-1.5 shrink-0">
-                                                {isTeacher && !simulatingStudent && (mat as any).isCustom && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleToggleMaterialVisibility(mat.id, !matHidden)}
-                                                    title={
-                                                      matHidden
-                                                        ? 'Hidden from students — click to show'
-                                                        : 'Visible to students — click to hide'
-                                                    }
-                                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition inline-flex items-center gap-1 ${
-                                                      matHidden
-                                                        ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                                    }`}
-                                                  >
-                                                    {matHidden ? (
-                                                      <>
-                                                        <EyeOff className="w-2.5 h-2.5" /> Hidden
-                                                      </>
-                                                    ) : (
-                                                      <>
-                                                        <Eye className="w-2.5 h-2.5" /> Visible
-                                                      </>
-                                                    )}
-                                                  </button>
-                                                )}
-                                                {mat.url && mat.url !== '#' && sanitizeSafeHref(mat.url) ? (
-                                                  mat.url.startsWith('/api/') && matHidden ? (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => void openEducatorProtectedUrl(mat.url).catch(() => {})}
-                                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
-                                                    >
-                                                      Open Protected PDF
-                                                    </button>
-                                                  ) : (
-                                                    <a
-                                                      href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : sanitizeSafeHref(mat.url) || '#'}
-                                                      target="_blank"
-                                                      rel="noopener noreferrer"
-                                                      className="px-2.5 py-1 text-[11px] font-semibold text-[#1B365D] bg-[#EEF3F9] hover:bg-[#DCE5F0] rounded-lg transition"
-                                                    >
-                                                      Open PDF / Link
-                                                    </a>
-                                                  )
-                                                ) : (
-                                                  <span className="px-2 py-1 text-[10px] font-medium text-gray-400 bg-[#f7f9fc] rounded-lg">
-                                                    Template Item
-                                                  </span>
-                                                )}
-                                                {mat.category === 'homework' && !isParent && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => setActiveTab('homework')}
-                                                    className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1B365D] hover:bg-[#13294B] rounded-lg transition"
-                                                  >
-                                                    Submit Solved PDF
-                                                  </button>
-                                                )}
-                                                {isTeacher && !simulatingStudent && (mat as any).isCustom && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteCourseMaterial(mat.id)}
-                                                    className="px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 rounded-lg transition"
-                                                  >
-                                                    Remove
-                                                  </button>
-                                                )}
-                                              </div>
-                                            </div>
-                                            );
-                                          })
+                                          renderFolderItems(subVideos, subItems)
                                         )}
                                       </div>
                                     )}
@@ -1443,15 +1758,6 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
                         .find((f) => f.id === selectedMajorFolderId)
                         ?.subFolders.find((s) => s.id === selectedSubFolderId)?.name || 'Sub-Folder 1'}
                 </span>
-                {onOpenUploadStudio && (
-                  <button
-                    type="button"
-                    onClick={onOpenUploadStudio}
-                    className="text-[11px] font-semibold text-indigo-700 hover:underline"
-                  >
-                    Open Multi-Course Upload Studio &rarr;
-                  </button>
-                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
                 <select
@@ -1877,7 +2183,6 @@ export function CoursePage({ course, onOpenModelKey, onOpenUploadStudio, onActiv
               studentId={effectiveStudentId}
               studentUsername={user?.username}
               viewerUserId={user?.id}
-              onSwitchToModelKey={isTeacher ? onOpenModelKey : undefined}
             />
           </Suspense>
         </div>

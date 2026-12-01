@@ -2370,6 +2370,11 @@ interface PortalState {
   rubricCalibrations: Record<string, string[]>;
   customQuizzes: any[];
   parentEmails: Record<string, string>;
+  lessons: any[];
+  monthlyExams: any[];
+  revisions: any[];
+  pastPapers: any[];
+  assistantLogs: any[];
 }
 
 const DATA_DIR = path.resolve(__dirname, 'data');
@@ -2597,6 +2602,11 @@ function loadPortalState(): PortalState {
         rubricCalibrations: parsed?.rubricCalibrations && typeof parsed.rubricCalibrations === 'object' ? parsed.rubricCalibrations : {},
         customQuizzes: Array.isArray(parsed?.customQuizzes) ? parsed.customQuizzes : [],
         parentEmails: parsed?.parentEmails && typeof parsed.parentEmails === 'object' ? parsed.parentEmails : {},
+        lessons: Array.isArray(parsed?.lessons) ? parsed.lessons : [],
+        monthlyExams: Array.isArray(parsed?.monthlyExams) ? parsed.monthlyExams : [],
+        revisions: Array.isArray(parsed?.revisions) ? parsed.revisions : [],
+        pastPapers: Array.isArray(parsed?.pastPapers) ? parsed.pastPapers : [],
+        assistantLogs: Array.isArray(parsed?.assistantLogs) ? parsed.assistantLogs : [],
       };
       return cachedPortalState;
     }
@@ -2616,6 +2626,11 @@ function loadPortalState(): PortalState {
     rubricCalibrations: {},
     customQuizzes: [],
     parentEmails: {},
+    lessons: [],
+    monthlyExams: [],
+    revisions: [],
+    pastPapers: [],
+    assistantLogs: [],
   };
   return cachedPortalState;
 }
@@ -3382,13 +3397,64 @@ function signPortalToken(actor: PortalActor, expiresIn = 7 * 24 * 3600): string 
   );
 }
 
+function decodeEducatorMeta(token: string | undefined): { username: string; role: string } | null {
+  if (!token) return null;
+  try {
+    const decoded: any = jwt.verify(token, PORTAL_JWT_SECRET);
+    if (decoded?.role === 'educator' || decoded?.role === 'teacher') {
+      return { username: String(decoded?.username || 'teacher'), role: String(decoded.role) };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getEducatorActorFromReq(req: Request): { username: string; fullName: string; isAssistant: boolean } {
+  const edMeta = decodeEducatorMeta(String(req.header('X-Educator-Token') || ''));
+  const authHeader = String(req.header('Authorization') || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bearerMeta = decodeEducatorMeta(bearer);
+  const uname = (edMeta?.username || bearerMeta?.username || 'teacher').toLowerCase();
+  const isAssistant = uname === 'assistant' || uname.includes('assistant');
+  return {
+    username: uname,
+    fullName: isAssistant ? 'Teaching Assistant (Homework Review)' : 'Mr. Haitham Hussien',
+    isAssistant,
+  };
+}
+
+function recordAssistantActivity(
+  state: PortalState,
+  req: Request,
+  action: string,
+  target: string,
+  details?: string,
+  courseId?: string
+) {
+  const actor = getEducatorActorFromReq(req);
+  const entry = {
+    id: `act_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    actorUsername: actor.username,
+    actorName: actor.fullName,
+    isAssistant: actor.isAssistant,
+    action,
+    target,
+    courseId: courseId || undefined,
+    details: details || undefined,
+    createdAt: new Date().toISOString(),
+  };
+  state.assistantLogs = [entry, ...(state.assistantLogs || [])].slice(0, 300);
+}
+
 function getPortalActor(req: Request): PortalActor | null {
   const edToken = String(req.header('X-Educator-Token') || '');
   if (isValidEducatorToken(edToken, req)) {
+    const edActor = getEducatorActorFromReq(req);
     return {
-      userId: 0,
+      userId: edActor.isAssistant ? 2 : 0,
       role: 'teacher',
-      username: 'teacher',
+      username: edActor.username,
       domain: 'Mr.HaithamHusseinig',
       linkedStudentIds: [],
     };
@@ -3998,6 +4064,14 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     readByUserIds: [],
   });
   state.notifications = state.notifications.slice(0, 200);
+  recordAssistantActivity(
+    state,
+    req,
+    'Published Graded Report',
+    `${sub.studentName} — ${sub.assignment}`,
+    `${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} (${finalizedReport.percentage}%)`,
+    sub.courseId
+  );
   savePortalState(state);
 
   return res.json({
@@ -4026,13 +4100,44 @@ app.delete('/api/submissions/:id', requireEducatorAuth, (req: Request, res: Resp
 // ============================================================================
 
 app.get('/api/courses/:courseId/videos', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const videos = state.customVideos?.[req.params.courseId] || [];
+  let videos = state.customVideos?.[req.params.courseId] || [];
+  if (actor.role !== 'teacher') {
+    const folders = normalizeCourseFolders(state.courseFolders?.[req.params.courseId]);
+    const hiddenMajors = new Set(folders.filter((f) => f.hiddenForStudents).map((f) => f.id));
+    const hiddenSubKeys = new Set<string>();
+    for (const mf of folders) {
+      for (const sf of mf.subFolders) {
+        if (sf.hiddenForStudents) hiddenSubKeys.add(`${mf.id}::${sf.id}`);
+      }
+    }
+    videos = videos.filter((v: any) => {
+      if (v.hiddenForStudents) return false;
+      if (v.majorFolderId && hiddenMajors.has(String(v.majorFolderId))) return false;
+      if (
+        v.majorFolderId &&
+        v.subFolderId &&
+        v.subFolderId !== 'root' &&
+        hiddenSubKeys.has(`${v.majorFolderId}::${v.subFolderId}`)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
   return res.json({ success: true, videos });
 });
 
 app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, res: Response) => {
-  const { title, duration = '15:00', youtubeUrl } = req.body || {};
+  const {
+    title,
+    duration = '15:00',
+    youtubeUrl,
+    majorFolderId = '',
+    subFolderId = '',
+    hiddenForStudents = false,
+  } = req.body || {};
   if (!title || !youtubeUrl) {
     return res.status(400).json({ success: false, error: 'title and youtubeUrl are required.' });
   }
@@ -4043,6 +4148,8 @@ app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, re
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customVideos?.[courseId] || [];
+  const cleanMajor = String(majorFolderId || '').trim() || undefined;
+  const cleanSub = String(subFolderId || '').trim() || undefined;
   const item = {
     id: `yt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     title: String(title).trim(),
@@ -4050,11 +4157,41 @@ app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, re
     thumbnail: '',
     url: safeUrl,
     youtubeUrl: safeUrl,
+    majorFolderId: cleanMajor,
+    subFolderId: cleanSub,
+    hiddenForStudents: Boolean(hiddenForStudents),
+    isCustom: true,
     createdAt: new Date().toISOString(),
   };
   state.customVideos[courseId] = [item, ...list];
+  recordAssistantActivity(state, req, 'Added Video Link', item.title, item.majorFolderId ? `Folder ${item.majorFolderId}` : 'Course video', courseId);
   savePortalState(state);
   return res.json({ success: true, video: item, videos: state.customVideos[courseId] });
+});
+
+app.patch('/api/courses/:courseId/videos/:videoId', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const courseId = req.params.courseId;
+  const list = state.customVideos?.[courseId] || [];
+  const idx = list.findIndex((v: any) => v.id === req.params.videoId);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, error: 'Video not found.' });
+  }
+  const { hiddenForStudents, title, duration } = req.body || {};
+  const updated = { ...list[idx] };
+  if (typeof hiddenForStudents === 'boolean') {
+    updated.hiddenForStudents = hiddenForStudents;
+  }
+  if (typeof title === 'string' && title.trim()) {
+    updated.title = title.trim();
+  }
+  if (typeof duration === 'string' && duration.trim()) {
+    updated.duration = duration.trim();
+  }
+  list[idx] = updated;
+  state.customVideos[courseId] = list;
+  savePortalState(state);
+  return res.json({ success: true, video: updated, videos: list });
 });
 
 app.delete('/api/courses/:courseId/videos/:videoId', requireEducatorAuth, (req: Request, res: Response) => {
@@ -4097,7 +4234,7 @@ app.get('/api/courses/:courseId/materials', requirePortalAuth, (req: Request, re
         (m.category === 'homework' ? 'mf-2' : m.category === 'resource' ? 'mf-10' : 'mf-1');
       const resolvedSub = m.subFolderId || 'sf-1';
       if (hiddenMajors.has(resolvedMajor)) return false;
-      if (hiddenSubKeys.has(`${resolvedMajor}::${resolvedSub}`)) return false;
+      if (resolvedSub !== 'root' && hiddenSubKeys.has(`${resolvedMajor}::${resolvedSub}`)) return false;
       return true;
     });
   }
@@ -4196,6 +4333,7 @@ app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request,
     const state = loadPortalState();
     const list = state.customMaterials?.[courseId] || [];
     state.customMaterials[courseId] = [item, ...list];
+    recordAssistantActivity(state, req, 'Uploaded Course Material', item.title, `${item.category} (${item.majorFolderId})`, courseId);
     savePortalState(state);
 
     // Silently index uploaded PDF/document text in the background so Mr. Haitham's marking engine is grounded in course sources
@@ -4638,6 +4776,18 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     recordAuthFailure(rateKey);
     return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
   }
+  if (match.status === 'pending') {
+    return res.status(403).json({
+      success: false,
+      error: "Your student registration is waiting for Mr. Haitham's approval before you can sign in.",
+    });
+  }
+  if (match.status === 'paused') {
+    return res.status(403).json({
+      success: false,
+      error: 'This account is currently paused. Please contact Mr. Haitham Hussien.',
+    });
+  }
   clearAuthFailures(rateKey);
   const { password: _omitted, ...safeUser } = match;
   const linkedChildren = match.role === 'parent' ? resolveLinkedChildren(state, match) : undefined;
@@ -4669,6 +4819,158 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       ...(linkedChildren ? { linkedChildren } : {}),
     },
   });
+});
+
+// Public student self-registration endpoint (creates 'pending' student awaiting teacher approval)
+app.post('/api/auth/register', (req: Request, res: Response) => {
+  const rateKey = `register:${String(req.ip || 'local')}`;
+  const rateCheck = checkAuthRateLimit(rateKey);
+  if (!rateCheck.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Too many registration requests. Please wait ${rateCheck.waitSec}s.`,
+    });
+  }
+
+  const {
+    domain = 'Mr.HaithamHusseinig',
+    fullName = '',
+    username = '',
+    password = '',
+    courseId = '',
+    courseTitle = '',
+    grade = 'Year 9',
+    section = 'A',
+    email = '',
+    phone = '',
+  } = req.body || {};
+
+  const cleanFullName = String(fullName || '').trim();
+  const cleanUser = String(username || '').trim();
+  const cleanPass = String(password || '').trim();
+  const cleanDomain = String(domain || 'Mr.HaithamHusseinig').trim() || 'Mr.HaithamHusseinig';
+
+  if (cleanFullName.length < 2) {
+    return res.status(400).json({ success: false, error: 'Please enter your full name.' });
+  }
+  if (!/^[a-zA-Z0-9._-]{3,40}$/.test(cleanUser)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Username must be 3-40 characters (letters, numbers, dot, underscore, or hyphen).',
+    });
+  }
+  if (cleanPass.length < 6) {
+    return res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
+  }
+  if (['teacher', 'assistant', 'admin'].includes(cleanUser.toLowerCase())) {
+    return res.status(400).json({ success: false, error: 'That username is reserved.' });
+  }
+
+  const state = loadPortalState();
+  const duplicate = (state.directoryUsers || []).some(
+    (u) => u.username.toLowerCase() === cleanUser.toLowerCase()
+  );
+  if (duplicate) {
+    return res.status(409).json({
+      success: false,
+      error: 'An account with this username already exists. Please choose another username or sign in.',
+    });
+  }
+
+  const nextId = (state.directoryUsers || []).reduce((mx, u) => Math.max(mx, Number(u.id) || 0), 500) + 1;
+  const newStudent: DirectorySeatUser = {
+    id: nextId,
+    domain: cleanDomain,
+    username: cleanUser,
+    password: cleanPass,
+    fullName: cleanFullName,
+    role: 'student',
+    grade: String(grade || 'Year 9').trim(),
+    section: String(section || 'A').trim(),
+    status: 'pending',
+    attendanceMode: 'on_campus',
+    email: email ? String(email).trim() : undefined,
+    phone: phone ? String(phone).trim() : undefined,
+    createdAt: new Date().toISOString(),
+  };
+
+  state.directoryUsers = [newStudent, ...(state.directoryUsers || [])];
+
+  if (courseId && String(courseId).trim()) {
+    state.enrollments[String(nextId)] = {
+      studentId: nextId,
+      studentUsername: cleanUser,
+      studentName: cleanFullName,
+      grade: newStudent.grade,
+      section: newStudent.section,
+      courseId: String(courseId).trim(),
+      courseTitle: String(courseTitle || courseId).trim(),
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+    };
+  }
+
+  state.notifications = [
+    {
+      id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      recipientRole: 'teacher' as const,
+      courseId: courseId ? String(courseId) : undefined,
+      studentId: nextId,
+      title: `New Student Registration: ${cleanFullName}`,
+      message: `${cleanFullName} (@${cleanUser}) registered for ${courseTitle || grade} and is awaiting your approval.`,
+      type: 'assignment' as const,
+      createdAt: new Date().toISOString(),
+      readByUserIds: [] as number[],
+    },
+    ...(state.notifications || []),
+  ].slice(0, 200);
+
+  savePortalState(state);
+  return res.json({
+    success: true,
+    message: "Registration submitted! Your account is awaiting Mr. Haitham's approval.",
+    student: { id: nextId, username: cleanUser, fullName: cleanFullName, status: 'pending' },
+  });
+});
+
+// Educator approves a pending student registration (activates account + approves course enrollment if present)
+app.post('/api/directory/users/:id/approve', requireEducatorAuth, (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const { courseId, courseTitle } = req.body || {};
+  const state = loadPortalState();
+  const idx = (state.directoryUsers || []).findIndex((u) => u.id === id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, error: 'Student account not found.' });
+  }
+  const user = state.directoryUsers[idx];
+  state.directoryUsers[idx] = { ...user, status: 'active' };
+  const existingEnr = state.enrollments[String(id)];
+  const resolvedCourseId = String(courseId || existingEnr?.courseId || '').trim();
+  const resolvedCourseTitle = String(courseTitle || existingEnr?.courseTitle || resolvedCourseId).trim();
+  if (resolvedCourseId) {
+    state.enrollments[String(id)] = {
+      studentId: id,
+      studentUsername: user.username,
+      studentName: user.fullName,
+      grade: user.grade,
+      section: user.section,
+      courseId: resolvedCourseId,
+      courseTitle: resolvedCourseTitle,
+      status: 'approved',
+      requestedAt: existingEnr?.requestedAt || new Date().toISOString(),
+      reviewedAt: new Date().toISOString(),
+    };
+  }
+  recordAssistantActivity(
+    state,
+    req,
+    'Approved Student Registration',
+    `${user.fullName} (@${user.username})`,
+    resolvedCourseTitle ? `Placed in ${resolvedCourseTitle}` : 'Account activated',
+    resolvedCourseId || undefined
+  );
+  savePortalState(state);
+  return res.json({ success: true, user: state.directoryUsers[idx], enrollment: state.enrollments[String(id)] || null });
 });
 
 app.post('/api/educator/auth', (req: Request, res: Response) => {
@@ -4936,6 +5238,18 @@ app.post('/api/directory/login', (req: Request, res: Response) => {
   if (!match) {
     recordAuthFailure(rateKey);
     return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
+  }
+  if (match.status === 'pending') {
+    return res.status(403).json({
+      success: false,
+      error: "Your student registration is waiting for Mr. Haitham's approval before you can sign in.",
+    });
+  }
+  if (match.status === 'paused') {
+    return res.status(403).json({
+      success: false,
+      error: 'This account is currently paused. Please contact Mr. Haitham Hussien.',
+    });
   }
   clearAuthFailures(rateKey);
   const { password: _omitted, ...safeUser } = match;
@@ -5404,6 +5718,397 @@ app.post('/api/notifications/:id/read', requirePortalAuth, (req: Request, res: R
     savePortalState(state);
   }
   return res.json({ success: true, notification: item });
+});
+
+// ============================================================================
+// Teacher Dashboard Suite: Lessons, Monthly Exams, Revisions, Past Papers,
+// Assistants Tracker & Combined Student Report Summary
+// ============================================================================
+
+function sanitizeLessonForRole(lesson: any, isTeacher: boolean) {
+  if (isTeacher) return lesson;
+  const { quizModelAnswer: _q, homeworkModelAnswer: _h, extraSheetsModelAnswer: _e, ...rest } = lesson || {};
+  return rest;
+}
+
+app.get('/api/lessons', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const state = loadPortalState();
+  const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  let items = state.lessons || [];
+  if (courseId) items = items.filter((l: any) => l.courseId === courseId);
+  return res.json({
+    success: true,
+    lessons: items.map((l: any) => sanitizeLessonForRole(l, actor.role === 'teacher')),
+  });
+});
+
+app.post('/api/lessons', requireEducatorAuth, (req: Request, res: Response) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const courseId = String(b.courseId || '').trim();
+  if (!name || !courseId) {
+    return res.status(400).json({ success: false, error: 'Lesson name and assigned group are required.' });
+  }
+  const actor = getEducatorActorFromReq(req);
+  const state = loadPortalState();
+  const lesson = {
+    id: `lesson_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    name,
+    courseId,
+    courseTitle: String(b.courseTitle || courseId).trim(),
+    deadline: String(b.deadline || '').trim(),
+    quizTitle: String(b.quizTitle || '').trim(),
+    quizMaxMarks: Math.max(0, Number(b.quizMaxMarks) || 0),
+    quizPrompt: String(b.quizPrompt || '').trim(),
+    quizModelAnswer: String(b.quizModelAnswer || '').trim(),
+    homeworkTitle: String(b.homeworkTitle || '').trim(),
+    homeworkMaxMarks: Math.max(0, Number(b.homeworkMaxMarks) || 0),
+    homeworkNotes: String(b.homeworkNotes || '').trim(),
+    homeworkModelAnswer: String(b.homeworkModelAnswer || '').trim(),
+    youtubeUrl: sanitizeHttpUrl(b.youtubeUrl) || '',
+    extraSheetsTitle: String(b.extraSheetsTitle || '').trim(),
+    extraSheetsUrl: sanitizeHttpUrl(b.extraSheetsUrl) || '',
+    extraSheetsModelAnswer: String(b.extraSheetsModelAnswer || '').trim(),
+    createdAt: new Date().toISOString(),
+    createdBy: actor.fullName,
+  };
+  state.lessons = [lesson, ...(state.lessons || [])];
+  recordAssistantActivity(state, req, 'Created Lesson', lesson.name, `Group: ${lesson.courseTitle}`, lesson.courseId);
+  savePortalState(state);
+  return res.json({ success: true, lesson, lessons: state.lessons });
+});
+
+app.put('/api/lessons/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.lessons || []).findIndex((l: any) => l.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Lesson not found.' });
+  const prev = state.lessons[idx];
+  const b = req.body || {};
+  const updated = {
+    ...prev,
+    name: b.name !== undefined ? String(b.name).trim() || prev.name : prev.name,
+    courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
+    courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
+    deadline: b.deadline !== undefined ? String(b.deadline).trim() : prev.deadline,
+    quizTitle: b.quizTitle !== undefined ? String(b.quizTitle).trim() : prev.quizTitle,
+    quizMaxMarks: b.quizMaxMarks !== undefined ? Math.max(0, Number(b.quizMaxMarks) || 0) : prev.quizMaxMarks,
+    quizPrompt: b.quizPrompt !== undefined ? String(b.quizPrompt).trim() : prev.quizPrompt,
+    quizModelAnswer: b.quizModelAnswer !== undefined ? String(b.quizModelAnswer).trim() : prev.quizModelAnswer,
+    homeworkTitle: b.homeworkTitle !== undefined ? String(b.homeworkTitle).trim() : prev.homeworkTitle,
+    homeworkMaxMarks: b.homeworkMaxMarks !== undefined ? Math.max(0, Number(b.homeworkMaxMarks) || 0) : prev.homeworkMaxMarks,
+    homeworkNotes: b.homeworkNotes !== undefined ? String(b.homeworkNotes).trim() : prev.homeworkNotes,
+    homeworkModelAnswer: b.homeworkModelAnswer !== undefined ? String(b.homeworkModelAnswer).trim() : prev.homeworkModelAnswer,
+    youtubeUrl: b.youtubeUrl !== undefined ? (sanitizeHttpUrl(b.youtubeUrl) || '') : prev.youtubeUrl,
+    extraSheetsTitle: b.extraSheetsTitle !== undefined ? String(b.extraSheetsTitle).trim() : prev.extraSheetsTitle,
+    extraSheetsUrl: b.extraSheetsUrl !== undefined ? (sanitizeHttpUrl(b.extraSheetsUrl) || '') : prev.extraSheetsUrl,
+    extraSheetsModelAnswer: b.extraSheetsModelAnswer !== undefined ? String(b.extraSheetsModelAnswer).trim() : prev.extraSheetsModelAnswer,
+    updatedAt: new Date().toISOString(),
+  };
+  state.lessons[idx] = updated;
+  recordAssistantActivity(state, req, 'Edited Lesson', updated.name, `Group: ${updated.courseTitle}`, updated.courseId);
+  savePortalState(state);
+  return res.json({ success: true, lesson: updated, lessons: state.lessons });
+});
+
+app.delete('/api/lessons/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const prevLen = (state.lessons || []).length;
+  const target = (state.lessons || []).find((l: any) => l.id === req.params.id);
+  state.lessons = (state.lessons || []).filter((l: any) => l.id !== req.params.id);
+  if (state.lessons.length === prevLen) return res.status(404).json({ success: false, error: 'Lesson not found.' });
+  recordAssistantActivity(state, req, 'Removed Lesson', target?.name || req.params.id, undefined, target?.courseId);
+  savePortalState(state);
+  return res.json({ success: true, lessons: state.lessons });
+});
+
+// Monthly Exams CRUD + Student Score recording
+app.get('/api/monthly-exams', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const state = loadPortalState();
+  const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  let exams = state.monthlyExams || [];
+  if (courseId) exams = exams.filter((e: any) => e.courseId === courseId);
+  const sanitized =
+    actor.role === 'teacher'
+      ? exams
+      : exams.map((e: any) => {
+          const { modelAnswerText: _ma, scores, ...rest } = e;
+          const ownScores = Array.isArray(scores)
+            ? scores.filter((sc: any) => canAccessStudent(actor, Number(sc.studentId)))
+            : [];
+          return { ...rest, scores: ownScores };
+        });
+  return res.json({ success: true, exams: sanitized });
+});
+
+app.post('/api/monthly-exams', requireEducatorAuth, (req: Request, res: Response) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const courseId = String(b.courseId || '').trim();
+  if (!title || !courseId) {
+    return res.status(400).json({ success: false, error: 'Monthly exam title and assigned group are required.' });
+  }
+  const actor = getEducatorActorFromReq(req);
+  const state = loadPortalState();
+  const exam = {
+    id: `mexam_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    title,
+    courseId,
+    courseTitle: String(b.courseTitle || courseId).trim(),
+    examDate: String(b.examDate || new Date().toISOString().slice(0, 10)).trim(),
+    maxMarks: Math.max(1, Number(b.maxMarks) || 100),
+    examNotes: String(b.examNotes || '').trim(),
+    examFileUrl: sanitizeHttpUrl(b.examFileUrl) || '',
+    modelAnswerText: String(b.modelAnswerText || '').trim(),
+    scores: [],
+    createdAt: new Date().toISOString(),
+    createdBy: actor.fullName,
+  };
+  state.monthlyExams = [exam, ...(state.monthlyExams || [])];
+  recordAssistantActivity(state, req, 'Created Monthly Exam', exam.title, `Max ${exam.maxMarks} marks`, exam.courseId);
+  savePortalState(state);
+  return res.json({ success: true, exam, exams: state.monthlyExams });
+});
+
+app.put('/api/monthly-exams/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.monthlyExams || []).findIndex((e: any) => e.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Monthly exam not found.' });
+  const prev = state.monthlyExams[idx];
+  const b = req.body || {};
+  const updated = {
+    ...prev,
+    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
+    courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
+    courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
+    examDate: b.examDate !== undefined ? String(b.examDate).trim() : prev.examDate,
+    maxMarks: b.maxMarks !== undefined ? Math.max(1, Number(b.maxMarks) || prev.maxMarks) : prev.maxMarks,
+    examNotes: b.examNotes !== undefined ? String(b.examNotes).trim() : prev.examNotes,
+    examFileUrl: b.examFileUrl !== undefined ? (sanitizeHttpUrl(b.examFileUrl) || '') : prev.examFileUrl,
+    modelAnswerText: b.modelAnswerText !== undefined ? String(b.modelAnswerText).trim() : prev.modelAnswerText,
+    updatedAt: new Date().toISOString(),
+  };
+  state.monthlyExams[idx] = updated;
+  recordAssistantActivity(state, req, 'Edited Monthly Exam', updated.title, undefined, updated.courseId);
+  savePortalState(state);
+  return res.json({ success: true, exam: updated, exams: state.monthlyExams });
+});
+
+app.post('/api/monthly-exams/:id/scores', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.monthlyExams || []).findIndex((e: any) => e.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Monthly exam not found.' });
+  const exam = state.monthlyExams[idx];
+  const { studentId, studentName, earnedMarks, note = '' } = req.body || {};
+  const numId = Number(studentId);
+  if (!numId || !studentName) {
+    return res.status(400).json({ success: false, error: 'studentId and studentName are required.' });
+  }
+  const clamped = Math.max(0, Math.min(Number(exam.maxMarks) || 100, Number(earnedMarks) || 0));
+  const scores = Array.isArray(exam.scores) ? [...exam.scores] : [];
+  const sIdx = scores.findIndex((s: any) => Number(s.studentId) === numId);
+  const entry = {
+    studentId: numId,
+    studentName: String(studentName).trim(),
+    earnedMarks: clamped,
+    note: String(note || '').trim(),
+    gradedAt: new Date().toISOString(),
+  };
+  if (sIdx >= 0) scores[sIdx] = entry;
+  else scores.push(entry);
+  state.monthlyExams[idx] = { ...exam, scores };
+  recordAssistantActivity(
+    state,
+    req,
+    'Recorded Monthly Exam Mark',
+    `${entry.studentName} — ${exam.title}`,
+    `${clamped}/${exam.maxMarks}`,
+    exam.courseId
+  );
+  savePortalState(state);
+  return res.json({ success: true, exam: state.monthlyExams[idx], exams: state.monthlyExams });
+});
+
+app.delete('/api/monthly-exams/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const target = (state.monthlyExams || []).find((e: any) => e.id === req.params.id);
+  const prevLen = (state.monthlyExams || []).length;
+  state.monthlyExams = (state.monthlyExams || []).filter((e: any) => e.id !== req.params.id);
+  if (state.monthlyExams.length === prevLen) return res.status(404).json({ success: false, error: 'Monthly exam not found.' });
+  recordAssistantActivity(state, req, 'Removed Monthly Exam', target?.title || req.params.id, undefined, target?.courseId);
+  savePortalState(state);
+  return res.json({ success: true, exams: state.monthlyExams });
+});
+
+// Revisions CRUD
+app.get('/api/revisions', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const state = loadPortalState();
+  const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  let items = state.revisions || [];
+  if (courseId) items = items.filter((r: any) => r.courseId === courseId);
+  if (actor.role !== 'teacher') {
+    items = items
+      .filter((r: any) => !r.hiddenForStudents)
+      .map((r: any) => {
+        const { modelAnswerText: _ma, ...rest } = r;
+        return rest;
+      });
+  }
+  return res.json({ success: true, revisions: items });
+});
+
+app.post('/api/revisions', requireEducatorAuth, (req: Request, res: Response) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const courseId = String(b.courseId || '').trim();
+  if (!title || !courseId) {
+    return res.status(400).json({ success: false, error: 'Revision title and course group are required.' });
+  }
+  const actor = getEducatorActorFromReq(req);
+  const state = loadPortalState();
+  const rec = {
+    id: `rev_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    title,
+    courseId,
+    courseTitle: String(b.courseTitle || courseId).trim(),
+    topic: String(b.topic || '').trim(),
+    resourceUrl: sanitizeHttpUrl(b.resourceUrl) || '',
+    notes: String(b.notes || '').trim(),
+    modelAnswerText: String(b.modelAnswerText || '').trim(),
+    hiddenForStudents: Boolean(b.hiddenForStudents),
+    createdAt: new Date().toISOString(),
+    createdBy: actor.fullName,
+  };
+  state.revisions = [rec, ...(state.revisions || [])];
+  recordAssistantActivity(state, req, 'Added Revision', rec.title, rec.courseTitle, rec.courseId);
+  savePortalState(state);
+  return res.json({ success: true, revision: rec, revisions: state.revisions });
+});
+
+app.put('/api/revisions/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.revisions || []).findIndex((r: any) => r.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Revision not found.' });
+  const prev = state.revisions[idx];
+  const b = req.body || {};
+  const updated = {
+    ...prev,
+    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
+    courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
+    courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
+    topic: b.topic !== undefined ? String(b.topic).trim() : prev.topic,
+    resourceUrl: b.resourceUrl !== undefined ? (sanitizeHttpUrl(b.resourceUrl) || '') : prev.resourceUrl,
+    notes: b.notes !== undefined ? String(b.notes).trim() : prev.notes,
+    modelAnswerText: b.modelAnswerText !== undefined ? String(b.modelAnswerText).trim() : prev.modelAnswerText,
+    hiddenForStudents: b.hiddenForStudents !== undefined ? Boolean(b.hiddenForStudents) : prev.hiddenForStudents,
+    updatedAt: new Date().toISOString(),
+  };
+  state.revisions[idx] = updated;
+  recordAssistantActivity(state, req, 'Edited Revision', updated.title, undefined, updated.courseId);
+  savePortalState(state);
+  return res.json({ success: true, revision: updated, revisions: state.revisions });
+});
+
+app.delete('/api/revisions/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const target = (state.revisions || []).find((r: any) => r.id === req.params.id);
+  const prevLen = (state.revisions || []).length;
+  state.revisions = (state.revisions || []).filter((r: any) => r.id !== req.params.id);
+  if (state.revisions.length === prevLen) return res.status(404).json({ success: false, error: 'Revision not found.' });
+  recordAssistantActivity(state, req, 'Removed Revision', target?.title || req.params.id, undefined, target?.courseId);
+  savePortalState(state);
+  return res.json({ success: true, revisions: state.revisions });
+});
+
+// Past Papers CRUD (Add / Edit / Remove)
+app.get('/api/past-papers', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const state = loadPortalState();
+  const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  let items = state.pastPapers || [];
+  if (courseId) items = items.filter((p: any) => p.courseId === courseId);
+  if (actor.role !== 'teacher') {
+    items = items.filter((p: any) => !p.hiddenForStudents);
+  }
+  return res.json({ success: true, pastPapers: items });
+});
+
+app.post('/api/past-papers', requireEducatorAuth, (req: Request, res: Response) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const courseId = String(b.courseId || '').trim();
+  if (!title || !courseId) {
+    return res.status(400).json({ success: false, error: 'Past paper title and course group are required.' });
+  }
+  const actor = getEducatorActorFromReq(req);
+  const state = loadPortalState();
+  const paper = {
+    id: `pp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    title,
+    board: b.board === 'Cambridge' || b.board === 'Edexcel' ? b.board : 'Other',
+    paperCode: String(b.paperCode || '').trim(),
+    sessionYear: String(b.sessionYear || '').trim(),
+    courseId,
+    courseTitle: String(b.courseTitle || courseId).trim(),
+    questionPaperUrl: sanitizeHttpUrl(b.questionPaperUrl) || '',
+    markSchemeUrl: sanitizeHttpUrl(b.markSchemeUrl) || '',
+    markSchemeText: String(b.markSchemeText || '').trim(),
+    hiddenForStudents: Boolean(b.hiddenForStudents),
+    createdAt: new Date().toISOString(),
+    createdBy: actor.fullName,
+  };
+  state.pastPapers = [paper, ...(state.pastPapers || [])];
+  recordAssistantActivity(state, req, 'Added Past Paper', paper.title, `${paper.board} ${paper.paperCode}`.trim(), paper.courseId);
+  savePortalState(state);
+  return res.json({ success: true, pastPaper: paper, pastPapers: state.pastPapers });
+});
+
+app.put('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.pastPapers || []).findIndex((p: any) => p.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Past paper not found.' });
+  const prev = state.pastPapers[idx];
+  const b = req.body || {};
+  const updated = {
+    ...prev,
+    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
+    board: b.board === 'Cambridge' || b.board === 'Edexcel' || b.board === 'Other' ? b.board : prev.board,
+    paperCode: b.paperCode !== undefined ? String(b.paperCode).trim() : prev.paperCode,
+    sessionYear: b.sessionYear !== undefined ? String(b.sessionYear).trim() : prev.sessionYear,
+    courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
+    courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
+    questionPaperUrl: b.questionPaperUrl !== undefined ? (sanitizeHttpUrl(b.questionPaperUrl) || '') : prev.questionPaperUrl,
+    markSchemeUrl: b.markSchemeUrl !== undefined ? (sanitizeHttpUrl(b.markSchemeUrl) || '') : prev.markSchemeUrl,
+    markSchemeText: b.markSchemeText !== undefined ? String(b.markSchemeText).trim() : prev.markSchemeText,
+    hiddenForStudents: b.hiddenForStudents !== undefined ? Boolean(b.hiddenForStudents) : prev.hiddenForStudents,
+    updatedAt: new Date().toISOString(),
+  };
+  state.pastPapers[idx] = updated;
+  recordAssistantActivity(state, req, 'Edited Past Paper', updated.title, undefined, updated.courseId);
+  savePortalState(state);
+  return res.json({ success: true, pastPaper: updated, pastPapers: state.pastPapers });
+});
+
+app.delete('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const target = (state.pastPapers || []).find((p: any) => p.id === req.params.id);
+  const prevLen = (state.pastPapers || []).length;
+  state.pastPapers = (state.pastPapers || []).filter((p: any) => p.id !== req.params.id);
+  if (state.pastPapers.length === prevLen) return res.status(404).json({ success: false, error: 'Past paper not found.' });
+  recordAssistantActivity(state, req, 'Removed Past Paper', target?.title || req.params.id, undefined, target?.courseId);
+  savePortalState(state);
+  return res.json({ success: true, pastPapers: state.pastPapers });
+});
+
+// Assistants Activity Tracker
+app.get('/api/assistants/activity', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const onlyAssistants = req.query.onlyAssistants === 'true';
+  const allLogs = state.assistantLogs || [];
+  const logs = onlyAssistants ? allLogs.filter((l: any) => l.isAssistant) : allLogs;
+  return res.json({ success: true, logs });
 });
 
 // Serve frontend in dev or prod

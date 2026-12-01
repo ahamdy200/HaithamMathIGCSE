@@ -7,8 +7,18 @@ import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
 import { swrFetch } from '../utils/swrCache';
-import type { DirectorySeatUser, HomeworkAssignmentRecord, PortalNotification } from '../types';
+import type {
+  DirectorySeatUser,
+  HomeworkAssignmentRecord,
+  MonthlyExamRecord,
+  PastPaperRecord,
+  PortalNotification,
+  RevisionPackRecord,
+  TeacherLessonRecord,
+} from '../types';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
+import { TeacherBioCard } from '../components/TeacherBioCard';
+import { TeacherDashboardWorkspace } from '../components/TeacherDashboardWorkspace';
 
 interface DashboardProps {
   enrollment: CourseEnrollment | null;
@@ -46,6 +56,10 @@ export function DashboardPage({
   const [parentStats, setParentStats] = useState<any | null>(null);
   const [parentLoading, setParentLoading] = useState(false);
   const [groupAssignments, setGroupAssignments] = useState<HomeworkAssignmentRecord[]>([]);
+  const [studentLessons, setStudentLessons] = useState<TeacherLessonRecord[]>([]);
+  const [studentExams, setStudentExams] = useState<MonthlyExamRecord[]>([]);
+  const [studentRevisions, setStudentRevisions] = useState<RevisionPackRecord[]>([]);
+  const [studentPastPapers, setStudentPastPapers] = useState<PastPaperRecord[]>([]);
 
   // Teacher dashboard & RCIS Access Hub (3500 seats) state
   const [allEnrollments, setAllEnrollments] = useState<CourseEnrollment[]>([]);
@@ -151,13 +165,22 @@ export function DashboardPage({
 
   useEffect(() => {
     if (isTeacher || enrollment?.status !== 'approved' || !enrollment.courseId) return;
+    const cid = encodeURIComponent(enrollment.courseId);
+    const headers = portalAuthHeaders();
     const fetchAssignments = () => {
-      fetch(apiUrl(`/api/assignments?courseId=${encodeURIComponent(enrollment.courseId)}`), {
-        headers: portalAuthHeaders(),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (Array.isArray(d?.assignments)) setGroupAssignments(d.assignments);
+      Promise.all([
+        fetch(apiUrl(`/api/assignments?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+        fetch(apiUrl(`/api/lessons?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+        fetch(apiUrl(`/api/monthly-exams?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+        fetch(apiUrl(`/api/revisions?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+        fetch(apiUrl(`/api/past-papers?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      ])
+        .then(([aD, lD, eD, rD, pD]) => {
+          if (Array.isArray(aD?.assignments)) setGroupAssignments(aD.assignments);
+          if (Array.isArray(lD?.lessons)) setStudentLessons(lD.lessons);
+          if (Array.isArray(eD?.exams)) setStudentExams(eD.exams);
+          if (Array.isArray(rD?.revisions)) setStudentRevisions(rD.revisions);
+          if (Array.isArray(pD?.pastPapers)) setStudentPastPapers(pD.pastPapers);
         })
         .catch(() => {});
     };
@@ -245,6 +268,43 @@ export function DashboardPage({
         }),
       });
       await loadTeacherData();
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleApproveRegisteredStudent = async (student: DirectorySeatUser) => {
+    setActionBusyId(student.id);
+    try {
+      const pendingEnr = allEnrollments.find((e) => e.studentId === student.id);
+      const res = await fetch(apiUrl(`/api/directory/users/${student.id}/approve`), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          courseId: pendingEnr?.courseId,
+          courseTitle: pendingEnr?.courseTitle,
+        }),
+      });
+      if (res.ok) {
+        setDirectoryNotice(`Approved & activated ${student.fullName} (@${student.username}).`);
+        await loadTeacherData();
+      }
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleRejectRegisteredStudent = async (student: DirectorySeatUser) => {
+    setActionBusyId(student.id);
+    try {
+      const res = await fetch(apiUrl(`/api/directory/users/${student.id}`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
+      if (res.ok) {
+        setDirectoryNotice(`Declined & removed pending registration for ${student.fullName}.`);
+        await loadTeacherData();
+      }
     } finally {
       setActionBusyId(null);
     }
@@ -561,6 +621,7 @@ export function DashboardPage({
   }
 
   // EDUCATOR OR APPROVED STUDENT DASHBOARD
+  const pendingRegistrations = directorySeats.filter((u) => u.role === 'student' && u.status === 'pending');
   const pendingEnrollments = allEnrollments.filter((e) => e.status === 'pending');
   const approvedEnrollments = allEnrollments.filter((e) => e.status === 'approved');
   const studentCourse = !isTeacher ? visibleCourses[0] : null;
@@ -582,7 +643,13 @@ export function DashboardPage({
     const boardLow = c.board.toLowerCase();
     if (courseBoardFilter === 'edexcel') return boardLow.includes('edexcel');
     if (courseBoardFilter === 'cambridge') return boardLow.includes('cambridge');
-    return boardLow.includes('foundation') || boardLow.includes('lower') || boardLow.includes('pre-igcse');
+    return (
+      c.id.startsWith('year-') ||
+      boardLow.includes('foundation') ||
+      boardLow.includes('lower') ||
+      boardLow.includes('pre-igcse') ||
+      boardLow.includes('checkpoint')
+    );
   });
 
   return (
@@ -635,23 +702,20 @@ export function DashboardPage({
                 onClick={() => onSelectView('homework-studio')}
                 className="px-4 py-2.5 rounded-xl bg-white text-[#163252] hover:bg-sky-50 text-xs font-bold transition shadow-sm"
               >
-                {isTeacher ? 'Homework Review Inbox' : 'Submit Homework & Reports'}
+                {isTeacher ? 'Homework Checking' : 'Submit Homework & Reports'}
               </button>
               {isTeacher ? (
-                <>
-                  <button
-                    onClick={() => onSelectView('upload-studio')}
-                    className="px-4 py-2.5 rounded-xl bg-[#dce6f0] hover:bg-white text-[#163252] text-xs font-bold transition shadow-sm"
-                  >
-                    + Upload PDFs &amp; Videos
-                  </button>
-                  <button
-                    onClick={() => onSelectView('modelkey')}
-                    className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold transition"
-                  >
-                    Official Model Keys
-                  </button>
-                </>
+                <button
+                  onClick={() => {
+                    if (featuredContinueCourse) {
+                      onSelectCourse(featuredContinueCourse.id);
+                      onSelectView('course');
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[#dce6f0] hover:bg-white text-[#163252] text-xs font-bold transition shadow-sm"
+                >
+                  Open Course Folders &amp; Uploads
+                </button>
               ) : (
                 <button
                   onClick={() => {
@@ -749,11 +813,11 @@ export function DashboardPage({
               <p className="text-xs text-slate-500 mt-1">Course Approvals Waiting</p>
             </div>
             <div
-              onClick={() => onSelectView('modelkey')}
+              onClick={() => onSelectView('homework-studio')}
               className="bg-white rounded-xl border border-[#E5E7EB] p-4 cursor-pointer hover:border-[#1B365D]/40 hover:shadow-sm transition"
             >
-              <p className="text-lg font-bold text-[#13294B]">Answer Keys</p>
-              <p className="text-xs text-slate-500 mt-1">Educator Reference Library &rarr;</p>
+              <p className="text-lg font-bold text-[#13294B]">Homework Checking</p>
+              <p className="text-xs text-slate-500 mt-1">AI Paper Review &amp; Marks &rarr;</p>
             </div>
           </div>
 
@@ -895,11 +959,62 @@ export function DashboardPage({
               </p>
             </div>
             <span className="text-xs px-3 py-1 rounded-full bg-[#F7F6F2] text-[#13294B] border border-[#E5E7EB] font-semibold">
-              {pendingEnrollments.length === 0
+              {pendingRegistrations.length + pendingEnrollments.length === 0
                 ? `All clear · ${approvedEnrollments.length} placed`
-                : `${pendingEnrollments.length} pending · ${approvedEnrollments.length} placed`}
+                : `${pendingRegistrations.length} account(s) · ${pendingEnrollments.length} course(s) pending`}
             </span>
           </div>
+
+          {pendingRegistrations.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+                New Student Account Registrations ({pendingRegistrations.length})
+              </p>
+              {pendingRegistrations.map((stu) => {
+                const pendingReq = allEnrollments.find((e) => e.studentId === stu.id);
+                return (
+                  <div
+                    key={stu.id}
+                    className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="w-8 h-8 rounded-full bg-indigo-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                        {getInitials(stu.fullName)}
+                      </span>
+                      <div>
+                        <p className="text-sm font-semibold text-gray-900">
+                          {stu.fullName}{' '}
+                          <span className="ml-1.5 text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-700">
+                            @{stu.username}
+                          </span>
+                        </p>
+                        <p className="text-xs text-indigo-900 mt-0.5">
+                          Requested Group: <strong>{pendingReq?.courseTitle || stu.grade || 'IGCSE'}</strong>
+                          {stu.email ? ` · ${stu.email}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        disabled={actionBusyId === stu.id}
+                        onClick={() => void handleApproveRegisteredStudent(stu)}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-xs font-bold transition"
+                      >
+                        Approve &amp; Activate
+                      </button>
+                      <button
+                        disabled={actionBusyId === stu.id}
+                        onClick={() => void handleRejectRegisteredStudent(stu)}
+                        className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 text-xs font-semibold transition"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {pendingEnrollments.length > 0 ? (
             <div className="space-y-2.5">
@@ -1373,6 +1488,116 @@ export function DashboardPage({
         </div>
       )}
 
+      {isTeacher && (
+        <TeacherDashboardWorkspace
+          directorySeats={directorySeats}
+          onRefreshParentDashboard={loadTeacherData}
+        />
+      )}
+
+      {/* Student Group Lessons, Monthly Exams, Revisions & Past Papers */}
+      {!isTeacher &&
+        (studentLessons.length > 0 ||
+          studentExams.length > 0 ||
+          studentRevisions.length > 0 ||
+          studentPastPapers.length > 0) && (
+          <div className="bg-white rounded-2xl border border-[#DCE5F0] p-5 space-y-4 shadow-xs">
+            <h2 className="text-base font-bold text-[#13294B] math-serif">
+              Class Lessons, Monthly Exams, Revisions &amp; Past Papers
+            </h2>
+            {studentLessons.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Lessons ({studentLessons.length})</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {studentLessons.map((l) => (
+                    <div key={l.id} className="rounded-xl border border-[#DCE5F0] bg-[#FAF9F5] p-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-[#13294B]">{l.name}</span>
+                        {l.deadline && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                            Due {new Date(l.deadline).toLocaleDateString('en-GB')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
+                        {l.quizMaxMarks > 0 && <span>Quiz: {l.quizTitle || 'Quiz'} ({l.quizMaxMarks} marks)</span>}
+                        {l.homeworkMaxMarks > 0 && <span>HW: {l.homeworkTitle || 'Homework'} ({l.homeworkMaxMarks} marks)</span>}
+                      </div>
+                      {l.homeworkNotes && <p className="text-xs text-slate-600">{l.homeworkNotes}</p>}
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {l.youtubeUrl && (
+                          <a href={l.youtubeUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-red-700 hover:underline">
+                            Watch Lesson Video &rarr;
+                          </a>
+                        )}
+                        {l.extraSheetsUrl && (
+                          <a href={l.extraSheetsUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-[#1B365D] hover:underline">
+                            {l.extraSheetsTitle || 'Open Extra Sheet'} &rarr;
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {studentExams.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <h3 className="text-xs font-bold text-[#13294B]">Monthly Exams ({studentExams.length})</h3>
+                  {studentExams.map((ex) => (
+                    <div key={ex.id} className="text-xs text-slate-700 border-t border-slate-100 pt-1">
+                      <p className="font-semibold">{ex.title} ({ex.maxMarks}m)</p>
+                      {ex.scores?.[0] && (
+                        <p className="text-emerald-700 font-bold">
+                          Your Score: {ex.scores[0].earnedMarks} / {ex.maxMarks}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {studentRevisions.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <h3 className="text-xs font-bold text-[#13294B]">Revisions ({studentRevisions.length})</h3>
+                  {studentRevisions.map((r) => (
+                    <div key={r.id} className="text-xs text-slate-700 border-t border-slate-100 pt-1">
+                      <p className="font-semibold">{r.title}</p>
+                      {r.resourceUrl && (
+                        <a href={r.resourceUrl} target="_blank" rel="noopener noreferrer" className="text-[#1B365D] font-semibold hover:underline">
+                          Open Sheet &rarr;
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {studentPastPapers.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <h3 className="text-xs font-bold text-[#13294B]">Past Papers ({studentPastPapers.length})</h3>
+                  {studentPastPapers.map((p) => (
+                    <div key={p.id} className="text-xs text-slate-700 border-t border-slate-100 pt-1">
+                      <p className="font-semibold">{p.title} ({p.board})</p>
+                      <div className="flex gap-2">
+                        {p.questionPaperUrl && (
+                          <a href={p.questionPaperUrl} target="_blank" rel="noopener noreferrer" className="text-[#1B365D] font-semibold hover:underline">
+                            Paper &rarr;
+                          </a>
+                        )}
+                        {p.markSchemeUrl && (
+                          <a href={p.markSchemeUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-700 font-semibold hover:underline">
+                            Mark Scheme &rarr;
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
       {/* Course Grid (Blue Notebook Classes & Syllabi) */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -1397,7 +1622,7 @@ export function DashboardPage({
                   { id: 'all', label: 'All courses' },
                   { id: 'edexcel', label: 'Edexcel' },
                   { id: 'cambridge', label: 'Cambridge' },
-                  { id: 'foundation', label: 'Pre-IGCSE / Y8' },
+                  { id: 'foundation', label: 'Pre-IGCSE / Y6–Y9' },
                 ] as const
               ).map((pill) => (
                 <button
@@ -1497,6 +1722,8 @@ export function DashboardPage({
           })}
         </div>
       </div>
+
+      <TeacherBioCard />
     </div>
   );
 }

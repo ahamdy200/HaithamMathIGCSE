@@ -223,3 +223,94 @@ export interface HomeworkSubmissionRecord {
   publishedReport?: HomeworkGradingReport | null;
   publishedAt?: string;
 }
+
+export interface TeacherLessonRecord {
+  id: string;
+  name: string;
+  courseId: string;
+  courseTitle: string;
+  deadline: string;
+  quizTitle?: string;
+  quizMaxMarks: number;
+  quizPrompt?: string;
+  quizModelAnswer?: string;
+  homeworkTitle?: string;
+  homeworkMaxMarks: number;
+  homeworkNotes?: string;
+  homeworkModelAnswer?: string;
+  youtubeUrl?: string;
+  extraSheetsTitle?: string;
+  extraSheetsUrl?: string;
+  extraSheetsModelAnswer?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+}
+
+export interface MonthlyExamScore {
+  studentId: number;
+  studentName: string;
+  earnedMarks: number;
+  note?: string;
+  gradedAt: string;
+}
+
+export interface MonthlyExamRecord {
+  id: string;
+  title: string;
+  courseId: string;
+  courseTitle: string;
+  examDate: string;
+  maxMarks: number;
+  examNotes?: string;
+  examFileUrl?: string;
+  modelAnswerText?: string;
+  scores?: MonthlyExamScore[];
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+}
+
+export interface RevisionPackRecord {
+  id: string;
+  title: string;
+  courseId: string;
+  courseTitle: string;
+  topic?: string;
+  resourceUrl?: string;
+  notes?: string;
+  modelAnswerText?: string;
+  hiddenForStudents?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+}
+
+export interface PastPaperRecord {
+  id: string;
+  title: string;
+  board: 'Cambridge' | 'Edexcel' | 'Other';
+  paperCode?: string;
+  sessionYear?: string;
+  courseId: string;
+  courseTitle: string;
+  questionPaperUrl?: string;
+  markSchemeUrl?: string;
+  markSchemeText?: string;
+  hiddenForStudents?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy: string;
+}
+
+export interface AssistantActivityLog {
+  id: string;
+  actorUsername: string;
+  actorName: string;
+  isAssistant: boolean;
+  action: string;
+  target: string;
+  courseId?: string;
+  details?: string;
+  createdAt: string;
+}

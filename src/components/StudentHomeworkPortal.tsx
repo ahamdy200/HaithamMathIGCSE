@@ -1788,17 +1788,6 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                 <FileCheck className="w-4 h-4" />
                 <span>Model Answer Key ({activeModelKey.isCustom ? 'Custom' : 'Active'})</span>
               </button>
-
-              {onSwitchToModelKey && (
-                <button
-                  type="button"
-                  onClick={onSwitchToModelKey}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/30 transition"
-                >
-                  <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-                  <span>All Answer Keys</span>
-                </button>
-              )}
             </div>
           )}
         </div>

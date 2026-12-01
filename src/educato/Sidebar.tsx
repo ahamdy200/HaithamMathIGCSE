@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardCheck, UploadCloud, BookOpen, FileCheck2, ShieldCheck } from 'lucide-react';
+import { ClipboardCheck, FileCheck2, ShieldCheck } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { Course } from './courses';
 import { clearEducatorSession } from '../components/Auth/AdminPinModal';
@@ -40,9 +40,7 @@ export function Sidebar({
   const navItems = isTeacher
     ? [
         { id: 'admin-console', label: 'Admin Console', badge: 'Roster', Icon: ShieldCheck },
-        { id: 'homework-studio', label: 'Approval & Review Inbox', badge: 'Teacher', Icon: ClipboardCheck },
-        { id: 'upload-studio', label: 'Upload PDFs & Videos', badge: 'Content', Icon: UploadCloud },
-        { id: 'modelkey', label: 'Official Model Keys', badge: 'Educator', Icon: BookOpen },
+        { id: 'homework-studio', label: 'Homework Checking', badge: 'Teacher', Icon: ClipboardCheck },
       ]
     : isParent
     ? [{ id: 'homework-studio', label: 'Approved Child Reports', badge: 'Parent', Icon: FileCheck2 }]

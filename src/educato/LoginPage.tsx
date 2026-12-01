@@ -1,20 +1,68 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext';
 import { DOMAINS } from './students';
+import { COURSES } from './courses';
+import { apiUrl } from '../utils/apiBase';
+import { TeacherBioCard } from '../components/TeacherBioCard';
 
 export function LoginPage() {
   const { loginWithDirectory } = useAuth();
+  const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
   const [domain, setDomain] = useState<string>(DOMAINS[0]);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [regCourseId, setRegCourseId] = useState(COURSES[0]?.id || 'year-9');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPhone, setRegPhone] = useState('');
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccessMsg('');
     setIsSubmitting(true);
+    if (authMode === 'register') {
+      try {
+        const selectedCourse = COURSES.find((c) => c.id === regCourseId);
+        const res = await fetch(apiUrl('/api/auth/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            domain,
+            fullName: fullName.trim(),
+            username: username.trim(),
+            password: password.trim(),
+            courseId: selectedCourse?.id || regCourseId,
+            courseTitle: selectedCourse?.name || regCourseId,
+            grade: selectedCourse?.name || 'Year 9',
+            email: regEmail.trim(),
+            phone: regPhone.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) {
+          setError(data?.error || 'Could not complete registration.');
+        } else {
+          setSuccessMsg(data?.message || "Registration submitted! Waiting for Mr. Haitham's approval.");
+          setFullName('');
+          setUsername('');
+          setPassword('');
+          setRegEmail('');
+          setRegPhone('');
+          setAuthMode('signin');
+        }
+      } catch {
+        setError('Network error submitting registration. Please try again.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     const result = await loginWithDirectory(username, password, domain);
     setIsSubmitting(false);
     if (!result.success) {
@@ -24,9 +72,9 @@ export function LoginPage() {
 
   return (
     <main className="min-h-screen flex flex-col items-center justify-center bg-[#f7f9fc] math-paper py-10 px-4">
-      <div className="relative w-full max-w-md">
+      <div className="relative w-full max-w-lg space-y-5">
         <div className="bg-white rounded-2xl shadow-xl border border-[#d3dfec] p-8">
-          <div className="text-center mb-8">
+          <div className="text-center mb-6">
             <div className="inline-flex items-center justify-center w-16 h-16 bg-[#163252] rounded-2xl mb-4 shadow-lg text-white font-serif text-3xl font-black">
               H
             </div>
@@ -34,7 +82,40 @@ export function LoginPage() {
             <p className="text-[#5b7797] mt-1 text-sm">The Blue Notebook &bull; Cambridge &amp; Edexcel IGCSE Portal</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="grid grid-cols-2 gap-1.5 bg-[#F4F7FB] p-1 rounded-xl border border-[#DCE5F0] mb-5">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signin');
+                setError('');
+              }}
+              className={`py-2 rounded-lg text-xs font-bold transition ${
+                authMode === 'signin' ? 'bg-[#163252] text-white shadow-xs' : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('register');
+                setError('');
+                setSuccessMsg('');
+              }}
+              className={`py-2 rounded-lg text-xs font-bold transition ${
+                authMode === 'register' ? 'bg-[#163252] text-white shadow-xs' : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              Student Register
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {successMsg && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs font-semibold">
+                {successMsg}
+              </div>
+            )}
             {error && (
               <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
                 <svg className="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
@@ -42,6 +123,58 @@ export function LoginPage() {
                 </svg>
                 {error}
               </div>
+            )}
+
+            {authMode === 'register' && (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                    placeholder="Student full name"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Class / Math Group</label>
+                  <select
+                    value={regCourseId}
+                    onChange={(e) => setRegCourseId(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
+                  >
+                    {COURSES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Parent Email (Optional)</label>
+                    <input
+                      type="email"
+                      value={regEmail}
+                      onChange={(e) => setRegEmail(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
+                      placeholder="parent@example.com"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Phone / WhatsApp (Optional)</label>
+                    <input
+                      type="text"
+                      value={regPhone}
+                      onChange={(e) => setRegPhone(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
+                      placeholder="+20 1..."
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             <div>
@@ -96,7 +229,7 @@ export function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-10 pr-10 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-gray-900 bg-gray-50 focus:bg-white"
-                  placeholder="Enter your password"
+                  placeholder={authMode === 'register' ? 'Choose a password (min 6 chars)' : 'Enter your password'}
                   required
                 />
                 <button
@@ -118,46 +251,40 @@ export function LoginPage() {
               disabled={isSubmitting}
               className="w-full py-2.5 bg-[#163252] text-white font-semibold rounded-xl hover:bg-[#214266] transition shadow-md hover:shadow-lg active:scale-[0.98] disabled:opacity-60"
             >
-              {isSubmitting ? 'Signing In...' : 'Sign In'}
+              {isSubmitting
+                ? authMode === 'register'
+                  ? 'Submitting Registration...'
+                  : 'Signing In...'
+                : authMode === 'register'
+                ? 'Register & Wait for Teacher Approval'
+                : 'Sign In'}
             </button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-gray-100 space-y-1.5">
+          <div className="mt-6 pt-5 border-t border-gray-100 space-y-1.5">
             <p className="text-xs text-center text-gray-500">
               Educator: <code className="bg-gray-100 px-1 rounded">teacher</code> &bull; Assistant: <code className="bg-gray-100 px-1 rounded">assistant</code>
             </p>
             <p className="text-xs text-center text-gray-400">
-              Students &amp; parents sign in using accounts added to Mr. Haitham&apos;s roster
+              New students can register above; accounts activate after Mr. Haitham approves them.
             </p>
           </div>
         </div>
 
+        <TeacherBioCard compact />
+
         {/* Crawlable Curriculum & Portal Overview for Search/AI Discovery & First-Time Visitors */}
         <section
           aria-label="Portal Overview and Curriculum"
-          className="mt-5 bg-white/90 rounded-2xl border border-[#DCE5F0] p-5 text-xs text-slate-600 space-y-3 shadow-xs"
+          className="bg-white/90 rounded-2xl border border-[#DCE5F0] p-5 text-xs text-slate-600 space-y-3 shadow-xs"
         >
           <h2 className="font-bold text-[#13294B] text-sm math-serif">
             Cambridge &amp; Pearson Edexcel IGCSE Mathematics Learning Studio
           </h2>
           <p className="leading-relaxed">
-            Built for Mr. Haitham Hussien&apos;s Year 8, Year 9 Pre-IGCSE, OL Cambridge (0580 / 0980),
+            Built for Mr. Haitham Hussien&apos;s Year 6 Checkpoint, Year 7, Year 8, Year 9 Pre-IGCSE, OL Cambridge (0580 / 0980),
             and Pearson Edexcel International GCSE (Linear 4MA1 &amp; Modular 4XMA1) cohorts.
           </p>
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <div className="bg-[#FAF9F5] border border-[#E5E7EB] rounded-xl p-3">
-              <dt className="font-bold text-[#13294B]">Structured Courses &amp; PDFs</dt>
-              <dd className="mt-0.5 text-[11px] text-slate-500">
-                Download printable homework sheets, study explain notes, and recorded lesson walkthroughs.
-              </dd>
-            </div>
-            <div className="bg-[#FAF9F5] border border-[#E5E7EB] rounded-xl p-3">
-              <dt className="font-bold text-[#13294B]">3-Phase Teacher Feedback</dt>
-              <dd className="mt-0.5 text-[11px] text-slate-500">
-                Every paper receives line-by-line working checks, mistake analysis, and parent portal updates.
-              </dd>
-            </div>
-          </dl>
         </section>
       </div>
     </main>

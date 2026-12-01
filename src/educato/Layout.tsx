@@ -15,8 +15,6 @@ import type { PortalNotification } from '../types';
 const loadCoursePage = () => import('./CoursePage');
 const loadProgressPage = () => import('./ProgressPage');
 const loadStudentHomeworkPortal = () => import('../components/StudentHomeworkPortal');
-const loadTeacherModelKeyViewer = () => import('../components/TeacherModelKeyViewer');
-const loadCourseMaterialsStudio = () => import('../components/CourseMaterialsStudio');
 const loadStudentManagementView = () => import('../components/Admin/StudentManagementView');
 
 const CoursePage = lazy(() =>
@@ -28,12 +26,6 @@ const ProgressPage = lazy(() =>
 const StudentHomeworkPortal = lazy(() =>
   loadStudentHomeworkPortal().then((m) => ({ default: m.StudentHomeworkPortal }))
 );
-const TeacherModelKeyViewer = lazy(() =>
-  loadTeacherModelKeyViewer().then((m) => ({ default: m.TeacherModelKeyViewer }))
-);
-const CourseMaterialsStudio = lazy(() =>
-  loadCourseMaterialsStudio().then((m) => ({ default: m.CourseMaterialsStudio }))
-);
 const StudentManagementView = lazy(() =>
   loadStudentManagementView().then((m) => ({ default: m.StudentManagementView }))
 );
@@ -42,8 +34,6 @@ function prefetchViewChunk(view: string) {
   if (view === 'course') void loadCoursePage();
   else if (view === 'progress') void loadProgressPage();
   else if (view === 'homework-studio') void loadStudentHomeworkPortal();
-  else if (view === 'modelkey') void loadTeacherModelKeyViewer();
-  else if (view === 'upload-studio') void loadCourseMaterialsStudio();
   else if (view === 'admin-console') void loadStudentManagementView();
 }
 
@@ -421,8 +411,6 @@ export function Layout() {
             {activeView === 'course' && activeCourse && (
               <CoursePage
                 course={activeCourse}
-                onOpenModelKey={isTeacher ? () => handleSelectView('modelkey') : undefined}
-                onOpenUploadStudio={isTeacher ? () => handleSelectView('upload-studio') : undefined}
                 onActiveTopicChange={setActiveLessonTopic}
               />
             )}
@@ -453,19 +441,8 @@ export function Layout() {
                 focusSubmissionId={focusSubmissionId}
                 onClearFocusSubmission={() => setFocusSubmissionId(null)}
                 onNotificationsUpdated={loadNotifications}
-                onSwitchToModelKey={isTeacher ? () => handleSelectView('modelkey') : undefined}
               />
             )}
-            {activeView === 'upload-studio' && isTeacher && (
-              <CourseMaterialsStudio
-                initialCourseId={activeCourseId}
-                onOpenCourse={(courseId) => {
-                  setActiveCourseId(courseId);
-                  handleSelectView('course');
-                }}
-              />
-            )}
-            {activeView === 'modelkey' && isTeacher && <TeacherModelKeyViewer />}
             {activeView === 'admin-console' && isTeacher && hasEducatorSession() && (
               <StudentManagementView
                 onLockConsole={() => {

@@ -236,6 +236,229 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
       method: 'DELETE',
       headers: edHeaders,
     });
+
+    // 7. Per-folder video link creation, visibility toggle, and cleanup
+    const vidAdd = await req('/api/courses/year-9/videos', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        title: 'Straight Line Graphs — Unit 1 Folder Lesson',
+        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        duration: '18:00',
+        majorFolderId: 'mf-1',
+        subFolderId: 'sf-2',
+        hiddenForStudents: true,
+      }),
+    });
+    assert.equal(vidAdd.status, 200);
+    assert.equal(vidAdd.json?.video?.majorFolderId, 'mf-1');
+    assert.equal(vidAdd.json?.video?.subFolderId, 'sf-2');
+    assert.equal(vidAdd.json?.video?.hiddenForStudents, true);
+
+    const vidToggle = await req(`/api/courses/year-9/videos/${vidAdd.json.video.id}`, {
+      method: 'PATCH',
+      headers: edHeaders,
+      body: JSON.stringify({ hiddenForStudents: false }),
+    });
+    assert.equal(vidToggle.status, 200);
+    assert.equal(vidToggle.json?.video?.hiddenForStudents, false);
+
+    const vidDel = await req(`/api/courses/year-9/videos/${vidAdd.json.video.id}`, {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
+    assert.equal(vidDel.status, 200);
+
+    // 7. Student registration -> blocked 403 while pending -> educator approval -> 200 login
+    const testUsername = `test.reg.${Date.now()}`;
+    const regRes = await req('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Reg Test Student',
+        username: testUsername,
+        password: 'password123',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        grade: 'Year 7',
+      }),
+    });
+    assert.equal(regRes.status, 200);
+    const regStudentId = regRes.json?.student?.id;
+    assert.ok(regStudentId);
+    assert.equal(regRes.json?.student?.status, 'pending');
+
+    const pendingLogin = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: 'Mr.HaithamHusseinig', username: testUsername, password: 'password123' }),
+    });
+    assert.equal(pendingLogin.status, 403);
+
+    const approveRes = await req(`/api/directory/users/${regStudentId}/approve`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ courseId: 'year-7', courseTitle: 'Year 7' }),
+    });
+    assert.equal(approveRes.status, 200);
+    assert.equal(approveRes.json?.user?.status, 'active');
+
+    const approvedLogin = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: 'Mr.HaithamHusseinig', username: testUsername, password: 'password123' }),
+    });
+    assert.equal(approvedLogin.status, 200);
+    assert.ok(approvedLogin.json?.portalToken);
+
+    const studentHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${approvedLogin.json.portalToken}`,
+    };
+
+    // 8. Lessons CRUD & student role sanitization (model answers stripped for students)
+    const lessonCreate = await req('/api/lessons', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        name: 'Linear Graphs Lesson',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        deadline: '2026-12-20',
+        quizTitle: 'Gradient Quiz',
+        quizMaxMarks: 15,
+        quizModelAnswer: 'SECRET_QUIZ_KEY',
+        homeworkTitle: 'Graphing Sheet',
+        homeworkMaxMarks: 25,
+        homeworkModelAnswer: 'SECRET_HW_KEY',
+        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        extraSheetsTitle: 'Extra Pack',
+        extraSheetsModelAnswer: 'SECRET_EXTRA_KEY',
+      }),
+    });
+    assert.equal(lessonCreate.status, 200);
+    const lessonId = lessonCreate.json?.lesson?.id;
+    assert.ok(lessonId);
+
+    const lessonsAsStudent = await req('/api/lessons?courseId=year-7', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(lessonsAsStudent.status, 200);
+    const studentLesson = lessonsAsStudent.json?.lessons?.find((l: any) => l.id === lessonId);
+    assert.ok(studentLesson);
+    assert.equal(studentLesson.quizModelAnswer, undefined);
+    assert.equal(studentLesson.homeworkModelAnswer, undefined);
+
+    const lessonEdit = await req(`/api/lessons/${lessonId}`, {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ name: 'Linear Graphs Lesson (Updated)', quizMaxMarks: 20 }),
+    });
+    assert.equal(lessonEdit.status, 200);
+    assert.equal(lessonEdit.json?.lesson?.name, 'Linear Graphs Lesson (Updated)');
+
+    const lessonDel = await req(`/api/lessons/${lessonId}`, {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
+    assert.equal(lessonDel.status, 200);
+
+    // 9. Monthly Exams, Revisions, Past Papers & Assistants Tracker
+    const mExamCreate = await req('/api/monthly-exams', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        title: 'December Assessment',
+        courseId: 'year-6-checkpoint',
+        courseTitle: 'Year 6 Checkpoint',
+        maxMarks: 50,
+        modelAnswerText: '1) 42',
+      }),
+    });
+    assert.equal(mExamCreate.status, 200);
+    const examId = mExamCreate.json?.exam?.id;
+    assert.ok(examId);
+
+    const mExamScore = await req(`/api/monthly-exams/${examId}/scores`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        studentId: regStudentId,
+        studentName: 'Reg Test Student',
+        earnedMarks: 46,
+        note: 'Strong working',
+      }),
+    });
+    assert.equal(mExamScore.status, 200);
+    assert.equal(mExamScore.json?.exam?.scores?.[0]?.earnedMarks, 46);
+
+    const mExamEdit = await req(`/api/monthly-exams/${examId}`, {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ title: 'December Assessment (Edited)' }),
+    });
+    assert.equal(mExamEdit.status, 200);
+    assert.equal(mExamEdit.json?.exam?.title, 'December Assessment (Edited)');
+
+    const mExamDel = await req(`/api/monthly-exams/${examId}`, { method: 'DELETE', headers: edHeaders });
+    assert.equal(mExamDel.status, 200);
+
+    const revCreate = await req('/api/revisions', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        title: 'Fractions Revision',
+        courseId: 'year-6-checkpoint',
+        courseTitle: 'Year 6 Checkpoint',
+        topic: 'Fractions & Percentages',
+      }),
+    });
+    assert.equal(revCreate.status, 200);
+    const revId = revCreate.json?.revision?.id;
+    const revEdit = await req(`/api/revisions/${revId}`, {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ topic: 'Fractions, Ratios & Percentages' }),
+    });
+    assert.equal(revEdit.status, 200);
+    const revDel = await req(`/api/revisions/${revId}`, { method: 'DELETE', headers: edHeaders });
+    assert.equal(revDel.status, 200);
+
+    const ppCreate = await req('/api/past-papers', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        title: 'Oct/Nov 2025 Paper 2',
+        board: 'Cambridge',
+        paperCode: '0580/22',
+        sessionYear: 'Oct/Nov 2025',
+        courseId: 'year-9',
+        courseTitle: 'Year 9',
+      }),
+    });
+    assert.equal(ppCreate.status, 200);
+    const ppId = ppCreate.json?.pastPaper?.id;
+    const ppEdit = await req(`/api/past-papers/${ppId}`, {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ paperCode: '0580/42' }),
+    });
+    assert.equal(ppEdit.status, 200);
+    const ppDel = await req(`/api/past-papers/${ppId}`, { method: 'DELETE', headers: edHeaders });
+    assert.equal(ppDel.status, 200);
+
+    const activityRes = await req('/api/assistants/activity', { method: 'GET', headers: edHeaders });
+    assert.equal(activityRes.status, 200);
+    assert.ok(Array.isArray(activityRes.json?.logs));
+    assert.ok(activityRes.json.logs.length > 0);
+
+    // Cleanup registered test student
+    const cleanupUser = await req(`/api/directory/users/${regStudentId}`, {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
+    assert.equal(cleanupUser.status, 200);
   } finally {
     server.closeAllConnections?.();
     server.close();
