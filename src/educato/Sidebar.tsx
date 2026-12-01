@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BarChart3,
   BookOpen,
   CalendarClock,
-  ChevronDown,
-  ChevronRight,
   ClipboardCheck,
   FileCheck2,
   FileSpreadsheet,
+  GraduationCap,
+  Home,
   Inbox,
+  LogOut,
   PencilLine,
   PlusCircle,
   ScrollText,
@@ -19,6 +21,7 @@ import { useAuth } from './AuthContext';
 import { Course } from './courses';
 import { clearEducatorSession } from '../components/Auth/AdminPinModal';
 import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
+import { AppSidebar, type AppSidebarNavItem, type AppSidebarSection } from '../components/AppSidebar';
 
 interface SidebarProps {
   activeCourseId: string | null;
@@ -34,6 +37,7 @@ interface SidebarProps {
   onToggle: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  onVisualCollapseChange?: (isRailOnly: boolean) => void;
 }
 
 export function Sidebar({
@@ -50,478 +54,381 @@ export function Sidebar({
   onToggle,
   mobileOpen = false,
   onCloseMobile,
+  onVisualCollapseChange,
 }: SidebarProps) {
   const { user, logout } = useAuth();
   const isTeacher = user?.role === 'teacher';
   const isAssistant = Boolean(user?.isAssistant);
   const isParent = user?.role === 'parent';
+  const isLeadTeacher = isTeacher && !isAssistant;
+
   const isLessonsRoute = activeView === 'lessons-new' || activeView === 'lessons-edit';
   const isMonthlyExamsRoute =
     activeView === 'monthly-exams-new' || activeView === 'monthly-exams-edit';
+  const isCourseRoute = activeView === 'course';
+
   const [lessonsOpen, setLessonsOpen] = useState(true);
   const [monthlyExamsOpen, setMonthlyExamsOpen] = useState(true);
+  const [coursesOpen, setCoursesOpen] = useState(true);
 
   useEffect(() => {
-    if (isLessonsRoute) {
-      setLessonsOpen(true);
-    }
+    if (isLessonsRoute) setLessonsOpen(true);
   }, [isLessonsRoute]);
 
   useEffect(() => {
-    if (isMonthlyExamsRoute) {
-      setMonthlyExamsOpen(true);
-    }
+    if (isMonthlyExamsRoute) setMonthlyExamsOpen(true);
   }, [isMonthlyExamsRoute]);
 
-  const isLeadTeacher = isTeacher && !isAssistant;
+  useEffect(() => {
+    if (isCourseRoute) setCoursesOpen(true);
+  }, [isCourseRoute]);
 
-  const navItems = isAssistant
-    ? [{ id: 'pending-homework', label: 'Pending Homework', badge: 'Queue', Icon: Inbox }]
-    : isLeadTeacher
-    ? [
-        { id: 'pending-homework', label: 'Pending Homework', badge: 'Queue', Icon: Inbox },
-        { id: 'admin-console', label: 'Admin Console', badge: 'Roster', Icon: ShieldCheck },
-        { id: 'homework-studio', label: 'Homework Checking', badge: 'Studio', Icon: ClipboardCheck },
-      ]
-    : isParent
-    ? [{ id: 'homework-studio', label: 'Approved Child Reports', badge: 'Parent', Icon: FileCheck2 }]
-    : isApprovedStudent
-    ? [{ id: 'homework-studio', label: 'Homework & Reports', badge: 'Submit', Icon: ClipboardCheck }]
-    : [];
+  const sections: AppSidebarSection[] = [];
+
+  // Primary overview tabs (non-assistant users)
+  if (!isAssistant) {
+    sections.push({
+      id: 'overview',
+      items: [
+        {
+          kind: 'link',
+          id: 'dashboard',
+          label: 'Dashboard',
+          icon: Home,
+          isActive: activeView === 'dashboard',
+          onClick: () => onSelectView('dashboard'),
+        },
+        {
+          kind: 'link',
+          id: 'progress',
+          label: isTeacher ? 'Stats & Outbox' : isParent ? 'Child Statistics' : 'My Statistics',
+          icon: BarChart3,
+          isActive: activeView === 'progress',
+          onClick: () => onSelectView('progress'),
+          onMouseEnter: () => onPrefetchView?.('progress'),
+          onFocus: () => onPrefetchView?.('progress'),
+        },
+      ],
+    });
+  }
+
+  // Workspace / Portal actions
+  const workspaceItems: AppSidebarNavItem[] = [];
+
+  if (isAssistant) {
+    workspaceItems.push({
+      kind: 'link',
+      id: 'pending-homework',
+      label: 'Pending Homework',
+      icon: Inbox,
+      isActive: activeView === 'pending-homework',
+      badgeText: pendingHomeworkCount > 0 ? `${pendingHomeworkCount} pending` : 'Queue',
+      badgeTone: pendingHomeworkCount > 0 ? 'warning' : 'default',
+      showDotWhenCollapsed: pendingHomeworkCount > 0,
+      onClick: () => onSelectView('pending-homework'),
+      onMouseEnter: () => onPrefetchView?.('pending-homework'),
+      onFocus: () => onPrefetchView?.('pending-homework'),
+    });
+  } else if (isLeadTeacher) {
+    workspaceItems.push(
+      {
+        kind: 'link',
+        id: 'pending-homework',
+        label: 'Pending Homework',
+        icon: Inbox,
+        isActive: activeView === 'pending-homework',
+        badgeText: pendingHomeworkCount > 0 ? `${pendingHomeworkCount} pending` : 'Queue',
+        badgeTone: pendingHomeworkCount > 0 ? 'warning' : 'default',
+        showDotWhenCollapsed: pendingHomeworkCount > 0,
+        onClick: () => onSelectView('pending-homework'),
+        onMouseEnter: () => onPrefetchView?.('pending-homework'),
+        onFocus: () => onPrefetchView?.('pending-homework'),
+      },
+      {
+        kind: 'link',
+        id: 'admin-console',
+        label: 'Admin Console',
+        icon: ShieldCheck,
+        isActive: activeView === 'admin-console',
+        badgeText: 'Roster',
+        onClick: () => onSelectView('admin-console'),
+        onMouseEnter: () => onPrefetchView?.('admin-console'),
+        onFocus: () => onPrefetchView?.('admin-console'),
+      },
+      {
+        kind: 'link',
+        id: 'homework-studio',
+        label: 'Homework Checking',
+        icon: ClipboardCheck,
+        isActive: activeView === 'homework-studio',
+        badgeText: unreadNotificationCount > 0 ? `${unreadNotificationCount} new` : 'Studio',
+        badgeTone: unreadNotificationCount > 0 ? 'accent' : 'default',
+        showDotWhenCollapsed: unreadNotificationCount > 0,
+        dotColorClass: 'bg-[#38BDF8]',
+        onClick: () => onSelectView('homework-studio'),
+        onMouseEnter: () => onPrefetchView?.('homework-studio'),
+        onFocus: () => onPrefetchView?.('homework-studio'),
+      },
+      {
+        kind: 'group',
+        id: 'lessons',
+        label: 'Lessons',
+        icon: BookOpen,
+        isActive: isLessonsRoute,
+        isOpen: lessonsOpen,
+        onToggleOpen: () => setLessonsOpen((prev) => !prev),
+        onCollapsedClick: () => onSelectView('lessons-new'),
+        onMouseEnter: () => onPrefetchView?.('lessons-new'),
+        onFocus: () => onPrefetchView?.('lessons-new'),
+        children: [
+          {
+            id: 'lessons-new',
+            label: 'New Lesson',
+            icon: PlusCircle,
+            isActive: activeView === 'lessons-new',
+            onClick: () => onSelectView('lessons-new'),
+            onMouseEnter: () => onPrefetchView?.('lessons-new'),
+            onFocus: () => onPrefetchView?.('lessons-new'),
+          },
+          {
+            id: 'lessons-edit',
+            label: 'Edit Lesson',
+            icon: PencilLine,
+            isActive: activeView === 'lessons-edit',
+            onClick: () => onSelectView('lessons-edit'),
+            onMouseEnter: () => onPrefetchView?.('lessons-edit'),
+            onFocus: () => onPrefetchView?.('lessons-edit'),
+          },
+        ],
+      },
+      {
+        kind: 'group',
+        id: 'monthly-exams',
+        label: 'Monthly Exams',
+        icon: CalendarClock,
+        isActive: isMonthlyExamsRoute,
+        isOpen: monthlyExamsOpen,
+        onToggleOpen: () => setMonthlyExamsOpen((prev) => !prev),
+        onCollapsedClick: () => onSelectView('monthly-exams-new'),
+        onMouseEnter: () => onPrefetchView?.('monthly-exams-new'),
+        onFocus: () => onPrefetchView?.('monthly-exams-new'),
+        children: [
+          {
+            id: 'monthly-exams-new',
+            label: 'New Monthly Exam',
+            icon: PlusCircle,
+            isActive: activeView === 'monthly-exams-new',
+            onClick: () => onSelectView('monthly-exams-new'),
+            onMouseEnter: () => onPrefetchView?.('monthly-exams-new'),
+            onFocus: () => onPrefetchView?.('monthly-exams-new'),
+          },
+          {
+            id: 'monthly-exams-edit',
+            label: 'Edit Monthly Exam',
+            icon: PencilLine,
+            isActive: activeView === 'monthly-exams-edit',
+            onClick: () => onSelectView('monthly-exams-edit'),
+            onMouseEnter: () => onPrefetchView?.('monthly-exams-edit'),
+            onFocus: () => onPrefetchView?.('monthly-exams-edit'),
+          },
+        ],
+      },
+      {
+        kind: 'link',
+        id: 'students-reports',
+        label: 'Students Reports',
+        icon: FileSpreadsheet,
+        isActive: activeView === 'students-reports',
+        badgeText: 'Excel',
+        onClick: () => onSelectView('students-reports'),
+        onMouseEnter: () => onPrefetchView?.('students-reports'),
+        onFocus: () => onPrefetchView?.('students-reports'),
+      },
+      {
+        kind: 'link',
+        id: 'assistants-tracker',
+        label: 'Assistants Tracker',
+        icon: UserCheck,
+        isActive: activeView === 'assistants-tracker',
+        badgeText: 'Activity',
+        onClick: () => onSelectView('assistants-tracker'),
+        onMouseEnter: () => onPrefetchView?.('assistants-tracker'),
+        onFocus: () => onPrefetchView?.('assistants-tracker'),
+      },
+      {
+        kind: 'link',
+        id: 'revisions',
+        label: 'Revisions',
+        icon: Sparkles,
+        isActive: activeView === 'revisions',
+        badgeText: 'Packs',
+        onClick: () => onSelectView('revisions'),
+        onMouseEnter: () => onPrefetchView?.('revisions'),
+        onFocus: () => onPrefetchView?.('revisions'),
+      },
+      {
+        kind: 'link',
+        id: 'past-papers',
+        label: 'Past Papers',
+        icon: ScrollText,
+        isActive: activeView === 'past-papers',
+        badgeText: 'Add/Edit',
+        onClick: () => onSelectView('past-papers'),
+        onMouseEnter: () => onPrefetchView?.('past-papers'),
+        onFocus: () => onPrefetchView?.('past-papers'),
+      }
+    );
+  } else if (isParent) {
+    workspaceItems.push({
+      kind: 'link',
+      id: 'homework-studio',
+      label: 'Approved Child Reports',
+      icon: FileCheck2,
+      isActive: activeView === 'homework-studio',
+      badgeText: unreadNotificationCount > 0 ? `${unreadNotificationCount} new` : 'Parent',
+      badgeTone: unreadNotificationCount > 0 ? 'accent' : 'default',
+      showDotWhenCollapsed: unreadNotificationCount > 0,
+      dotColorClass: 'bg-[#349B68]',
+      onClick: () => onSelectView('homework-studio'),
+      onMouseEnter: () => onPrefetchView?.('homework-studio'),
+      onFocus: () => onPrefetchView?.('homework-studio'),
+    });
+  } else if (isApprovedStudent) {
+    workspaceItems.push({
+      kind: 'link',
+      id: 'homework-studio',
+      label: 'Homework & Reports',
+      icon: ClipboardCheck,
+      isActive: activeView === 'homework-studio',
+      badgeText: unreadNotificationCount > 0 ? `${unreadNotificationCount} new` : 'Submit',
+      badgeTone: unreadNotificationCount > 0 ? 'accent' : 'default',
+      showDotWhenCollapsed: unreadNotificationCount > 0,
+      dotColorClass: 'bg-[#349B68]',
+      onClick: () => onSelectView('homework-studio'),
+      onMouseEnter: () => onPrefetchView?.('homework-studio'),
+      onFocus: () => onPrefetchView?.('homework-studio'),
+    });
+  }
+
+  if (workspaceItems.length > 0) {
+    sections.push({
+      id: 'workspace',
+      title: isAssistant
+        ? 'Assistant Workspace'
+        : isTeacher
+        ? 'Educator Workspace'
+        : isParent
+        ? 'Parent Portal'
+        : 'Homework & Feedback',
+      items: workspaceItems,
+    });
+  }
+
+  // Courses accordion section (non-assistant users)
+  if (!isAssistant) {
+    const coursesTitle = isTeacher
+      ? `Math Courses (${visibleCourses.length})`
+      : isParent
+      ? 'Child Approved Course'
+      : isApprovedStudent
+      ? 'My Approved Course'
+      : 'Course Enrollment';
+
+    sections.push({
+      id: 'courses',
+      title: coursesTitle,
+      items:
+        visibleCourses.length > 0
+          ? [
+              {
+                kind: 'group',
+                id: 'courses-group',
+                label: isTeacher ? 'Course Groups' : 'Enrolled Course',
+                icon: GraduationCap,
+                badgeText: String(visibleCourses.length),
+                isActive: isCourseRoute,
+                isOpen: coursesOpen,
+                onToggleOpen: () => setCoursesOpen((prev) => !prev),
+                onCollapsedClick: () => {
+                  const target =
+                    visibleCourses.find((c) => c.id === activeCourseId) || visibleCourses[0];
+                  if (target) {
+                    onSelectCourse(target.id);
+                    onSelectView('course');
+                  }
+                },
+                onMouseEnter: () => onPrefetchView?.('course'),
+                onFocus: () => onPrefetchView?.('course'),
+                children: visibleCourses.map((course) => ({
+                  id: course.id,
+                  label: course.name,
+                  leadingText: course.icon,
+                  leadingColor: course.color,
+                  isActive: activeCourseId === course.id && isCourseRoute,
+                  onClick: () => {
+                    onSelectCourse(course.id);
+                    onSelectView('course');
+                  },
+                  onMouseEnter: () => onPrefetchView?.('course'),
+                  onFocus: () => onPrefetchView?.('course'),
+                })),
+              },
+            ]
+          : [],
+      notice:
+        visibleCourses.length === 0 && !isTeacher
+          ? isParent
+            ? 'Your child will appear here once Mr. Haitham approves their course selection.'
+            : 'Select your course on the Dashboard to unlock lessons & homework.'
+          : undefined,
+    });
+  }
+
+  const userSubtitle = !user
+    ? undefined
+    : user.role === 'teacher'
+    ? `${user.isAssistant ? 'Assistant' : 'Educator'} · ${user.domain || 'Mr.HaithamHusseinig'}`
+    : user.role === 'parent'
+    ? `Parent · ${user.linkedStudentName || 'Student'}`
+    : `${user.domain || 'Mr.HaithamHusseinig'} · ${user.grade} - ${user.section}`;
 
   return (
-    <>
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-30 md:hidden"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
-      <aside
-        aria-label="Primary Sidebar Navigation"
-        className={`bg-white border-e border-gray-200 flex flex-col transition-all duration-300 ${
-          collapsed ? 'w-64 md:w-[68px]' : 'w-64'
-        } h-screen fixed start-0 top-0 z-40 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        }`}
-      >
-      {/* Header */}
-      <div className="p-3.5 border-b border-gray-100 flex items-center justify-between gap-2">
-        {!collapsed ? (
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={HAITHAM_LOGO_SRC}
-              alt="Mr. Haitham Hussien Logo"
-              className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-sm ring-1 ring-[#163252]/20 bg-[#163252]"
-            />
-            <div className="min-w-0">
-              <span className="font-bold text-[#163252] text-sm block truncate math-serif">Math made easy</span>
-              <span className="text-[10px] text-[#5b7797] block truncate teacher-handwriting">The Blue Notebook</span>
-            </div>
-          </div>
-        ) : (
-          <img
-            src={HAITHAM_LOGO_SRC}
-            alt="Haitham Logo"
-            className="w-8 h-8 rounded-lg object-cover shrink-0 shadow-xs ring-1 ring-[#163252]/20 bg-[#163252] hidden md:block"
-          />
-        )}
-        <button
-          onClick={onToggle}
-          className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition shrink-0"
-          title="Toggle Sidebar"
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-        </button>
-      </div>
-
-      {/* Nav */}
-      <nav className="flex-1 overflow-y-auto py-3 px-2">
-        {!isAssistant && (
-          <>
-            <button
-              onClick={() => onSelectView('dashboard')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
-                activeView === 'dashboard' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
-                />
-              </svg>
-              {!collapsed && 'Dashboard'}
-            </button>
-
-            <button
-              onClick={() => onSelectView('progress')}
-              onMouseEnter={() => onPrefetchView?.('progress')}
-              onFocus={() => onPrefetchView?.('progress')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
-                activeView === 'progress' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
-              }`}
-            >
-              <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                />
-              </svg>
-              {!collapsed && (isTeacher ? 'Stats & Outbox' : isParent ? 'Child Statistics' : 'My Statistics')}
-            </button>
-          </>
-        )}
-
-        {navItems.length > 0 && !collapsed && (
-          <div className="px-3 pt-4 pb-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#163252]">
-              {isAssistant
-                ? 'Assistant Workspace'
-                : isTeacher
-                ? 'Educator Workspace'
-                : isParent
-                ? 'Parent Portal'
-                : 'Homework & Feedback'}
-            </p>
-          </div>
-        )}
-
-        {navItems.map((item) => {
-          const NavIcon = item.Icon;
-          const isActive = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => onSelectView(item.id)}
-              onMouseEnter={() => onPrefetchView?.(item.id)}
-              onFocus={() => onPrefetchView?.(item.id)}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-                isActive
-                  ? item.id === 'pending-homework'
-                    ? 'bg-[#163252] text-white font-semibold shadow-2xs'
-                    : 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
-                  : 'text-gray-600 hover:bg-gray-50'
-              }`}
-              title={item.label}
-            >
-              <NavIcon className="w-4 h-4 flex-shrink-0" />
-              {!collapsed && (
-                <>
-                  <span className="text-xs flex-1 truncate">{item.label}</span>
-                  {item.id === 'pending-homework' && pendingHomeworkCount > 0 ? (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
-                        isActive
-                          ? 'bg-amber-400 text-[#13294B]'
-                          : 'bg-amber-100 text-amber-900 border border-amber-200'
-                      }`}
-                    >
-                      {pendingHomeworkCount} pending
-                    </span>
-                  ) : item.id === 'homework-studio' && unreadNotificationCount > 0 ? (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#1B365D] text-white font-bold">
-                      {unreadNotificationCount} new
-                    </span>
-                  ) : (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
-                        isActive && item.id === 'pending-homework'
-                          ? 'bg-white/15 text-sky-100'
-                          : 'bg-gray-100 text-gray-500'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </>
-              )}
-            </button>
-          );
-        })}
-
-        {isLeadTeacher && (
-          <div className="mt-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (collapsed) {
-                  onSelectView('lessons-new');
-                } else {
-                  setLessonsOpen((prev) => !prev);
-                }
-              }}
-              onMouseEnter={() => onPrefetchView?.('lessons-new')}
-              onFocus={() => onPrefetchView?.('lessons-new')}
-              aria-expanded={collapsed ? undefined : lessonsOpen}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-                isLessonsRoute
-                  ? 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
-                  : 'text-gray-600 hover:bg-gray-50'
-              }`}
-              title="Lessons"
-            >
-              <BookOpen className="w-4 h-4 flex-shrink-0" />
-              {!collapsed && (
-                <>
-                  <span className="text-xs flex-1 truncate font-semibold">Lessons</span>
-                  {lessonsOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                  )}
-                </>
-              )}
-            </button>
-
-            {!collapsed && lessonsOpen && (
-              <div className="ms-3 ps-3 border-s border-[#d7e2ef] space-y-0.5 mt-0.5 mb-1">
-                <button
-                  type="button"
-                  onClick={() => onSelectView('lessons-new')}
-                  onMouseEnter={() => onPrefetchView?.('lessons-new')}
-                  onFocus={() => onPrefetchView?.('lessons-new')}
-                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
-                    activeView === 'lessons-new'
-                      ? 'bg-[#163252] text-white font-semibold shadow-2xs'
-                      : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
-                  }`}
-                >
-                  <PlusCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                  <span className="truncate">New Lesson</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectView('lessons-edit')}
-                  onMouseEnter={() => onPrefetchView?.('lessons-edit')}
-                  onFocus={() => onPrefetchView?.('lessons-edit')}
-                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
-                    activeView === 'lessons-edit'
-                      ? 'bg-[#163252] text-white font-semibold shadow-2xs'
-                      : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
-                  }`}
-                >
-                  <PencilLine className="w-3.5 h-3.5 flex-shrink-0" />
-                  <span className="truncate">Edit Lesson</span>
-                </button>
-              </div>
-            )}
-
-            {/* Monthly Exams collapsible dropdown */}
-            <div className="mt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (collapsed) {
-                    onSelectView('monthly-exams-new');
-                  } else {
-                    setMonthlyExamsOpen((prev) => !prev);
-                  }
-                }}
-                onMouseEnter={() => onPrefetchView?.('monthly-exams-new')}
-                onFocus={() => onPrefetchView?.('monthly-exams-new')}
-                aria-expanded={collapsed ? undefined : monthlyExamsOpen}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-                  isMonthlyExamsRoute
-                    ? 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
-                    : 'text-gray-600 hover:bg-gray-50'
-                }`}
-                title="Monthly Exams"
-              >
-                <CalendarClock className="w-4 h-4 flex-shrink-0" />
-                {!collapsed && (
-                  <>
-                    <span className="text-xs flex-1 truncate font-semibold">Monthly Exams</span>
-                    {monthlyExamsOpen ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                    )}
-                  </>
-                )}
-              </button>
-
-              {!collapsed && monthlyExamsOpen && (
-                <div className="ms-3 ps-3 border-s border-[#d7e2ef] space-y-0.5 mt-0.5 mb-1">
-                  <button
-                    type="button"
-                    onClick={() => onSelectView('monthly-exams-new')}
-                    onMouseEnter={() => onPrefetchView?.('monthly-exams-new')}
-                    onFocus={() => onPrefetchView?.('monthly-exams-new')}
-                    className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
-                      activeView === 'monthly-exams-new'
-                        ? 'bg-[#163252] text-white font-semibold shadow-2xs'
-                        : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
-                    }`}
-                  >
-                    <PlusCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">New Monthly Exam</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectView('monthly-exams-edit')}
-                    onMouseEnter={() => onPrefetchView?.('monthly-exams-edit')}
-                    onFocus={() => onPrefetchView?.('monthly-exams-edit')}
-                    className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg transition text-start text-xs ${
-                      activeView === 'monthly-exams-edit'
-                        ? 'bg-[#163252] text-white font-semibold shadow-2xs'
-                        : 'text-gray-600 hover:bg-[#f1f6fc] hover:text-[#163252]'
-                    }`}
-                  >
-                    <PencilLine className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">Edit Monthly Exam</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Students Reports, Assistants Tracker, Revisions, Past Papers */}
-            {[
-              { id: 'students-reports', label: 'Students Reports', badge: 'Excel', Icon: FileSpreadsheet },
-              { id: 'assistants-tracker', label: 'Assistants Tracker', badge: 'Activity', Icon: UserCheck },
-              { id: 'revisions', label: 'Revisions', badge: 'Packs', Icon: Sparkles },
-              { id: 'past-papers', label: 'Past Papers', badge: 'Add/Edit', Icon: ScrollText },
-            ].map((item) => {
-              const NavIcon = item.Icon;
-              const isActive = activeView === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectView(item.id)}
-                  onMouseEnter={() => onPrefetchView?.(item.id)}
-                  onFocus={() => onPrefetchView?.(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-                    isActive
-                      ? 'bg-[#163252] text-white font-semibold shadow-2xs'
-                      : 'text-gray-600 hover:bg-gray-50'
-                  }`}
-                  title={item.label}
-                >
-                  <NavIcon className="w-4 h-4 flex-shrink-0" />
-                  {!collapsed && (
-                    <>
-                      <span className="text-xs flex-1 truncate">{item.label}</span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
-                          isActive
-                            ? 'bg-white/15 text-sky-100'
-                            : 'bg-gray-100 text-gray-500'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    </>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {!isAssistant && (
-          <>
-            {!collapsed && (
-              <div className="px-3 pt-4 pb-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                  {isTeacher
-                    ? `Math Courses (${visibleCourses.length})`
-                    : isParent
-                    ? 'Child Approved Course'
-                    : isApprovedStudent
-                    ? 'My Approved Course'
-                    : 'Course Enrollment'}
-                </p>
-              </div>
-            )}
-
-            {visibleCourses.length === 0 && !isTeacher && !collapsed && (
-              <div className="px-3 py-2 mx-1 rounded-xl bg-amber-50 border border-amber-200/70 text-[11px] text-amber-800">
-                {isParent
-                  ? 'Your child will appear here once Mr. Haitham approves their course selection.'
-                  : 'Select your course on the Dashboard to unlock lessons & homework.'}
-              </div>
-            )}
-
-            {visibleCourses.map((course) => (
-              <button
-                key={course.id}
-                onClick={() => {
-                  onSelectCourse(course.id);
-                  onSelectView('course');
-                }}
-                onMouseEnter={() => onPrefetchView?.('course')}
-                onFocus={() => onPrefetchView?.('course')}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-                  activeCourseId === course.id && activeView === 'course'
-                    ? 'bg-blue-50 text-blue-700 font-medium'
-                    : 'text-gray-600 hover:bg-gray-50'
-                }`}
-                title={course.name}
-              >
-                <span
-                  className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-serif font-extrabold flex-shrink-0"
-                  style={{ backgroundColor: `${course.color}18`, color: course.color }}
-                >
-                  {course.icon}
-                </span>
-                {!collapsed && <span className="text-xs truncate">{course.name}</span>}
-              </button>
-            ))}
-          </>
-        )}
-      </nav>
-
-      {/* User footer */}
-      <div className="p-3 border-t border-gray-100">
-        {!collapsed && user && (
-          <div className="flex items-center gap-2.5 px-2 py-1.5 mb-2">
-            <div className="w-8 h-8 rounded-full bg-[#163252] flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
-              {user.fullName
+    <AppSidebar
+      brand={{
+        title: 'Math made easy',
+        subtitle: 'The Blue Notebook',
+        monogram: 'HH',
+        logoSrc: HAITHAM_LOGO_SRC,
+        onHomeClick: () => onSelectView(isAssistant ? 'pending-homework' : 'dashboard'),
+      }}
+      sections={sections}
+      footer={{
+        user: user
+          ? {
+              initials: user.fullName
                 .split(' ')
                 .map((n) => n[0])
                 .join('')
-                .slice(0, 2)}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-gray-900 truncate">{user.fullName}</p>
-              <p className="text-[11px] text-gray-400 truncate">
-                {user.role === 'teacher'
-                  ? `${user.isAssistant ? 'Assistant' : 'Educator'} · ${user.domain || 'Mr.HaithamHusseinig'}`
-                  : user.role === 'parent'
-                  ? `Parent · ${user.linkedStudentName || 'Student'}`
-                  : `${user.domain || 'Mr.HaithamHusseinig'} · ${user.grade} - ${user.section}`}
-              </p>
-            </div>
-          </div>
-        )}
-        <button
-          onClick={() => {
+                .slice(0, 2),
+              fullName: user.fullName,
+              subtitle: userSubtitle,
+            }
+          : undefined,
+        action: {
+          label: 'Sign Out',
+          icon: LogOut,
+          tone: 'danger',
+          onClick: () => {
             clearEducatorSession();
             logout();
-          }}
-          className="w-full flex items-center gap-2 px-3 py-2 text-red-600 hover:bg-red-50 rounded-xl transition text-xs font-medium"
-          title="Sign Out"
-        >
-          <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-            />
-          </svg>
-          {!collapsed && 'Sign Out'}
-        </button>
-      </div>
-      </aside>
-    </>
+          },
+        },
+      }}
+      isDesktopCollapsed={collapsed}
+      onToggleDesktopCollapse={onToggle}
+      isOpenMobile={mobileOpen}
+      onCloseMobile={() => onCloseMobile?.()}
+      onVisualCollapseChange={onVisualCollapseChange}
+    />
   );
 }

@@ -672,14 +672,6 @@ export function DashboardPage({
                 alt="Mr. Haitham Crest"
                 className="w-12 h-12 rounded-2xl object-cover shadow-lg ring-2 ring-sky-200/30 bg-[#163252] shrink-0"
               />
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="text-[10px] font-mono uppercase tracking-[0.18em] text-sky-200/80">
-                  01 / A FRESH PAGE
-                </span>
-                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-sky-100 font-semibold">
-                  Math Made Easy &bull; The Blue Notebook
-                </span>
-              </div>
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-bold math-serif leading-tight tracking-tight text-white">
@@ -751,39 +743,6 @@ export function DashboardPage({
             />
           </div>
         </div>
-
-        {/* Continue Learning Bottom Notebook Strip */}
-        {featuredContinueCourse && (
-          <div className="mt-6 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div>
-              <span className="text-[9px] uppercase tracking-[0.16em] text-sky-200/70 block">
-                Back to your notebook
-              </span>
-              <span className="font-semibold text-white text-sm">{featuredContinueCourse.name}</span>
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-white font-medium block">{featuredContinueCourse.board}</span>
-              <span className="text-[11px] text-sky-200/75">
-                {featuredContinueCourse.materials.filter((m) => isTeacher || !m.teacherOnly).length} course files &amp; study folders
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="w-28 h-1.5 rounded-full bg-white/15 overflow-hidden">
-                <div className="h-full w-1/3 bg-[#dce6f0] rounded-full" />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectCourse(featuredContinueCourse.id);
-                  onSelectView('course');
-                }}
-                className="text-xs font-bold text-white hover:text-sky-200 transition"
-              >
-                {isTeacher ? 'Resume teaching →' : 'Continue learning →'}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Quick Stats */}

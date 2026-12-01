@@ -284,7 +284,7 @@ export function Layout() {
   };
 
   return (
-    <div dir={textDir} className="min-h-screen bg-[#F7F6F2]">
+    <div className="min-h-screen min-h-[100dvh] flex flex-row relative overflow-x-hidden bg-[#F7F6F2]">
       <Sidebar
         activeCourseId={activeCourseId}
         activeView={activeView}
@@ -299,14 +299,13 @@ export function Layout() {
         onSelectView={handleSelectView}
         onPrefetchView={prefetchViewChunk}
         collapsed={sidebarCollapsed}
-        onToggle={() => setSidebarCollapsed(!sidebarCollapsed)}
+        onToggle={() => setSidebarCollapsed((prev) => !prev)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
       <main
-        className={`relative min-h-screen transition-all duration-300 ms-0 ${
-          sidebarCollapsed ? 'md:ms-[68px]' : 'md:ms-64'
-        }`}
+        dir={textDir}
+        className="flex-1 min-w-0 relative min-h-screen transition-[padding] duration-200"
       >
         {/* Large 30% Transparent Dynamic Math Shape Watermark (updates per chosen course/lesson) */}
         <div className="fixed bottom-2 right-4 w-[480px] sm:w-[660px] h-[300px] sm:h-[400px] pointer-events-none z-0 overflow-hidden">

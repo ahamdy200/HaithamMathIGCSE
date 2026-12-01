@@ -495,9 +495,6 @@ export const LessonSketchSvg: React.FC<LessonSketchSvgProps> = ({
           strokeLinecap="round"
         />
       </svg>
-      <div className="pointer-events-none absolute right-3 bottom-2.5 text-[10px] font-mono text-sky-100/80 bg-[#163252]/80 border border-white/15 px-2 py-0.5 rounded-full">
-        {labelOverride || HINT_BY_THEME[theme]}
-      </div>
     </div>
   );
 };

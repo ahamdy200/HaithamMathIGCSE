@@ -654,9 +654,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
     isTeacher && !studentPreviewMode
       ? allCourseMaterials
       : allCourseMaterials.filter((m) => !m.teacherOnly && !m.hiddenForStudents);
-  const explainMaterials = visibleMaterials.filter((m) => m.category === 'explain' || (!m.category && !m.teacherOnly));
-  const homeworkMaterials = visibleMaterials.filter((m) => m.category === 'homework');
-  const keyMaterials = visibleMaterials.filter((m) => m.teacherOnly || m.hiddenForStudents);
 
   const tabs: { key: CourseTab; label: string; icon: React.ReactNode }[] = [
     {
@@ -708,14 +705,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
       : activeTab === 'quizzes' && selectedQuiz
       ? selectedQuiz.title
       : `${course.name} ${course.description}`);
-  const smartLessonLabel =
-    hoveredVideoTopic ||
-    playingVideo?.title ||
-    (activeTab === 'materials' && selectedMajorObj
-      ? `${selectedMajorObj.name}${selectedSubObj ? ` · ${selectedSubObj.name}` : ''}`
-      : activeTab === 'quizzes' && selectedQuiz
-      ? selectedQuiz.title
-      : course.code);
 
   useEffect(() => {
     onActiveTopicChange?.(`${smartLessonTopic} ${course.id}`);
@@ -735,9 +724,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-7 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-mono uppercase tracking-[0.16em] px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-sky-100 font-bold">
-                {course.board} &bull; {course.code}
-              </span>
               <span className="text-xs text-sky-200/85">{course.teacher}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-white math-serif tracking-tight">
@@ -753,9 +739,11 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
               >
                 {isTeacher ? 'Open Homework Inbox' : 'Submit Homework to Mr. Haitham'}
               </button>
-              <span className="teacher-handwriting text-base text-sky-200/85">
-                {playingVideo ? `Watching: ${playingVideo.title}` : 'Select a lesson or folder to adapt workspace'}
-              </span>
+              {playingVideo && (
+                <span className="teacher-handwriting text-base text-sky-200/85">
+                  Watching: {playingVideo.title}
+                </span>
+              )}
             </div>
           </div>
 
@@ -764,7 +752,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
               topicText={smartLessonTopic}
               courseId={course.id}
               variant="hero"
-              labelOverride={smartLessonLabel}
             />
           </div>
         </div>
@@ -2135,124 +2122,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
               </div>
             </form>
           )}
-          {[
-            { title: 'Explain Notes & Study Guides', list: explainMaterials, badge: 'Explain' },
-            { title: 'Homework (HW) & A3 Worksheet Spreads', list: homeworkMaterials, badge: 'Homework (HW)' },
-            ...(isTeacher && keyMaterials.length > 0
-              ? [{ title: 'Official Answer Keys (Educator Only)', list: keyMaterials, badge: 'Educator Key' }]
-              : []),
-          ].map((section) => (
-            <div key={section.title} className="space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
-                <span>{section.title}</span>
-                <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 text-[10px]">{section.list.length}</span>
-              </h3>
-              {section.list.length === 0 ? (
-                <div className="bg-white rounded-xl border border-dashed border-gray-200 p-4 text-xs text-gray-400">
-                  No files in {section.badge} yet.
-                </div>
-              ) : (
-                section.list.map((mat) => (
-                  <div
-                    key={mat.id}
-                    className="flex items-center gap-4 p-4 bg-white rounded-xl border border-gray-100 hover:border-gray-200 hover:shadow-sm transition"
-                  >
-                    <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center flex-shrink-0">
-                      <span className="text-red-500 font-bold text-xs uppercase">{mat.type}</span>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-medium text-gray-900">{mat.title}</p>
-                        {mat.isA3 && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
-                            A3 Size · Auto-Split Ready
-                          </span>
-                        )}
-                        {isTeacher && mat.teacherOnly && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                            Educator Only
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-gray-400 mt-0.5">
-                        {section.badge} &middot; {mat.type.toUpperCase()} &middot; {mat.size}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isTeacher && !studentPreviewMode && (mat as any).isCustom && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleToggleMaterialVisibility(
-                              mat.id,
-                              !(mat.hiddenForStudents || mat.teacherOnly)
-                            )
-                          }
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition inline-flex items-center gap-1 ${
-                            mat.hiddenForStudents || mat.teacherOnly
-                              ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                          }`}
-                        >
-                          {mat.hiddenForStudents || mat.teacherOnly ? (
-                            <>
-                              <EyeOff className="w-3.5 h-3.5" /> Hidden
-                            </>
-                          ) : (
-                            <>
-                              <Eye className="w-3.5 h-3.5" /> Visible
-                            </>
-                          )}
-                        </button>
-                      )}
-                      {mat.url && mat.url !== '#' && sanitizeSafeHref(mat.url) ? (
-                        mat.url.startsWith('/api/') && (mat.hiddenForStudents || mat.teacherOnly) ? (
-                          <button
-                            type="button"
-                            onClick={() => void openEducatorProtectedUrl(mat.url).catch(() => {})}
-                            className="px-3.5 py-2 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition"
-                          >
-                            Open Protected PDF
-                          </button>
-                        ) : (
-                          <a
-                            href={mat.url.startsWith('/api/') ? apiUrl(mat.url) : sanitizeSafeHref(mat.url) || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3.5 py-2 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition"
-                          >
-                            Open PDF / Link
-                          </a>
-                        )
-                      ) : (
-                        <span className="px-2.5 py-1 text-[11px] font-medium text-gray-400 bg-[#f7f9fc] rounded-lg">
-                          Template Item
-                        </span>
-                      )}
-                      {section.badge === 'Homework (HW)' && !isParent && (
-                        <button
-                          onClick={() => setActiveTab('homework')}
-                          className="px-3.5 py-2 text-xs font-semibold text-[#163252] bg-rose-50 hover:bg-rose-100 rounded-lg transition"
-                        >
-                          Submit Solved PDF
-                        </button>
-                      )}
-                      {isTeacher && !studentPreviewMode && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCourseMaterial(mat.id)}
-                          title="Delete item"
-                          className="px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition inline-flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" /> Delete
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          ))}
         </div>
       )}
 
