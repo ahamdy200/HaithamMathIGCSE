@@ -541,6 +541,187 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.ok(Array.isArray(activityRes.json?.summaries));
     assert.ok(activityRes.json.summaries.length > 0);
 
+    // 10. Separate Teacher vs Assistant Login + Strict Assistant RBAC + Homework Grading Workflow
+    const wrongTabAssistantOnTeacher = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: 'Mr.HaithamHusseinig',
+        username: 'assistant',
+        password: process.env.ASSISTANT_PASSWORD || 'assistant2024',
+        portalMode: 'teacher',
+      }),
+    });
+    assert.equal(wrongTabAssistantOnTeacher.status, 403);
+
+    const wrongTabTeacherOnAssistant = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: 'Mr.HaithamHusseinig',
+        username: 'teacher',
+        password: process.env.TEACHER_PASSWORD || 'haitham2024',
+        portalMode: 'assistant',
+      }),
+    });
+    assert.equal(wrongTabTeacherOnAssistant.status, 403);
+
+    const assistantLogin = await req('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: 'Mr.HaithamHusseinig',
+        username: 'assistant',
+        password: process.env.ASSISTANT_PASSWORD || 'assistant2024',
+        portalMode: 'assistant',
+      }),
+    });
+    assert.equal(assistantLogin.status, 200);
+    assert.equal(assistantLogin.json?.user?.isAssistant, true);
+    const taHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${assistantLogin.json.portalToken}`,
+      'X-Educator-Token': String(assistantLogin.json.educatorToken),
+    };
+
+    // Assistant is strictly blocked (403) from lead-teacher-only endpoints
+    for (const blocked of [
+      { path: '/api/assistants/activity', method: 'GET' },
+      { path: '/api/directory/users', method: 'GET' },
+      { path: `/api/reports/student/${regStudentId}`, method: 'GET' },
+      { path: '/api/lessons', method: 'POST', body: JSON.stringify({ name: 'X', courseId: 'year-7' }) },
+    ]) {
+      const blockedRes = await req(blocked.path, {
+        method: blocked.method,
+        headers: taHeaders,
+        body: blocked.body,
+      });
+      assert.equal(blockedRes.status, 403, `Expected 403 for assistant on ${blocked.method} ${blocked.path}`);
+    }
+
+    const taLesson = await req('/api/lessons', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        name: 'Simultaneous Equations HW',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        homeworkTitle: 'Simultaneous Equations HW',
+        homeworkMaxMarks: 10,
+        homeworkModelAnswer: 'Q1: x=4, y=2. Q2: x=-1, y=5.',
+        homeworkModelAnswerUrl: keyUpload.json.url,
+        homeworkModelAnswerFileName: 'sim_eq_key.pdf',
+      }),
+    });
+    assert.equal(taLesson.status, 200);
+    const taLessonId = taLesson.json?.lesson?.id;
+
+    const hwSubRes = await req('/api/submissions', {
+      method: 'POST',
+      headers: studentHeaders,
+      body: JSON.stringify({
+        studentId: regStudentId,
+        studentUsername: testUsername,
+        studentName: 'Reg Test Student',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        assignment: 'Simultaneous Equations HW',
+        assignmentKind: 'homework',
+        submissionText: 'Q1: x=4, y=2. Q2: x=1, y=5.',
+      }),
+    });
+    assert.equal(hwSubRes.status, 200);
+    const hwSubId = hwSubRes.json?.submission?.id;
+    assert.ok(hwSubId);
+
+    const pendingQueue = await req('/api/submissions?status=pending&courseId=year-7', {
+      method: 'GET',
+      headers: taHeaders,
+    });
+    assert.equal(pendingQueue.status, 200);
+    assert.ok(pendingQueue.json?.submissions?.some((s: any) => s.id === hwSubId));
+
+    const detailRes = await req(`/api/submissions/${hwSubId}`, {
+      method: 'GET',
+      headers: taHeaders,
+    });
+    assert.equal(detailRes.status, 200);
+    assert.equal(detailRes.json?.submission?.matchedLesson?.id, taLessonId);
+    assert.equal(detailRes.json?.submission?.matchedLesson?.homeworkModelAnswerUrl, keyUpload.json.url);
+
+    // Save in-progress review draft (must remain pending)
+    const draftSaveRes = await req(`/api/submissions/${hwSubId}/review-draft`, {
+      method: 'PUT',
+      headers: taHeaders,
+      body: JSON.stringify({
+        lessonId: taLessonId,
+        gradingSystem: 'edexcel',
+        report: {
+          generalFeedback: 'Draft in progress — check Q2 sign.',
+          questions: [
+            { questionNumber: 1, displayLabel: 'Q1', maxMarks: 5, earnedMarks: 5, teacherFeedback: 'Spot on' },
+            { questionNumber: 2, displayLabel: 'Q2', maxMarks: 5, earnedMarks: 2.5, phase2ErrorAnalysis: 'Sign error on x', teacherFeedback: 'Check substitution' },
+          ],
+        },
+      }),
+    });
+    assert.equal(draftSaveRes.status, 200);
+    assert.equal(draftSaveRes.json?.submission?.status, 'pending');
+    assert.ok(draftSaveRes.json?.submission?.draftSavedAt);
+    assert.equal(draftSaveRes.json?.report?.earnedMarks, 7.5);
+    assert.equal(draftSaveRes.json?.report?.totalMarks, 10);
+
+    // Submit graded homework with manual override + Resend email hook verification
+    const submitGradedRes = await req(`/api/submissions/${hwSubId}/publish`, {
+      method: 'POST',
+      headers: taHeaders,
+      body: JSON.stringify({
+        lessonId: taLessonId,
+        gradingSystem: 'edexcel',
+        manualTotalOverride: true,
+        overrideEarnedMarks: 8,
+        overrideTotalMarks: 10,
+        report: {
+          generalFeedback: 'Great work overall, watch negative signs in Q2.',
+          questions: [
+            { questionNumber: 1, displayLabel: 'Q1', maxMarks: 5, earnedMarks: 5, teacherFeedback: 'Perfect method' },
+            { questionNumber: 2, displayLabel: 'Q2', maxMarks: 5, earnedMarks: 2.5, phase2ErrorAnalysis: 'Sign slip', teacherFeedback: 'Recheck -1' },
+          ],
+        },
+      }),
+    });
+    assert.equal(submitGradedRes.status, 200);
+    assert.equal(submitGradedRes.json?.submission?.status, 'graded');
+    assert.equal(submitGradedRes.json?.submission?.gradedByUsername, 'assistant');
+    assert.equal(submitGradedRes.json?.submission?.gradedByAssistant, true);
+    assert.equal(submitGradedRes.json?.submission?.publishedReport?.earnedMarks, 8);
+    assert.equal(submitGradedRes.json?.submission?.publishedReport?.totalMarks, 10);
+    assert.equal(submitGradedRes.json?.notificationHook?.hookStatus, 'placeholder_logged');
+    assert.equal(submitGradedRes.json?.notificationHook?.payload?.studentId, regStudentId);
+    assert.equal(submitGradedRes.json?.notificationHook?.payload?.homeworkId, hwSubId);
+
+    // Verify Students Reports immediately reflects the submitted homework grade
+    const postGradeReport = await req(`/api/reports/student/${regStudentId}`, {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(postGradeReport.status, 200);
+    assert.ok(postGradeReport.json?.homework?.some((h: any) => h.id === hwSubId && h.earnedMarks === 8));
+
+    // Verify Assistants Tracker immediately reflects assistant grading workload
+    const taTrackerRes = await req('/api/assistants/activity?onlyAssistants=true', {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(taTrackerRes.status, 200);
+    const taSummary = taTrackerRes.json?.summaries?.find((s: any) => s.actorUsername === 'assistant');
+    assert.ok(taSummary);
+    assert.ok(taSummary.homeworkGraded >= 1);
+
+    // Cleanup test submission & lesson
+    await req(`/api/submissions/${hwSubId}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/lessons/${taLessonId}`, { method: 'DELETE', headers: edHeaders });
+
     // Cleanup registered test student
     const cleanupUser = await req(`/api/directory/users/${regStudentId}`, {
       method: 'DELETE',

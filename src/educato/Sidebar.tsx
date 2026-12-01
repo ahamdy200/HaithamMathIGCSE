@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   FileCheck2,
   FileSpreadsheet,
+  Inbox,
   PencilLine,
   PlusCircle,
   ScrollText,
@@ -25,6 +26,7 @@ interface SidebarProps {
   visibleCourses: Course[];
   isApprovedStudent: boolean;
   unreadNotificationCount?: number;
+  pendingHomeworkCount?: number;
   onSelectCourse: (courseId: string) => void;
   onSelectView: (view: string) => void;
   onPrefetchView?: (view: string) => void;
@@ -40,6 +42,7 @@ export function Sidebar({
   visibleCourses,
   isApprovedStudent,
   unreadNotificationCount = 0,
+  pendingHomeworkCount = 0,
   onSelectCourse,
   onSelectView,
   onPrefetchView,
@@ -50,6 +53,7 @@ export function Sidebar({
 }: SidebarProps) {
   const { user, logout } = useAuth();
   const isTeacher = user?.role === 'teacher';
+  const isAssistant = Boolean(user?.isAssistant);
   const isParent = user?.role === 'parent';
   const isLessonsRoute = activeView === 'lessons-new' || activeView === 'lessons-edit';
   const isMonthlyExamsRoute =
@@ -69,10 +73,15 @@ export function Sidebar({
     }
   }, [isMonthlyExamsRoute]);
 
-  const navItems = isTeacher
+  const isLeadTeacher = isTeacher && !isAssistant;
+
+  const navItems = isAssistant
+    ? [{ id: 'pending-homework', label: 'Pending Homework', badge: 'Queue', Icon: Inbox }]
+    : isLeadTeacher
     ? [
+        { id: 'pending-homework', label: 'Pending Homework', badge: 'Queue', Icon: Inbox },
         { id: 'admin-console', label: 'Admin Console', badge: 'Roster', Icon: ShieldCheck },
-        { id: 'homework-studio', label: 'Homework Checking', badge: 'Teacher', Icon: ClipboardCheck },
+        { id: 'homework-studio', label: 'Homework Checking', badge: 'Studio', Icon: ClipboardCheck },
       ]
     : isParent
     ? [{ id: 'homework-studio', label: 'Approved Child Reports', badge: 'Parent', Icon: FileCheck2 }]
@@ -131,52 +140,63 @@ export function Sidebar({
 
       {/* Nav */}
       <nav className="flex-1 overflow-y-auto py-3 px-2">
-        <button
-          onClick={() => onSelectView('dashboard')}
-          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
-            activeView === 'dashboard' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
-          }`}
-        >
-          <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
-            />
-          </svg>
-          {!collapsed && 'Dashboard'}
-        </button>
+        {!isAssistant && (
+          <>
+            <button
+              onClick={() => onSelectView('dashboard')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
+                activeView === 'dashboard' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"
+                />
+              </svg>
+              {!collapsed && 'Dashboard'}
+            </button>
 
-        <button
-          onClick={() => onSelectView('progress')}
-          onMouseEnter={() => onPrefetchView?.('progress')}
-          onFocus={() => onPrefetchView?.('progress')}
-          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
-            activeView === 'progress' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
-          }`}
-        >
-          <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-            />
-          </svg>
-          {!collapsed && (isTeacher ? 'Stats & Outbox' : isParent ? 'Child Statistics' : 'My Statistics')}
-        </button>
+            <button
+              onClick={() => onSelectView('progress')}
+              onMouseEnter={() => onPrefetchView?.('progress')}
+              onFocus={() => onPrefetchView?.('progress')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-1 transition text-sm font-medium ${
+                activeView === 'progress' ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                />
+              </svg>
+              {!collapsed && (isTeacher ? 'Stats & Outbox' : isParent ? 'Child Statistics' : 'My Statistics')}
+            </button>
+          </>
+        )}
 
         {navItems.length > 0 && !collapsed && (
           <div className="px-3 pt-4 pb-2">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#163252]">
-              {isTeacher ? 'Educator Workspace' : isParent ? 'Parent Portal' : 'Homework & Feedback'}
+              {isAssistant
+                ? 'Assistant Workspace'
+                : isTeacher
+                ? 'Educator Workspace'
+                : isParent
+                ? 'Parent Portal'
+                : 'Homework & Feedback'}
             </p>
           </div>
         )}
 
         {navItems.map((item) => {
           const NavIcon = item.Icon;
+          const isActive = activeView === item.id;
           return (
             <button
               key={item.id}
@@ -184,8 +204,10 @@ export function Sidebar({
               onMouseEnter={() => onPrefetchView?.(item.id)}
               onFocus={() => onPrefetchView?.(item.id)}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-                activeView === item.id
-                  ? 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
+                isActive
+                  ? item.id === 'pending-homework'
+                    ? 'bg-[#163252] text-white font-semibold shadow-2xs'
+                    : 'bg-[#eef4fa] text-[#1B365D] font-semibold border border-[#c5d6e8]'
                   : 'text-gray-600 hover:bg-gray-50'
               }`}
               title={item.label}
@@ -194,12 +216,28 @@ export function Sidebar({
               {!collapsed && (
                 <>
                   <span className="text-xs flex-1 truncate">{item.label}</span>
-                  {item.id === 'homework-studio' && unreadNotificationCount > 0 ? (
+                  {item.id === 'pending-homework' && pendingHomeworkCount > 0 ? (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                        isActive
+                          ? 'bg-amber-400 text-[#13294B]'
+                          : 'bg-amber-100 text-amber-900 border border-amber-200'
+                      }`}
+                    >
+                      {pendingHomeworkCount} pending
+                    </span>
+                  ) : item.id === 'homework-studio' && unreadNotificationCount > 0 ? (
                     <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#1B365D] text-white font-bold">
                       {unreadNotificationCount} new
                     </span>
                   ) : (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 font-medium">
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                        isActive && item.id === 'pending-homework'
+                          ? 'bg-white/15 text-sky-100'
+                          : 'bg-gray-100 text-gray-500'
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   )}
@@ -209,7 +247,7 @@ export function Sidebar({
           );
         })}
 
-        {isTeacher && (
+        {isLeadTeacher && (
           <div className="mt-1">
             <button
               type="button"
@@ -388,53 +426,57 @@ export function Sidebar({
           </div>
         )}
 
-        {!collapsed && (
-          <div className="px-3 pt-4 pb-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-              {isTeacher
-                ? `Math Courses (${visibleCourses.length})`
-                : isParent
-                ? 'Child Approved Course'
-                : isApprovedStudent
-                ? 'My Approved Course'
-                : 'Course Enrollment'}
-            </p>
-          </div>
-        )}
+        {!isAssistant && (
+          <>
+            {!collapsed && (
+              <div className="px-3 pt-4 pb-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                  {isTeacher
+                    ? `Math Courses (${visibleCourses.length})`
+                    : isParent
+                    ? 'Child Approved Course'
+                    : isApprovedStudent
+                    ? 'My Approved Course'
+                    : 'Course Enrollment'}
+                </p>
+              </div>
+            )}
 
-        {visibleCourses.length === 0 && !isTeacher && !collapsed && (
-          <div className="px-3 py-2 mx-1 rounded-xl bg-amber-50 border border-amber-200/70 text-[11px] text-amber-800">
-            {isParent
-              ? 'Your child will appear here once Mr. Haitham approves their course selection.'
-              : 'Select your course on the Dashboard to unlock lessons & homework.'}
-          </div>
-        )}
+            {visibleCourses.length === 0 && !isTeacher && !collapsed && (
+              <div className="px-3 py-2 mx-1 rounded-xl bg-amber-50 border border-amber-200/70 text-[11px] text-amber-800">
+                {isParent
+                  ? 'Your child will appear here once Mr. Haitham approves their course selection.'
+                  : 'Select your course on the Dashboard to unlock lessons & homework.'}
+              </div>
+            )}
 
-        {visibleCourses.map((course) => (
-          <button
-            key={course.id}
-            onClick={() => {
-              onSelectCourse(course.id);
-              onSelectView('course');
-            }}
-            onMouseEnter={() => onPrefetchView?.('course')}
-            onFocus={() => onPrefetchView?.('course')}
-            className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
-              activeCourseId === course.id && activeView === 'course'
-                ? 'bg-blue-50 text-blue-700 font-medium'
-                : 'text-gray-600 hover:bg-gray-50'
-            }`}
-            title={course.name}
-          >
-            <span
-              className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-serif font-extrabold flex-shrink-0"
-              style={{ backgroundColor: `${course.color}18`, color: course.color }}
-            >
-              {course.icon}
-            </span>
-            {!collapsed && <span className="text-xs truncate">{course.name}</span>}
-          </button>
-        ))}
+            {visibleCourses.map((course) => (
+              <button
+                key={course.id}
+                onClick={() => {
+                  onSelectCourse(course.id);
+                  onSelectView('course');
+                }}
+                onMouseEnter={() => onPrefetchView?.('course')}
+                onFocus={() => onPrefetchView?.('course')}
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl mb-0.5 transition text-start ${
+                  activeCourseId === course.id && activeView === 'course'
+                    ? 'bg-blue-50 text-blue-700 font-medium'
+                    : 'text-gray-600 hover:bg-gray-50'
+                }`}
+                title={course.name}
+              >
+                <span
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-serif font-extrabold flex-shrink-0"
+                  style={{ backgroundColor: `${course.color}18`, color: course.color }}
+                >
+                  {course.icon}
+                </span>
+                {!collapsed && <span className="text-xs truncate">{course.name}</span>}
+              </button>
+            ))}
+          </>
+        )}
       </nav>
 
       {/* User footer */}

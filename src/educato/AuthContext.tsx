@@ -29,7 +29,12 @@ export interface AuthUser {
 
 interface AuthContextType {
   user: AuthUser | null;
-  loginWithDirectory: (username: string, password: string, domain?: string) => Promise<{ success: boolean; error?: string }>;
+  loginWithDirectory: (
+    username: string,
+    password: string,
+    domain?: string,
+    portalMode?: 'student' | 'teacher' | 'assistant'
+  ) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   isLoading: boolean;
 }
@@ -54,7 +59,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsLoading(false);
   }, []);
 
-  const loginWithDirectory = async (username: string, password: string, domain = 'Mr.HaithamHusseinig') => {
+  const loginWithDirectory = async (
+    username: string,
+    password: string,
+    domain = 'Mr.HaithamHusseinig',
+    portalMode?: 'student' | 'teacher' | 'assistant'
+  ) => {
     const cleanDomain = domain.trim() || DOMAINS[0];
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
@@ -64,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           domain: cleanDomain,
           username: username.trim(),
           password: password.trim(),
+          ...(portalMode ? { portalMode } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));

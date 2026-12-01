@@ -22,6 +22,8 @@ const loadTeacherStudentsReportsPage = () => import('../components/TeacherStuden
 const loadTeacherAssistantsTrackerPage = () => import('../components/TeacherAssistantsTrackerPage');
 const loadTeacherRevisionsPage = () => import('../components/TeacherRevisionsPage');
 const loadTeacherPastPapersPage = () => import('../components/TeacherPastPapersPage');
+const loadAssistantHomeworkGradingPage = () =>
+  import('../components/AssistantHomeworkGradingPage');
 
 const CoursePage = lazy(() =>
   loadCoursePage().then((m) => ({ default: m.CoursePage }))
@@ -53,6 +55,11 @@ const TeacherRevisionsPage = lazy(() =>
 const TeacherPastPapersPage = lazy(() =>
   loadTeacherPastPapersPage().then((m) => ({ default: m.TeacherPastPapersPage }))
 );
+const AssistantHomeworkGradingPage = lazy(() =>
+  loadAssistantHomeworkGradingPage().then((m) => ({
+    default: m.AssistantHomeworkGradingPage,
+  }))
+);
 
 function prefetchViewChunk(view: string) {
   if (view === 'course') void loadCoursePage();
@@ -66,6 +73,7 @@ function prefetchViewChunk(view: string) {
   else if (view === 'assistants-tracker') void loadTeacherAssistantsTrackerPage();
   else if (view === 'revisions') void loadTeacherRevisionsPage();
   else if (view === 'past-papers') void loadTeacherPastPapersPage();
+  else if (view === 'pending-homework') void loadAssistantHomeworkGradingPage();
 }
 
 export function Layout() {
@@ -89,6 +97,7 @@ export function Layout() {
     user?.role === 'student' || user?.role === 'parent'
   );
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
+  const [pendingHomeworkCount, setPendingHomeworkCount] = useState(0);
   const [showNotificationsMenu, setShowNotificationsMenu] = useState(false);
   const [focusSubmissionId, setFocusSubmissionId] = useState<string | null>(null);
   const [activeLessonTopic, setActiveLessonTopic] = useState<string>('');
@@ -96,6 +105,8 @@ export function Layout() {
   const [selectedChildId, setSelectedChildId] = useState<number | undefined>(undefined);
 
   const isTeacher = user?.role === 'teacher';
+  const isAssistant = Boolean(user?.isAssistant);
+  const isLeadTeacher = isTeacher && !isAssistant;
   const isParent = user?.role === 'parent';
   const parentChildIds = isParent
     ? Array.from(
@@ -147,10 +158,10 @@ export function Layout() {
   }, [user, targetStudentId]);
 
   useEffect(() => {
-    setActiveView('dashboard');
+    setActiveView(user?.isAssistant ? 'pending-homework' : 'dashboard');
     setActiveCourseId(null);
     refreshEnrollment();
-  }, [refreshEnrollment]);
+  }, [refreshEnrollment, user?.isAssistant]);
 
   const loadNotifications = useCallback(async () => {
     if (!user) return;
@@ -165,10 +176,21 @@ export function Layout() {
         const data = await res.json();
         setNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
       }
+      if (isTeacher) {
+        const subRes = await fetch(apiUrl('/api/submissions?limit=1'), {
+          headers: educatorAuthHeaders(),
+        });
+        if (subRes.ok) {
+          const subData = await subRes.json();
+          if (typeof subData?.pendingCount === 'number') {
+            setPendingHomeworkCount(subData.pendingCount);
+          }
+        }
+      }
     } catch {
       // ignore transient errors
     }
-  }, [user, enrollment?.courseId, targetStudentId]);
+  }, [user, enrollment?.courseId, targetStudentId, isTeacher]);
 
   useEffect(() => {
     loadNotifications();
@@ -216,6 +238,11 @@ export function Layout() {
   const activeCourse = visibleCourses.find((c) => c.id === activeCourseId) || null;
 
   const handleSelectView = (view: string) => {
+    if (isAssistant) {
+      setActiveView('pending-homework');
+      setMobileMenuOpen(false);
+      return;
+    }
     if (!isTeacher) {
       if (
         view === 'modelkey' ||
@@ -228,7 +255,8 @@ export function Layout() {
         view === 'students-reports' ||
         view === 'assistants-tracker' ||
         view === 'revisions' ||
-        view === 'past-papers'
+        view === 'past-papers' ||
+        view === 'pending-homework'
       ) {
         return;
       }
@@ -263,6 +291,7 @@ export function Layout() {
         visibleCourses={visibleCourses}
         isApprovedStudent={isApprovedStudent}
         unreadNotificationCount={unreadCount}
+        pendingHomeworkCount={pendingHomeworkCount}
         onSelectCourse={(cid) => {
           setActiveCourseId(cid);
           setMobileMenuOpen(false);
@@ -440,85 +469,102 @@ export function Layout() {
               </div>
             }
           >
-            {activeView === 'dashboard' && (
-              <DashboardPage
-                enrollment={enrollment}
-                enrollmentLoading={enrollmentLoading}
-                visibleCourses={visibleCourses}
-                notifications={notifications}
-                onMarkNotificationRead={handleMarkNotificationRead}
-                onRefreshEnrollment={refreshEnrollment}
-                onSelectCourse={setActiveCourseId}
-                onSelectView={handleSelectView}
-                onHoverTopicChange={setActiveLessonTopic}
-              />
-            )}
-            {activeView === 'course' && activeCourse && (
-              <CoursePage
-                course={activeCourse}
-                onActiveTopicChange={setActiveLessonTopic}
-              />
-            )}
-            {activeView === 'progress' && (
-              <ProgressPage
-                visibleCourses={visibleCourses}
-                enrollment={enrollment}
-                activeStudentId={targetStudentId ?? undefined}
-                activeStudentName={activeChildName}
-              />
-            )}
-            {activeView === 'homework-studio' && (isTeacher || isApprovedStudent || isParent) && (
-              <StudentHomeworkPortal
-                courseId={activeCourse?.id || enrollment?.courseId}
-                courseTitle={activeCourse?.name || enrollment?.courseTitle}
-                courseCode={activeCourse?.code}
-                defaultStudentName={
-                  isParent
-                    ? activeChildName
-                    : user?.role === 'student'
-                    ? user.fullName
-                    : undefined
-                }
-                userRole={user?.role}
-                studentId={targetStudentId ?? user?.id}
-                studentUsername={user?.username}
-                viewerUserId={user?.id}
-                focusSubmissionId={focusSubmissionId}
-                onClearFocusSubmission={() => setFocusSubmissionId(null)}
-                onNotificationsUpdated={loadNotifications}
-              />
-            )}
-            {activeView === 'admin-console' && isTeacher && hasEducatorSession() && (
-              <StudentManagementView
-                onLockConsole={() => {
-                  clearEducatorSession();
-                  setActiveView('dashboard');
+            {isAssistant ? (
+              <AssistantHomeworkGradingPage
+                onQueueChanged={() => {
+                  void loadNotifications();
                 }}
               />
+            ) : (
+              <>
+                {activeView === 'dashboard' && (
+                  <DashboardPage
+                    enrollment={enrollment}
+                    enrollmentLoading={enrollmentLoading}
+                    visibleCourses={visibleCourses}
+                    notifications={notifications}
+                    onMarkNotificationRead={handleMarkNotificationRead}
+                    onRefreshEnrollment={refreshEnrollment}
+                    onSelectCourse={setActiveCourseId}
+                    onSelectView={handleSelectView}
+                    onHoverTopicChange={setActiveLessonTopic}
+                  />
+                )}
+                {activeView === 'course' && activeCourse && (
+                  <CoursePage
+                    course={activeCourse}
+                    onActiveTopicChange={setActiveLessonTopic}
+                  />
+                )}
+                {activeView === 'progress' && (
+                  <ProgressPage
+                    visibleCourses={visibleCourses}
+                    enrollment={enrollment}
+                    activeStudentId={targetStudentId ?? undefined}
+                    activeStudentName={activeChildName}
+                  />
+                )}
+                {activeView === 'homework-studio' && (isLeadTeacher || isApprovedStudent || isParent) && (
+                  <StudentHomeworkPortal
+                    courseId={activeCourse?.id || enrollment?.courseId}
+                    courseTitle={activeCourse?.name || enrollment?.courseTitle}
+                    courseCode={activeCourse?.code}
+                    defaultStudentName={
+                      isParent
+                        ? activeChildName
+                        : user?.role === 'student'
+                        ? user.fullName
+                        : undefined
+                    }
+                    userRole={user?.role}
+                    studentId={targetStudentId ?? user?.id}
+                    studentUsername={user?.username}
+                    viewerUserId={user?.id}
+                    focusSubmissionId={focusSubmissionId}
+                    onClearFocusSubmission={() => setFocusSubmissionId(null)}
+                    onNotificationsUpdated={loadNotifications}
+                  />
+                )}
+                {activeView === 'admin-console' && isLeadTeacher && hasEducatorSession() && (
+                  <StudentManagementView
+                    onLockConsole={() => {
+                      clearEducatorSession();
+                      setActiveView('dashboard');
+                    }}
+                  />
+                )}
+                {(activeView === 'lessons-new' || activeView === 'lessons-edit') && isLeadTeacher && (
+                  <TeacherLessonsPage
+                    mode={activeView === 'lessons-new' ? 'new' : 'edit'}
+                    onSwitchMode={(nextMode) =>
+                      handleSelectView(nextMode === 'new' ? 'lessons-new' : 'lessons-edit')
+                    }
+                  />
+                )}
+                {(activeView === 'monthly-exams-new' || activeView === 'monthly-exams-edit') &&
+                  isLeadTeacher && (
+                    <TeacherMonthlyExamsPage
+                      mode={activeView === 'monthly-exams-new' ? 'new' : 'edit'}
+                      onSwitchMode={(nextMode) =>
+                        handleSelectView(
+                          nextMode === 'new' ? 'monthly-exams-new' : 'monthly-exams-edit'
+                        )
+                      }
+                    />
+                  )}
+                {activeView === 'students-reports' && isLeadTeacher && <TeacherStudentsReportsPage />}
+                {activeView === 'assistants-tracker' && isLeadTeacher && <TeacherAssistantsTrackerPage />}
+                {activeView === 'revisions' && isLeadTeacher && <TeacherRevisionsPage />}
+                {activeView === 'past-papers' && isLeadTeacher && <TeacherPastPapersPage />}
+                {activeView === 'pending-homework' && isLeadTeacher && (
+                  <AssistantHomeworkGradingPage
+                    onQueueChanged={() => {
+                      void loadNotifications();
+                    }}
+                  />
+                )}
+              </>
             )}
-            {(activeView === 'lessons-new' || activeView === 'lessons-edit') && isTeacher && (
-              <TeacherLessonsPage
-                mode={activeView === 'lessons-new' ? 'new' : 'edit'}
-                onSwitchMode={(nextMode) =>
-                  handleSelectView(nextMode === 'new' ? 'lessons-new' : 'lessons-edit')
-                }
-              />
-            )}
-            {(activeView === 'monthly-exams-new' || activeView === 'monthly-exams-edit') &&
-              isTeacher && (
-                <TeacherMonthlyExamsPage
-                  mode={activeView === 'monthly-exams-new' ? 'new' : 'edit'}
-                  onSwitchMode={(nextMode) =>
-                    handleSelectView(
-                      nextMode === 'new' ? 'monthly-exams-new' : 'monthly-exams-edit'
-                    )
-                  }
-                />
-              )}
-            {activeView === 'students-reports' && isTeacher && <TeacherStudentsReportsPage />}
-            {activeView === 'assistants-tracker' && isTeacher && <TeacherAssistantsTrackerPage />}
-            {activeView === 'revisions' && isTeacher && <TeacherRevisionsPage />}
-            {activeView === 'past-papers' && isTeacher && <TeacherPastPapersPage />}
           </Suspense>
         </div>
 

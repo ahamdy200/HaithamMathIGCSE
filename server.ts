@@ -19,7 +19,9 @@ import {
   computeGradeForSystem,
   recalculateReportTotals,
   normalizeGradingSystem,
+  roundMarksHalf,
 } from './src/utils/gradingRules';
+import { notifyStudentHomeworkGraded } from './server/notifyStudentHomeworkGraded';
 
 dotenv.config();
 
@@ -296,8 +298,8 @@ app.post('/api/solver/evaluate', async (req: Request, res: Response) => {
     // Mathematical evaluation supporting ^, *, /, +, -, (, ) without Function/eval
     const sanitized = expr
       .replace(/x/gi, '*')
-      .replace(/÷/g, '/')
-      .replace(/–|—/g, '-')
+      .replace(/Ã·/g, '/')
+      .replace(/â€“|â€”/g, '-')
       .replace(/\^/g, '**');
 
     if (sanitized.length > 200 || !/^[0-9+\-*/().\s*]+$/.test(sanitized)) {
@@ -318,7 +320,7 @@ app.post('/api/solver/evaluate', async (req: Request, res: Response) => {
     if (expr.includes('^') || expr.includes('**')) {
       steps.push(`3. Indices (I): Evaluated powers / roots`);
     }
-    if (expr.includes('*') || expr.includes('/') || expr.includes('÷') || expr.includes('x')) {
+    if (expr.includes('*') || expr.includes('/') || expr.includes('Ã·') || expr.includes('x')) {
       steps.push(`4. Division & Multiplication (DM): Computed from left to right`);
     }
     if (expr.includes('+') || expr.includes('-')) {
@@ -417,8 +419,8 @@ async function generateWithRetry(
 
 // Model Answer Key Knowledge for Lesson 1: Order of Operations (BIDMAS)
 const IGCSE_BIDMAS_MODEL_KEY = `
-CHAPTER 1: NUMBERS — LESSON 1: ORDER OF OPERATIONS (BIDMAS)
-Teacher Resource: Mr. Haitham Hussien — Subject: IGCSE / Lower Secondary Mathematics
+CHAPTER 1: NUMBERS â€” LESSON 1: ORDER OF OPERATIONS (BIDMAS)
+Teacher Resource: Mr. Haitham Hussien â€” Subject: IGCSE / Lower Secondary Mathematics
 
 Fundamental Rule: BIDMAS / BODMAS Priority Order:
 1. Brackets / Parentheses ( )
@@ -542,7 +544,7 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
         return extracted.trim();
       }
       if (extracted && extracted.trim().length > 25) {
-        console.log(`[PDF Extractor] Sparse text (${meaningfulBody.length} body chars across ${detectedPdfPages || '?'} pages) — running Vision OCR for embedded question/solution images...`);
+        console.log(`[PDF Extractor] Sparse text (${meaningfulBody.length} body chars across ${detectedPdfPages || '?'} pages) â€” running Vision OCR for embedded question/solution images...`);
       }
     } catch (pdfErr: any) {
       console.warn('PDFParse extraction notice:', pdfErr?.message);
@@ -650,7 +652,7 @@ function parseModelKeyQuestions(rawModelKeyText: string): ParsedModelQuestion[] 
     const line = rawLine.trim().replace(/^#{1,4}\s+/, '').replace(/\*\*/g, '').trim();
     if (!line) continue;
 
-    const secMatch = line.match(/^SECTION\s+([A-Z0-9]+)\s*[:\-–]?\s*(.*)$/i);
+    const secMatch = line.match(/^SECTION\s+([A-Z0-9]+)\s*[:\-â€“]?\s*(.*)$/i);
     if (secMatch) {
       currentSection = `Section ${secMatch[1].toUpperCase()}${secMatch[2] ? ': ' + secMatch[2].replace(/\(Questions.*$/i, '').trim() : ''}`;
       continue;
@@ -808,7 +810,7 @@ function parseModelKeyQuestions(rawModelKeyText: string): ParsedModelQuestion[] 
         finalAnswer = explicitAnsMatches[explicitAnsMatches.length - 1][1].trim();
       } else {
         // Check last [A1] line
-        const a1Matches = Array.from(fullBlockText.matchAll(/([^\n=⇒]+?)\s*\[A\d+\]/gi));
+        const a1Matches = Array.from(fullBlockText.matchAll(/([^\n=â‡’]+?)\s*\[A\d+\]/gi));
         if (a1Matches.length > 0) {
           finalAnswer = a1Matches[a1Matches.length - 1][1].trim();
         } else if (solutionLines.length > 0) {
@@ -982,15 +984,15 @@ function canonicalizeMath(input: string): string {
   let s = String(input)
     .replace(/\[(?:M\d+|A\d+|B\d+)(?:\s*,\s*(?:M\d+|A\d+|B\d+))*\]/gi, '')
     .replace(/^(?:Final\s+Answer|Model\s+Answer|Answer|Ans|Solution)\s*[:\-]?\s*/gi, '')
-    .replace(/−|–|—/g, '-')
-    .replace(/×|⋅|·/g, '*')
-    .replace(/÷/g, '/')
-    .replace(/²/g, '^2')
-    .replace(/³/g, '^3')
-    .replace(/⁴/g, '^4')
-    .replace(/≤/g, '<=')
-    .replace(/≥/g, '>=')
-    .replace(/=⇒|⇒|==>|=>|->|→/g, '=')
+    .replace(/âˆ’|â€“|â€”/g, '-')
+    .replace(/Ã—|â‹…|Â·/g, '*')
+    .replace(/Ã·/g, '/')
+    .replace(/Â²/g, '^2')
+    .replace(/Â³/g, '^3')
+    .replace(/â´/g, '^4')
+    .replace(/â‰¤/g, '<=')
+    .replace(/â‰¥/g, '>=')
+    .replace(/=â‡’|â‡’|==>|=>|->|â†’/g, '=')
     // Normalize pdf-parse flattened powers: e.g. x2 -> x^2, ab2 -> ab^2, (x-3)2 -> (x-3)^2
     .replace(/([a-zA-Z\)])([2-9])\b/g, '$1^$2')
     .replace(/\s+/g, '')
@@ -1022,8 +1024,8 @@ function evaluateAlgebraicAtPoint(rawExpr: string, vars: Record<string, number>)
     // Reject inequalities or multi-solution strings from single-value evaluation
     if (/[<>]|or|and|,/.test(expr)) return null;
 
-    // Handle sqrt / √ / r(...) from pdf-parse
-    expr = expr.replace(/√\(?([0-9a-z+\-*/^]+)\)?/g, 'Math.sqrt($1)');
+    // Handle sqrt / âˆš / r(...) from pdf-parse
+    expr = expr.replace(/âˆš\(?([0-9a-z+\-*/^]+)\)?/g, 'Math.sqrt($1)');
     expr = expr.replace(/sqrt\(([^)]+)\)/g, 'Math.sqrt($1)');
 
     // Separate adjacent multi-letter variables like "ab" -> "a*b", "xy" -> "x*y"
@@ -1242,7 +1244,7 @@ function evaluateStudentQuestion(modelQ: ParsedModelQuestion, studentRaw: string
       markSchemeRef: modelQ.markSchemeRef,
       status: 'correct' as const,
       statusLabel: 'CORRECT' as const,
-      studentWorkingFound: cleanStudent.replace(/\s*\|\s*/g, ' → '),
+      studentWorkingFound: cleanStudent.replace(/\s*\|\s*/g, ' â†’ '),
       modelSolution: modelQ.modelSolution,
       errorAnalysis: `Correct solution (${modelQ.finalAnswer}). Full marks [${modelQ.maxMarks}/${modelQ.maxMarks}] awarded.`,
       teacherFeedback: `Excellent work on ${modelQ.displayLabel}! All method [M1] and accuracy [A1] requirements satisfied.`,
@@ -1258,7 +1260,7 @@ function evaluateStudentQuestion(modelQ: ParsedModelQuestion, studentRaw: string
     const colonIdx = stepStr.indexOf(':');
     const mathPart = colonIdx >= 0 ? stepStr.slice(colonIdx + 1) : stepStr;
     const eqParts = mathPart
-      .split(/=⇒|⇒|==>|=>|->|→/)
+      .split(/=â‡’|â‡’|==>|=>|->|â†’/)
       .map((p) => canonicalizeMath(p))
       .filter((p) => p.length >= 3);
 
@@ -1285,7 +1287,7 @@ function evaluateStudentQuestion(modelQ: ParsedModelQuestion, studentRaw: string
       markSchemeRef: modelQ.markSchemeRef,
       status: 'incorrect' as const,
       statusLabel: `PARTIAL (${partialMarks}/${modelQ.maxMarks})` as any,
-      studentWorkingFound: cleanStudent.replace(/\s*\|\s*/g, ' → '),
+      studentWorkingFound: cleanStudent.replace(/\s*\|\s*/g, ' â†’ '),
       modelSolution: modelQ.modelSolution,
       errorAnalysis: `Awarded ${partialMarks}/${modelQ.maxMarks} method mark(s) [M1] for correct intermediate step, but final accuracy mark [A1] lost (expected ${modelQ.finalAnswer}).`,
       teacherFeedback: `Good method shown [M1] on ${modelQ.displayLabel}, but check your final simplification step. Correct final answer is ${modelQ.finalAnswer}.`,
@@ -1303,7 +1305,7 @@ function evaluateStudentQuestion(modelQ: ParsedModelQuestion, studentRaw: string
     markSchemeRef: modelQ.markSchemeRef,
     status: 'incorrect' as const,
     statusLabel: 'INCORRECT' as const,
-    studentWorkingFound: cleanStudent.replace(/\s*\|\s*/g, ' → '),
+    studentWorkingFound: cleanStudent.replace(/\s*\|\s*/g, ' â†’ '),
     modelSolution: modelQ.modelSolution,
     errorAnalysis: `Incorrect answer or algebraic step (student wrote "${studentFinalCandidate}"; expected "${modelQ.finalAnswer}").`,
     teacherFeedback: `Review the step-by-step model solution for ${modelQ.displayLabel}: ${modelQ.modelSolution}`,
@@ -1363,7 +1365,7 @@ function gradeWithFiveRepoEnginePool(
   const generalFeedback =
     attemptedCount === 0
       ? `No student answers were detected across the ${totalQuestions} questions in "${assignmentTitle}" (0 / ${totalMarks} marks). Please ensure the student response PDF or text contains numbered solutions matching Questions 1 to ${totalQuestions}.`
-      : `${safeName} completed ${attemptedCount} of ${totalQuestions} questions on "${assignmentTitle}", achieving ${earnedMarks} / ${totalMarks} marks (${percentage}% — Grade ${grade}). ${correctCount} question(s) were answered with full accuracy [A1]${partialCount > 0 ? `, ${partialCount} question(s) earned partial method credit [M1]` : ''}${unattemptedCount > 0 ? `, and ${unattemptedCount} question(s) were left unattempted` : ''}.`;
+      : `${safeName} completed ${attemptedCount} of ${totalQuestions} questions on "${assignmentTitle}", achieving ${earnedMarks} / ${totalMarks} marks (${percentage}% â€” Grade ${grade}). ${correctCount} question(s) were answered with full accuracy [A1]${partialCount > 0 ? `, ${partialCount} question(s) earned partial method credit [M1]` : ''}${unattemptedCount > 0 ? `, and ${unattemptedCount} question(s) were left unattempted` : ''}.`;
 
   const incorrectQuestionsList = gradedQuestions
     .filter((q) => q.status !== 'correct')
@@ -1393,7 +1395,7 @@ function gradeWithFiveRepoEnginePool(
   ];
 
   return {
-    headerTitle: 'IGCSE MATHEMATICS — HOMEWORK EVALUATION REPORT',
+    headerTitle: 'IGCSE MATHEMATICS â€” HOMEWORK EVALUATION REPORT',
     reportTitle: 'Student Homework Correction & Report',
     studentName: safeName,
     subject: 'IGCSE Mathematics',
@@ -1841,7 +1843,7 @@ async function runHomeworkCorrectionDraft(params: {
         return onServerless ? Math.max(12000, 55000 - elapsed) : 180000;
       };
 
-      // Pass 1 (Separate OCR pass) only for 'max' Detailed Handwriting Pass — 'deep' runs 1-pass high-res Vision directly (2x faster & halves quota usage)
+      // Pass 1 (Separate OCR pass) only for 'max' Detailed Handwriting Pass â€” 'deep' runs 1-pass high-res Vision directly (2x faster & halves quota usage)
       let pass1TranscriptionSummary = '';
       let twoPassOcrUsed = false;
       const expectedRefs = baseReport.questions
@@ -1857,9 +1859,9 @@ EXPECTED QUESTIONS INDEX (to help map handwritten labels like "1", "Q2(a)", etc.
 ${expectedRefs}
 
 TRANSCRIPTION RULES:
-1. TOTAL ATTACHED PAGES: ${pageCount} (Page 1 through Page ${pageCount}). Scan EVERY SINGLE attached page top-to-bottom from Page 1 to Page ${pageCount} — NEVER stop early or skip pages 6..${pageCount}. Watch carefully for small exponents (e.g. x^2 vs x*2), negative signs (- vs +), division/fraction bars, brackets, radicals, decimals vs commas, and crossed-out rough work (note crossed-out vs kept answer).
+1. TOTAL ATTACHED PAGES: ${pageCount} (Page 1 through Page ${pageCount}). Scan EVERY SINGLE attached page top-to-bottom from Page 1 to Page ${pageCount} â€” NEVER stop early or skip pages 6..${pageCount}. Watch carefully for small exponents (e.g. x^2 vs x*2), negative signs (- vs +), division/fraction bars, brackets, radicals, decimals vs commas, and crossed-out rough work (note crossed-out vs kept answer).
 2. Read geometric diagrams, number lines, tables, coordinate graphs, and circled multiple-choice answers if present.
-3. Transcribe the student's EXACT math line by line (even if their arithmetic is wrong — never "fix" their mistake!).
+3. Transcribe the student's EXACT math line by line (even if their arithmetic is wrong â€” never "fix" their mistake!).
 
 Return ONLY valid JSON:
 {
@@ -1912,7 +1914,7 @@ Return ONLY valid JSON:
       const fullMarkSchemeExcerpt = effectiveModelKey.trim().slice(0, 18000);
       const groundedSourcesBlock =
         courseReferenceContext && String(courseReferenceContext).trim()
-          ? `\nMR. HAITHAM'S UPLOADED COURSE REFERENCE SOURCES (EXPLAIN NOTES & PRINTED WORKSHEET — match these exact methods, notation, and printed question wording):\n${String(courseReferenceContext).trim().slice(0, 10000)}\n`
+          ? `\nMR. HAITHAM'S UPLOADED COURSE REFERENCE SOURCES (EXPLAIN NOTES & PRINTED WORKSHEET â€” match these exact methods, notation, and printed question wording):\n${String(courseReferenceContext).trim().slice(0, 10000)}\n`
           : '';
       const calibrationBlock =
         rubricCalibrationNotes && String(rubricCalibrationNotes).trim()
@@ -1921,7 +1923,7 @@ Return ONLY valid JSON:
 
       const gradingRubricLabel =
         gradingSystem === 'ib'
-          ? 'IB Criteria A (Knowing & Understanding), B (Patterns), C (Communicating), D (Applying Mathematics) — Band 1 to 7'
+          ? 'IB Criteria A (Knowing & Understanding), B (Patterns), C (Communicating), D (Applying Mathematics) â€” Band 1 to 7'
           : gradingSystem === 'marks'
           ? 'Direct Raw Marks & Percentage per step'
           : 'Pearson Edexcel / Cambridge IGCSE [M1] Method & [A1] Accuracy mark scheme';
@@ -2008,12 +2010,12 @@ ${compactModelQuestions}
 
 ${pass1TranscriptionSummary ? `PASS-1 VERBATIM HANDWRITING TRANSCRIPTION (cross-check directly against the attached images):\n${pass1TranscriptionSummary}\n` : ''}
 ${effectiveSubmissionText ? `ADDITIONAL SUBMITTED TEXT:\n${effectiveSubmissionText}\n` : ''}
-${hasVisualMedia ? `INSTRUCTIONS FOR ATTACHED IMAGES/PAGES: TOTAL PAGES ATTACHED = ${pageCount} (Pages 1 through ${pageCount}). Inspect ALL ${pageCount} attached pages in sequence before assigning any mark or declaring a question blank — never stop before Page ${pageCount}. Never invent working you cannot actually see on a page.` : ''}
+${hasVisualMedia ? `INSTRUCTIONS FOR ATTACHED IMAGES/PAGES: TOTAL PAGES ATTACHED = ${pageCount} (Pages 1 through ${pageCount}). Inspect ALL ${pageCount} attached pages in sequence before assigning any mark or declaring a question blank â€” never stop before Page ${pageCount}. Never invent working you cannot actually see on a page.` : ''}
 
 STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
 1. Return an entry for EVERY question listed in TARGET QUESTIONS above. NEVER skip any question.
 2. PHASE 1 (Student Answer Extraction): Transcribe EXACTLY what the student wrote in "phase1Extraction" and "studentWorkingFound". If blank, state "Not attempted / Left blank".
-3. PHASE 2 (Error Identification): In "phase2ErrorAnalysis" and "errorAnalysis", write warm, clear notes as Mr. Haitham speaking directly to the student in natural IGCSE English (e.g., "Spot on — full marks here." or "You set up the equation well, just watch the sign when expanding the bracket."). Explain what went right or wrong clearly; never use robotic phrasing or raw LaTeX dollar-sign delimiters ($...$) in prose. Follow Mr. Haitham's methods from the course sources above.
+3. PHASE 2 (Error Identification): In "phase2ErrorAnalysis" and "errorAnalysis", write warm, clear notes as Mr. Haitham speaking directly to the student in natural IGCSE English (e.g., "Spot on â€” full marks here." or "You set up the equation well, just watch the sign when expanding the bracket."). Explain what went right or wrong clearly; never use robotic phrasing or raw LaTeX dollar-sign delimiters ($...$) in prose. Follow Mr. Haitham's methods from the course sources above.
 4. PHASE 3 (Solution Resolution): In "phase3Solution", write the COMPLETE step-by-step worked mathematical solution and exact final answer from start to finish in clean plain notation (e.g., x = 4, 3^2 + 4^2 = 25). Never write placeholders like "Check the textbook" or "...".
 5. Award full marks for mathematically equivalent forms (e.g. -2.5 = -5/2) and partial method marks [M1] when valid intermediate steps are shown.`;
 
@@ -2243,6 +2245,7 @@ interface HomeworkSubmissionRecord {
   courseId: string;
   courseTitle: string;
   assignmentId?: string | null;
+  lessonId?: string | null;
   dueDate?: string | null;
   assignment: string;
   assignmentKind?: 'homework' | 'quiz' | 'essay';
@@ -2258,9 +2261,14 @@ interface HomeworkSubmissionRecord {
   submittedAt: string;
   publishedAt?: string;
   reviewedBy?: string;
+  gradedByUsername?: string;
+  gradedByName?: string;
+  gradedByAssistant?: boolean;
   teacherNote?: string;
   draftStatus?: 'queued' | 'generating' | 'ready' | 'failed';
   draftError?: string | null;
+  draftSavedAt?: string;
+  draftSavedBy?: string;
   draftReport?: any | null;
   publishedReport?: any | null;
   emailDelivery?: {
@@ -2521,8 +2529,8 @@ function createDefaultSubFolders(): CourseSubFolderRecord[] {
 
 function createDefaultMajorFolders(): CourseMajorFolderRecord[] {
   const defaultNames = [
-    'Major Folder 1 — Explain Notes & Study Guides',
-    'Major Folder 2 — Homework (HW) & Worksheets',
+    'Major Folder 1 â€” Explain Notes & Study Guides',
+    'Major Folder 2 â€” Homework (HW) & Worksheets',
     'Major Folder 3',
     'Major Folder 4',
     'Major Folder 5',
@@ -2530,7 +2538,7 @@ function createDefaultMajorFolders(): CourseMajorFolderRecord[] {
     'Major Folder 7',
     'Major Folder 8',
     'Major Folder 9',
-    'Major Folder 10 — Revision & Keys',
+    'Major Folder 10 â€” Revision & Keys',
   ];
   return defaultNames.map((name, idx) => ({
     id: `mf-${idx + 1}`,
@@ -2913,7 +2921,7 @@ function appendTeacherSubmissionNotification(state: PortalState, record: Homewor
     studentId: record.studentId,
     submissionId: record.id,
     title: `${kindLabel}: ${record.studentName}`,
-    message: `${record.courseTitle} · ${record.assignment} (${workDetail})`,
+    message: `${record.courseTitle} Â· ${record.assignment} (${workDetail})`,
     type: 'submission',
     dueDate: record.dueDate || undefined,
     createdAt: record.submittedAt,
@@ -2943,10 +2951,10 @@ function escapeHtml(text: any): string {
 function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): string {
   const sysLabel =
     String(report?.gradingSystem || sub.gradingSystem || 'edexcel').toUpperCase() === 'IB'
-      ? 'IB (Band 1–7)'
+      ? 'IB (Band 1â€“7)'
       : String(report?.gradingSystem || sub.gradingSystem || 'edexcel').toUpperCase() === 'MARKS'
       ? 'Raw Marks (%)'
-      : 'Edexcel (9–1 / A*–U)';
+      : 'Edexcel (9â€“1 / A*â€“U)';
 
   const criterionHtml =
     Array.isArray(report?.criterionBreakdown) && report.criterionBreakdown.length > 0
@@ -2977,7 +2985,7 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
       const mistake = escapeHtml(
         q.phase2ErrorAnalysis || q.errorAnalysis || q.teacherFeedback || (isFull ? 'Correct method and final answer.' : 'See teacher note.')
       ).replace(/\n/g, '<br/>');
-      const solution = escapeHtml(q.phase3Solution || q.modelSolution || '—').replace(/\n/g, '<br/>');
+      const solution = escapeHtml(q.phase3Solution || q.modelSolution || 'â€”').replace(/\n/g, '<br/>');
 
       return `
       <div style="border:1px solid #e5e7eb;border-radius:10px;margin-bottom:12px;overflow:hidden;background:#ffffff;">
@@ -3009,9 +3017,9 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
   return `
   <div style="font-family:Inter,Arial,sans-serif;max-width:740px;margin:0 auto;color:#111827;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;background:#ffffff;">
     <div style="background:#800020;color:#ffffff;padding:22px 24px;">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr.HaithamHusseinig · Official Student Progress Report</div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr.HaithamHusseinig Â· Official Student Progress Report</div>
       <h2 style="margin:6px 0 0;font-size:20px;">${escapeHtml(sub.assignment)}</h2>
-      <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Approved &amp; Released by Mr. Haitham Hussien · ${escapeHtml(sub.courseTitle)}</p>
+      <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Approved &amp; Released by Mr. Haitham Hussien Â· ${escapeHtml(sub.courseTitle)}</p>
     </div>
 
     <div style="padding:20px 24px;">
@@ -3024,7 +3032,7 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
             <div style="font-size:24px;font-weight:900;color:#800020;margin-top:2px;">${report.earnedMarks} / ${report.totalMarks} <span style="font-size:14px;color:#475569;">(${report.percentage}%)</span></div>
           </td>
           <td style="width:50%;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:bold;text-transform:uppercase;color:#475569;">Grading System · ${escapeHtml(sysLabel)}</div>
+            <div style="font-size:11px;font-weight:bold;text-transform:uppercase;color:#475569;">Grading System Â· ${escapeHtml(sysLabel)}</div>
             <div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:4px;">${escapeHtml(report.grade)}</div>
           </td>
         </tr>
@@ -3053,7 +3061,7 @@ async function sendParentReportEmail(
 ): Promise<OutboxEmailRecord> {
   const to = (overrideEmail && overrideEmail.trim()) || resolveParentEmailForStudent(state, sub);
   const from = process.env.RESEND_FROM_EMAIL || 'Mr. Haitham Portal <onboarding@resend.dev>';
-  const subject = `[Mr.HaithamHusseinig Report Approved] ${sub.studentName} — ${sub.assignment} (${report.percentage}%)`;
+  const subject = `[Mr.HaithamHusseinig Report Approved] ${sub.studentName} â€” ${sub.assignment} (${report.percentage}%)`;
   const html = buildParentReportHtml(sub, report);
   const apiKey = process.env.RESEND_API_KEY;
   const hasRealKey = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
@@ -3071,7 +3079,7 @@ async function sendParentReportEmail(
     html,
     provider: hasRealKey ? 'resend' : 'local-preview',
     status: 'logged_locally',
-    note: hasRealKey ? undefined : 'RESEND_API_KEY not configured locally — saved to Local Email Outbox preview.',
+    note: hasRealKey ? undefined : 'RESEND_API_KEY not configured locally â€” saved to Local Email Outbox preview.',
   };
 
   if (hasRealKey) {
@@ -3097,7 +3105,7 @@ async function sendParentReportEmail(
     } catch (err: any) {
       record.provider = 'local-preview';
       record.status = 'logged_locally';
-      record.note = `Resend network error (${err?.message || 'unknown'}) — logged locally`;
+      record.note = `Resend network error (${err?.message || 'unknown'}) â€” logged locally`;
     }
   }
 
@@ -3120,7 +3128,7 @@ async function sendAssignmentEmailViaResend(
   const html = `
   <div style="font-family:Inter,Arial,sans-serif;max-width:680px;margin:0 auto;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;background:#ffffff;color:#111827;">
     <div style="background:#1B365D;color:#ffffff;padding:20px 24px;">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr. Haitham Hussien · New Homework Assigned</div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr. Haitham Hussien Â· New Homework Assigned</div>
       <h2 style="margin:6px 0 0;font-size:20px;">${escapeHtml(assignmentRec.title)}</h2>
       <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Group: ${escapeHtml(assignmentRec.courseTitle)}</p>
     </div>
@@ -3135,7 +3143,7 @@ async function sendAssignmentEmailViaResend(
       ${
         assignmentRec.worksheetPdfName
           ? `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 14px;margin-bottom:14px;color:#166534;">
-              <strong>Downloadable Homework PDF Ready:</strong> ${escapeHtml(assignmentRec.worksheetPdfName)}${assignmentRec.worksheetPdfSize ? ` (${escapeHtml(assignmentRec.worksheetPdfSize)})` : ''} — Open the Homework Portal to download and solve on it.
+              <strong>Downloadable Homework PDF Ready:</strong> ${escapeHtml(assignmentRec.worksheetPdfName)}${assignmentRec.worksheetPdfSize ? ` (${escapeHtml(assignmentRec.worksheetPdfSize)})` : ''} â€” Open the Homework Portal to download and solve on it.
             </div>`
           : ''
       }
@@ -3158,7 +3166,7 @@ async function sendAssignmentEmailViaResend(
     html,
     provider: hasRealKey ? 'resend' : 'local-preview',
     status: 'logged_locally',
-    note: hasRealKey ? undefined : 'RESEND_API_KEY not set — saved to Local Email Outbox preview.',
+    note: hasRealKey ? undefined : 'RESEND_API_KEY not set â€” saved to Local Email Outbox preview.',
   };
 
   if (hasRealKey) {
@@ -3184,7 +3192,7 @@ async function sendAssignmentEmailViaResend(
     } catch (err: any) {
       record.provider = 'local-preview';
       record.status = 'logged_locally';
-      record.note = `Resend error (${err?.message || 'unknown'}) — saved locally`;
+      record.note = `Resend error (${err?.message || 'unknown'}) â€” saved locally`;
     }
   }
 
@@ -3503,6 +3511,19 @@ function requirePortalAuth(req: Request, res: Response, next: () => void) {
   return next();
 }
 
+function requireLeadTeacherAuth(req: Request, res: Response, next: () => void) {
+  return requireEducatorAuth(req, res, () => {
+    const actor = getEducatorActorFromReq(req);
+    if (actor.isAssistant) {
+      return res.status(403).json({
+        success: false,
+        error: 'Lead teacher access required. Assistants only have access to the Pending Homework grading workflow.',
+      });
+    }
+    return next();
+  });
+}
+
 function canAccessStudent(actor: PortalActor, targetStudentId: number): boolean {
   if (actor.role === 'teacher') return true;
   if (actor.role === 'student') return actor.userId === targetStudentId;
@@ -3785,6 +3806,8 @@ app.get('/api/submissions', requirePortalAuth, (req: Request, res: Response) => 
   const state = loadPortalState();
   const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
   const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  const statusFilter = req.query.status ? String(req.query.status).toLowerCase() : null;
+  const lessonFilter = req.query.lesson ? String(req.query.lesson).trim().toLowerCase() : null;
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
   const offset = Math.max(0, Number(req.query.offset) || 0);
 
@@ -3797,8 +3820,24 @@ app.get('/api/submissions', requirePortalAuth, (req: Request, res: Response) => 
     if (courseId) {
       items = items.filter((s) => s.courseId === courseId);
     }
+    if (statusFilter === 'pending' || statusFilter === 'graded') {
+      items = items.filter((s) => s.status === statusFilter);
+    }
+    if (lessonFilter) {
+      items = items.filter(
+        (s) =>
+          String(s.assignment || '').toLowerCase().includes(lessonFilter) ||
+          String(s.lessonId || '').toLowerCase() === lessonFilter
+      );
+    }
     const total = items.length;
-    return res.json({ success: true, total, submissions: items.slice(offset, offset + limit) });
+    const pendingCount = state.submissions.filter((s) => s.status === 'pending').length;
+    return res.json({
+      success: true,
+      total,
+      pendingCount,
+      submissions: items.slice(offset, offset + limit),
+    });
   }
 
   if (actor.role === 'parent') {
@@ -3828,7 +3867,32 @@ app.get('/api/submissions', requirePortalAuth, (req: Request, res: Response) => 
   });
 });
 
-// GET single submission including saved page images (ownership verified)
+function findMatchingLessonForSubmission(state: PortalState, sub: HomeworkSubmissionRecord) {
+  const lessons = state.lessons || [];
+  if (sub.lessonId) {
+    const byId = lessons.find((l: any) => l.id === sub.lessonId);
+    if (byId) return byId;
+  }
+  const assignLower = String(sub.assignment || '').trim().toLowerCase();
+  if (!assignLower) return null;
+  const sameCourse = lessons.filter((l: any) => l.courseId === sub.courseId);
+  const exact = sameCourse.find(
+    (l: any) =>
+      String(l.name || '').trim().toLowerCase() === assignLower ||
+      String(l.homeworkTitle || '').trim().toLowerCase() === assignLower ||
+      String(l.quizTitle || '').trim().toLowerCase() === assignLower
+  );
+  if (exact) return exact;
+  return (
+    sameCourse.find((l: any) => {
+      const ln = String(l.name || '').trim().toLowerCase();
+      const hw = String(l.homeworkTitle || '').trim().toLowerCase();
+      return (ln && assignLower.includes(ln)) || (hw && assignLower.includes(hw));
+    }) || null
+  );
+}
+
+// GET single submission including saved page images & matched lesson model answer (ownership verified)
 app.get('/api/submissions/:id', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
@@ -3844,13 +3908,104 @@ app.get('/api/submissions/:id', requirePortalAuth, (req: Request, res: Response)
   }
   const media = loadSubmissionMedia(sub.id);
   const payload = actor.role === 'teacher' ? sub : sanitizeSubmissionForStudent(sub);
+  const matchedLessonRaw = findMatchingLessonForSubmission(state, sub);
+  const matchedLesson = matchedLessonRaw
+    ? sanitizeLessonForRole(matchedLessonRaw, actor.role === 'teacher')
+    : null;
   return res.json({
     success: true,
     submission: {
       ...payload,
       pageImages: media?.pageImages || [],
       fileBase64: actor.role === 'teacher' ? media?.fileBase64 || null : null,
+      matchedLesson,
     },
+  });
+});
+
+// PUT assistant/educator saves an in-progress question-by-question grading draft without releasing to student
+app.put('/api/submissions/:id/review-draft', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = state.submissions.findIndex((s) => s.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, error: 'Submission not found.' });
+  }
+  const sub = state.submissions[idx];
+  const actor = getEducatorActorFromReq(req);
+  const {
+    report,
+    teacherNote,
+    gradingSystem,
+    manualTotalOverride,
+    overrideEarnedMarks,
+    overrideTotalMarks,
+    lessonId,
+  } = req.body || {};
+
+  const chosenSystem = normalizeGradingSystem(
+    gradingSystem || report?.gradingSystem || sub.gradingSystem
+  );
+  const baseReport = {
+    studentName: sub.studentName,
+    assignmentTitle: sub.assignment,
+    teacherName: actor.fullName,
+    subject: sub.courseTitle || 'IGCSE Mathematics',
+    submissionDate: sub.submittedAt,
+    generalFeedback: String(report?.generalFeedback || ''),
+    questions: Array.isArray(report?.questions) ? report.questions : [],
+    ...(report || {}),
+  };
+
+  let recalculated: any = recalculateReportTotals(baseReport, chosenSystem);
+  if (manualTotalOverride) {
+    const safeTotal = Math.max(
+      1,
+      roundMarksHalf(Number(overrideTotalMarks ?? recalculated.totalMarks) || 1)
+    );
+    const safeEarned = Math.max(
+      0,
+      Math.min(safeTotal, roundMarksHalf(Number(overrideEarnedMarks ?? recalculated.earnedMarks) || 0))
+    );
+    const pct = Math.max(0, Math.min(100, Math.round((safeEarned / safeTotal) * 100)));
+    const computed = computeGradeForSystem(pct, safeEarned, safeTotal, chosenSystem);
+    recalculated = {
+      ...recalculated,
+      manualTotalOverride: true,
+      totalMarks: safeTotal,
+      earnedMarks: safeEarned,
+      percentage: pct,
+      grade: computed.grade,
+      performanceLevel: computed.performanceLevel,
+    };
+  } else {
+    recalculated = { ...recalculated, manualTotalOverride: false };
+  }
+
+  state.submissions[idx] = {
+    ...sub,
+    lessonId: lessonId !== undefined ? (lessonId ? String(lessonId) : null) : sub.lessonId,
+    gradingSystem: chosenSystem,
+    teacherNote: teacherNote !== undefined ? String(teacherNote) : sub.teacherNote,
+    draftStatus: 'ready',
+    draftError: null,
+    draftSavedAt: new Date().toISOString(),
+    draftSavedBy: actor.fullName,
+    draftReport: recalculated,
+  };
+  recordAssistantActivity(
+    state,
+    req,
+    'Saved Grading Draft',
+    `${sub.studentName} â€” ${sub.assignment}`,
+    `${recalculated.earnedMarks}/${recalculated.totalMarks} (${recalculated.percentage}%)`,
+    sub.courseId
+  );
+  savePortalState(state);
+
+  return res.json({
+    success: true,
+    submission: state.submissions[idx],
+    report: recalculated,
   });
 });
 
@@ -3989,7 +4144,7 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
   }
 });
 
-// POST educator approves, finalizes, publishes report to Student & Parent Portals, and triggers Resend Email Gateway
+// POST educator/assistant approves, finalizes, publishes graded homework to Student & Parent Portals, and triggers Resend Email Hook
 app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = state.submissions.findIndex((s) => s.id === req.params.id);
@@ -3997,7 +4152,17 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     return res.status(404).json({ success: false, error: 'Submission not found.' });
   }
   const sub = state.submissions[idx];
-  const { report, teacherNote, gradingSystem, parentEmail } = req.body || {};
+  const actor = getEducatorActorFromReq(req);
+  const {
+    report,
+    teacherNote,
+    gradingSystem,
+    parentEmail,
+    manualTotalOverride,
+    overrideEarnedMarks,
+    overrideTotalMarks,
+    lessonId,
+  } = req.body || {};
   const sourceReport = report || sub.publishedReport || sub.draftReport;
   if (!sourceReport) {
     return res.status(400).json({ success: false, error: 'No graded report to publish.' });
@@ -4006,18 +4171,44 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
   const chosenSystem = normalizeGradingSystem(
     gradingSystem || sourceReport.gradingSystem || sub.gradingSystem
   );
-  const recalculated = recalculateReportTotals(sourceReport, chosenSystem);
+  let recalculated: any = recalculateReportTotals(sourceReport, chosenSystem);
+  const useManualOverride = Boolean(manualTotalOverride ?? sourceReport.manualTotalOverride);
+  if (useManualOverride) {
+    const safeTotal = Math.max(
+      1,
+      roundMarksHalf(Number(overrideTotalMarks ?? sourceReport.totalMarks ?? recalculated.totalMarks) || 1)
+    );
+    const safeEarned = Math.max(
+      0,
+      Math.min(
+        safeTotal,
+        roundMarksHalf(Number(overrideEarnedMarks ?? sourceReport.earnedMarks ?? recalculated.earnedMarks) || 0)
+      )
+    );
+    const pct = Math.max(0, Math.min(100, Math.round((safeEarned / safeTotal) * 100)));
+    const computed = computeGradeForSystem(pct, safeEarned, safeTotal, chosenSystem);
+    recalculated = {
+      ...recalculated,
+      manualTotalOverride: true,
+      totalMarks: safeTotal,
+      earnedMarks: safeEarned,
+      percentage: pct,
+      grade: computed.grade,
+      performanceLevel: computed.performanceLevel,
+    };
+  } else {
+    recalculated = { ...recalculated, manualTotalOverride: false };
+  }
+
   const normalizedQuestions = recalculated.questions || [];
-  const totalMarks = recalculated.totalMarks || 1;
-  const earnedMarks = recalculated.earnedMarks || 0;
-  const percentage = recalculated.percentage || 0;
+  const publishedAt = new Date().toISOString();
 
   const finalizedReport = {
     ...recalculated,
     studentName: sub.studentName,
-    teacherName: 'Mr. Haitham Hussien',
+    teacherName: actor.fullName || 'Mr. Haitham Hussien',
     assignmentKind: sub.assignmentKind || sourceReport.assignmentKind || 'homework',
-    publishedAt: new Date().toISOString(),
+    publishedAt,
   };
 
   if (parentEmail && String(parentEmail).trim()) {
@@ -4025,7 +4216,7 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     state.parentEmails[String(sub.studentId)] = String(parentEmail).trim();
   }
 
-  // Silently record teacher calibration preferences if Mr. Haitham adjusted draft marks before publishing
+  // Silently record teacher calibration preferences if educator adjusted draft marks before publishing
   if (sub.draftReport && Array.isArray(sub.draftReport.questions)) {
     const calKey = `${sub.courseId}::${String(sub.assignment || '').trim().toLowerCase()}`;
     const existingNotes = state.rubricCalibrations?.[calKey] || [];
@@ -4034,7 +4225,7 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
       const orig = sub.draftReport.questions.find((dq: any) => dq.questionNumber === fq.questionNumber);
       if (orig && orig.earnedMarks !== fq.earnedMarks) {
         const label = fq.displayLabel || `Q${fq.questionNumber}`;
-        const note = `${label}: Mr. Haitham awarded ${fq.earnedMarks}/${fq.maxMarks} (${String(fq.phase2ErrorAnalysis || fq.teacherFeedback || '').slice(0, 140)})`;
+        const note = `${label}: ${actor.fullName} awarded ${fq.earnedMarks}/${fq.maxMarks} (${String(fq.phase2ErrorAnalysis || fq.teacherFeedback || '').slice(0, 140)})`;
         if (!existingNotes.includes(note)) newNotes.push(note);
       }
     }
@@ -4046,10 +4237,14 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
 
   const updatedSub: HomeworkSubmissionRecord = {
     ...sub,
+    lessonId: lessonId !== undefined ? (lessonId ? String(lessonId) : null) : sub.lessonId,
     gradingSystem: chosenSystem,
     status: 'graded',
-    publishedAt: new Date().toISOString(),
-    reviewedBy: 'Mr. Haitham Hussien',
+    publishedAt,
+    reviewedBy: actor.fullName,
+    gradedByUsername: actor.username,
+    gradedByName: actor.fullName,
+    gradedByAssistant: actor.isAssistant,
     teacherNote: teacherNote !== undefined ? String(teacherNote) : sub.teacherNote,
     draftReport: finalizedReport,
     publishedReport: finalizedReport,
@@ -4064,6 +4259,25 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     note: mailRecord.note,
   };
 
+  // Modular Resend-ready student/parent notification hook
+  const dirStudent = (state.directoryUsers || []).find((u) => Number(u.id) === Number(sub.studentId));
+  const notificationHook = await notifyStudentHomeworkGraded(sub.studentId, sub.id, {
+    studentName: sub.studentName,
+    studentEmail: dirStudent?.email || null,
+    parentEmail: parentEmail || dirStudent?.parentEmail || state.parentEmails?.[String(sub.studentId)] || null,
+    lessonName: sub.assignment,
+    courseTitle: sub.courseTitle,
+    earnedMarks: finalizedReport.earnedMarks,
+    totalMarks: finalizedReport.totalMarks,
+    percentage: finalizedReport.percentage,
+    grade: finalizedReport.grade,
+    overallFeedback: finalizedReport.generalFeedback || updatedSub.teacherNote || '',
+    gradedBy: actor.fullName,
+    gradedByUsername: actor.username,
+    gradedByAssistant: actor.isAssistant,
+    gradedAt: publishedAt,
+  });
+
   state.submissions[idx] = updatedSub;
   state.notifications = state.notifications || [];
   state.notifications.unshift({
@@ -4071,19 +4285,19 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     recipientRole: 'all',
     courseId: sub.courseId,
     studentId: sub.studentId,
-    title: `Report Approved: ${sub.assignment}`,
-    message: `Mr. Haitham approved & released your ${sub.assignmentKind || 'homework'} report (${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} · ${finalizedReport.percentage}%).`,
+    title: `Homework Graded: ${sub.assignment}`,
+    message: `${actor.fullName} graded & released your ${sub.assignmentKind || 'homework'} (${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} Â· ${finalizedReport.percentage}%).`,
     type: 'report',
-    createdAt: new Date().toISOString(),
+    createdAt: publishedAt,
     readByUserIds: [],
   });
   state.notifications = state.notifications.slice(0, 200);
   recordAssistantActivity(
     state,
     req,
-    'Published Graded Report',
-    `${sub.studentName} — ${sub.assignment}`,
-    `${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} (${finalizedReport.percentage}%)`,
+    sub.assignmentKind === 'quiz' ? 'Graded Quiz Submission' : 'Graded Homework Submission',
+    `${sub.studentName} â€” ${sub.assignment}`,
+    `${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} (${finalizedReport.percentage}%) Â· ${sub.assignmentKind || 'homework'}`,
     sub.courseId
   );
   savePortalState(state);
@@ -4093,11 +4307,12 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     submission: state.submissions[idx],
     emailDelivery: updatedSub.emailDelivery,
     mailRecord,
+    notificationHook,
   });
 });
 
 // DELETE a submission (educator management)
-app.delete('/api/submissions/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/submissions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = state.submissions.findIndex((s) => s.id === req.params.id);
   if (idx === -1) {
@@ -4735,7 +4950,16 @@ function verifyDirectoryUserPassword(user: DirectorySeatUser & { passwordHash?: 
 }
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { domain = 'Mr.HaithamHusseinig', username = '', password = '' } = req.body || {};
+  const {
+    domain = 'Mr.HaithamHusseinig',
+    username = '',
+    password = '',
+    portalMode = '',
+  } = req.body || {};
+  const cleanPortalMode =
+    portalMode === 'teacher' || portalMode === 'assistant' || portalMode === 'student'
+      ? portalMode
+      : '';
   const trimUser = String(username).trim().toLowerCase();
   const rateKey = `login:${String(req.ip || 'local')}:${trimUser}`;
   const rateCheck = checkAuthRateLimit(rateKey);
@@ -4749,6 +4973,26 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   const cleanDomain = String(domain || 'Mr.HaithamHusseinig').trim() || 'Mr.HaithamHusseinig';
   const staff = verifyStaffCredentials(String(username), String(password));
   if (staff) {
+    if (cleanPortalMode === 'assistant' && !staff.isAssistant) {
+      return res.status(403).json({
+        success: false,
+        error: 'This tab is for Teaching Assistants only. Please switch to the Teacher Login tab.',
+      });
+    }
+    if (cleanPortalMode === 'teacher' && staff.isAssistant) {
+      return res.status(403).json({
+        success: false,
+        error: 'Please use the Assistant Login tab to open the Assistant Homework Grading Dashboard.',
+      });
+    }
+    if (cleanPortalMode === 'student') {
+      return res.status(403).json({
+        success: false,
+        error: staff.isAssistant
+          ? 'Please use the Assistant Login tab for Teaching Assistant accounts.'
+          : 'Please use the Teacher Login tab for Educator accounts.',
+      });
+    }
     clearAuthFailures(rateKey);
     const educatorToken = jwt.sign(
       { role: 'educator', username: staff.username },
@@ -4774,6 +5018,21 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
         role: 'teacher',
         isAssistant: Boolean(staff.isAssistant),
       },
+    });
+  }
+
+  if (cleanPortalMode === 'teacher') {
+    recordAuthFailure(rateKey);
+    return res.status(401).json({
+      success: false,
+      error: 'Invalid Teacher username or password.',
+    });
+  }
+  if (cleanPortalMode === 'assistant') {
+    recordAuthFailure(rateKey);
+    return res.status(401).json({
+      success: false,
+      error: 'Invalid Assistant username or password.',
     });
   }
 
@@ -4948,7 +5207,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 });
 
 // Educator approves a pending student registration (activates account + approves course enrollment if present)
-app.post('/api/directory/users/:id/approve', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const { courseId, courseTitle } = req.body || {};
   const state = loadPortalState();
@@ -5019,7 +5278,7 @@ app.get('/api/educator/verify', (req: Request, res: Response) => {
 });
 
 // RCIS Domain & Access Hub (3,500 seats)
-app.get('/api/directory/users', requireEducatorAuth, (_req: Request, res: Response) => {
+app.get('/api/directory/users', requireLeadTeacherAuth, (_req: Request, res: Response) => {
   const state = loadPortalState();
   return res.json({
     success: true,
@@ -5031,7 +5290,7 @@ app.get('/api/directory/users', requireEducatorAuth, (_req: Request, res: Respon
   });
 });
 
-app.post('/api/directory/users', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/directory/users', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const { users = [] } = req.body || {};
   const list = Array.isArray(users) ? users : [req.body];
   const state = loadPortalState();
@@ -5110,7 +5369,7 @@ app.post('/api/directory/users', requireEducatorAuth, (req: Request, res: Respon
   return res.json({ success: true, addedCount: added.length, customUsers: state.directoryUsers });
 });
 
-app.put('/api/directory/users/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.put('/api/directory/users/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const state = loadPortalState();
   const idx = (state.directoryUsers || []).findIndex((u) => u.id === id);
@@ -5157,7 +5416,7 @@ app.put('/api/directory/users/:id', requireEducatorAuth, (req: Request, res: Res
   return res.json({ success: true, user: updated, customUsers: state.directoryUsers });
 });
 
-app.patch('/api/directory/users/batch', requireEducatorAuth, (req: Request, res: Response) => {
+app.patch('/api/directory/users/batch', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const { ids = [], status, attendanceMode, grade, section, courseId, emailsById } = req.body || {};
   const idSet = new Set((Array.isArray(ids) ? ids : []).map((n: any) => Number(n)));
   if (idSet.size === 0) {
@@ -5183,7 +5442,7 @@ app.patch('/api/directory/users/batch', requireEducatorAuth, (req: Request, res:
   return res.json({ success: true, updatedCount, customUsers: state.directoryUsers });
 });
 
-app.post('/api/directory/users/batch-delete', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/directory/users/batch-delete', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const { ids = [] } = req.body || {};
   const idSet = new Set((Array.isArray(ids) ? ids : []).map((n: any) => Number(n)));
   const state = loadPortalState();
@@ -5194,7 +5453,7 @@ app.post('/api/directory/users/batch-delete', requireEducatorAuth, (req: Request
   return res.json({ success: true, deletedCount, customUsers: state.directoryUsers });
 });
 
-app.delete('/api/directory/users/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/directory/users/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const state = loadPortalState();
   const before = (state.directoryUsers || []).length;
@@ -5351,7 +5610,7 @@ app.post('/api/outbox/:id/send', requireEducatorAuth, async (req: Request, res: 
   return res.json({ success: true, mailRecord: freshRecord });
 });
 
-// Statistics Tracker (Stat) — memoized per actor/scope and invalidated automatically on savePortalState
+// Statistics Tracker (Stat) â€” memoized per actor/scope and invalidated automatically on savePortalState
 app.get('/api/stats', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
   const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
@@ -5592,8 +5851,8 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
         recipientRole: 'all',
         courseId: assignmentRec.courseId,
         title: `New Homework: ${assignmentRec.title}`,
-        message: `${assignmentRec.courseTitle} · Due: ${dueStr}${
-          assignmentRec.instructions ? ` — ${assignmentRec.instructions}` : ''
+        message: `${assignmentRec.courseTitle} Â· Due: ${dueStr}${
+          assignmentRec.instructions ? ` â€” ${assignmentRec.instructions}` : ''
         }`,
         type: 'assignment',
         dueDate: assignmentRec.dueDate || undefined,
@@ -5756,7 +6015,7 @@ function sanitizeLessonForRole(lesson: any, isTeacher: boolean) {
   return rest;
 }
 
-app.post('/api/lessons/upload', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/lessons/upload', requireLeadTeacherAuth, (req: Request, res: Response) => {
   try {
     ensureDataDirs();
     const { fileBase64, fileName, isModelAnswer } = req.body || {};
@@ -5802,7 +6061,7 @@ app.get('/api/lessons', requirePortalAuth, (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/lessons', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/lessons', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
   const courseId = String(b.courseId || '').trim();
@@ -5849,7 +6108,7 @@ app.post('/api/lessons', requireEducatorAuth, (req: Request, res: Response) => {
   return res.json({ success: true, lesson, lessons: state.lessons });
 });
 
-app.put('/api/lessons/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = (state.lessons || []).findIndex((l: any) => l.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, error: 'Lesson not found.' });
@@ -5892,7 +6151,7 @@ app.put('/api/lessons/:id', requireEducatorAuth, (req: Request, res: Response) =
   return res.json({ success: true, lesson: updated, lessons: state.lessons });
 });
 
-app.delete('/api/lessons/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const prevLen = (state.lessons || []).length;
   const target = (state.lessons || []).find((l: any) => l.id === req.params.id);
@@ -5929,7 +6188,7 @@ app.get('/api/monthly-exams', requirePortalAuth, (req: Request, res: Response) =
   return res.json({ success: true, exams: sanitized });
 });
 
-app.post('/api/monthly-exams', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/monthly-exams', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
   const courseId = String(b.courseId || '').trim();
@@ -5961,7 +6220,7 @@ app.post('/api/monthly-exams', requireEducatorAuth, (req: Request, res: Response
   return res.json({ success: true, exam, exams: state.monthlyExams });
 });
 
-app.put('/api/monthly-exams/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.put('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = (state.monthlyExams || []).findIndex((e: any) => e.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, error: 'Monthly exam not found.' });
@@ -5988,7 +6247,7 @@ app.put('/api/monthly-exams/:id', requireEducatorAuth, (req: Request, res: Respo
   return res.json({ success: true, exam: updated, exams: state.monthlyExams });
 });
 
-app.post('/api/monthly-exams/:id/scores', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/monthly-exams/:id/scores', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = (state.monthlyExams || []).findIndex((e: any) => e.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, error: 'Monthly exam not found.' });
@@ -6015,7 +6274,7 @@ app.post('/api/monthly-exams/:id/scores', requireEducatorAuth, (req: Request, re
     state,
     req,
     'Recorded Monthly Exam Mark',
-    `${entry.studentName} — ${exam.title}`,
+    `${entry.studentName} â€” ${exam.title}`,
     `${clamped}/${exam.maxMarks}`,
     exam.courseId
   );
@@ -6023,7 +6282,7 @@ app.post('/api/monthly-exams/:id/scores', requireEducatorAuth, (req: Request, re
   return res.json({ success: true, exam: state.monthlyExams[idx], exams: state.monthlyExams });
 });
 
-app.delete('/api/monthly-exams/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const target = (state.monthlyExams || []).find((e: any) => e.id === req.params.id);
   const prevLen = (state.monthlyExams || []).length;
@@ -6057,7 +6316,7 @@ app.get('/api/revisions', requirePortalAuth, (req: Request, res: Response) => {
   return res.json({ success: true, revisions: items });
 });
 
-app.post('/api/revisions', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/revisions', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
   const courseId = String(b.courseId || '').trim();
@@ -6089,7 +6348,7 @@ app.post('/api/revisions', requireEducatorAuth, (req: Request, res: Response) =>
   return res.json({ success: true, revision: rec, revisions: state.revisions });
 });
 
-app.put('/api/revisions/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.put('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = (state.revisions || []).findIndex((r: any) => r.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, error: 'Revision not found.' });
@@ -6117,7 +6376,7 @@ app.put('/api/revisions/:id', requireEducatorAuth, (req: Request, res: Response)
   return res.json({ success: true, revision: updated, revisions: state.revisions });
 });
 
-app.delete('/api/revisions/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const target = (state.revisions || []).find((r: any) => r.id === req.params.id);
   const prevLen = (state.revisions || []).length;
@@ -6141,7 +6400,7 @@ app.get('/api/past-papers', requirePortalAuth, (req: Request, res: Response) => 
   return res.json({ success: true, pastPapers: items });
 });
 
-app.post('/api/past-papers', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/past-papers', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
   const courseId = String(b.courseId || '').trim();
@@ -6173,7 +6432,7 @@ app.post('/api/past-papers', requireEducatorAuth, (req: Request, res: Response) 
   return res.json({ success: true, pastPaper: paper, pastPapers: state.pastPapers });
 });
 
-app.put('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.put('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const idx = (state.pastPapers || []).findIndex((p: any) => p.id === req.params.id);
   if (idx === -1) return res.status(404).json({ success: false, error: 'Past paper not found.' });
@@ -6201,7 +6460,7 @@ app.put('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Respons
   return res.json({ success: true, pastPaper: updated, pastPapers: state.pastPapers });
 });
 
-app.delete('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Response) => {
+app.delete('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const target = (state.pastPapers || []).find((p: any) => p.id === req.params.id);
   const prevLen = (state.pastPapers || []).length;
@@ -6213,7 +6472,7 @@ app.delete('/api/past-papers/:id', requireEducatorAuth, (req: Request, res: Resp
 });
 
 // Per-Student Consolidated Performance Report (Homework + Quizzes + Monthly Exams)
-app.get('/api/reports/student/:studentId', requireEducatorAuth, (req: Request, res: Response) => {
+app.get('/api/reports/student/:studentId', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const studentId = Number(req.params.studentId);
   if (!Number.isFinite(studentId) || studentId <= 0) {
     return res.status(400).json({ success: false, error: 'Invalid studentId.' });
@@ -6307,7 +6566,7 @@ app.get('/api/reports/student/:studentId', requireEducatorAuth, (req: Request, r
 });
 
 // Assistants Activity Tracker + Workload Summaries
-app.get('/api/assistants/activity', requireEducatorAuth, (req: Request, res: Response) => {
+app.get('/api/assistants/activity', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const onlyAssistants = req.query.onlyAssistants === 'true';
   const allLogs = state.assistantLogs || [];

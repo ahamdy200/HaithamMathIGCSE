@@ -147,6 +147,7 @@ export interface HomeworkGradingReport {
   actionPlan?: HomeworkActionPlanItem[];
   pdfUrl?: string;
   uploadedFile?: string;
+  manualTotalOverride?: boolean;
   questions: QuestionGrading[];
   strengths: string[];
   recommendedNextSteps: string[];
@@ -213,15 +214,28 @@ export interface HomeworkSubmissionRecord {
   studentName: string;
   courseId: string;
   courseTitle: string;
+  lessonId?: string | null;
   assignment: string;
   assignmentKind?: AssignmentKind;
   gradingSystem?: GradingSystem;
+  submissionText?: string;
+  fileName?: string | null;
+  fileMimeType?: string | null;
   submittedAt: string;
   status: 'pending' | 'graded';
   pageCount?: number;
+  draftStatus?: 'queued' | 'generating' | 'ready' | 'failed';
+  draftError?: string | null;
+  draftSavedAt?: string;
+  draftSavedBy?: string;
   draftReport?: HomeworkGradingReport | null;
   publishedReport?: HomeworkGradingReport | null;
   publishedAt?: string;
+  reviewedBy?: string;
+  gradedByUsername?: string;
+  gradedByName?: string;
+  gradedByAssistant?: boolean;
+  teacherNote?: string;
 }
 
 export interface TeacherLessonRecord {
