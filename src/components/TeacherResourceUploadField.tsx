@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { ExternalLink, FileCheck2, FileText, Link as LinkIcon, Lock, Upload, X } from 'lucide-react';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 
 export const HAITHAM_LOGO_SRC = `${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`;
@@ -71,11 +71,14 @@ export const FileOrLinkField: React.FC<FileOrLinkFieldProps> = ({
           isModelAnswer,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.url) {
-        throw new Error(data?.error || 'Upload failed.');
+      const parsed = await safeParseJson<{ success?: boolean; url?: string; fileName?: string; error?: string }>(res);
+      if (parsed.isHtml) {
+        throw new Error(parsed.error || 'The server is restarting. Please wait a moment and try again.');
       }
-      onChange(String(data.url), String(data.fileName || file.name));
+      if (!parsed.ok || !parsed.data?.url) {
+        throw new Error(parsed.data?.error || parsed.error || `Upload failed (HTTP ${res.status}).`);
+      }
+      onChange(String(parsed.data.url), String(parsed.data.fileName || file.name));
     } catch (err: any) {
       onError(err?.message || 'Could not upload file.');
     } finally {
