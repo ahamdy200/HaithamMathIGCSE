@@ -2772,15 +2772,87 @@ function sanitizeEducatorError(err: any): string {
   return 'Automated correction could not complete for this paper. Please verify your Model Answer Key and click Re-Run Correction Draft, or open Manual Correction Sheet.';
 }
 
-/** Resolve per-assignment Model Answer Key, uploaded Course Reference PDFs (Explain Notes + HW Sheets), and Mr. Haitham's calibration notes. */
+/** Safely read a stored /api/course-materials/file/... asset as base64 + mime type for OCR/grading. */
+function readStoredMaterialFileAsBase64(url?: string): { dataUrl: string; mimeType: string } | null {
+  if (!url || typeof url !== 'string') return null;
+  const prefix = '/api/course-materials/file/';
+  if (!url.startsWith(prefix)) return null;
+  const rawName = path.basename(decodeURIComponent(url.slice(prefix.length)));
+  if (!rawName) return null;
+  const resolvedBase = path.resolve(COURSE_MATERIALS_DIR);
+  const diskPath = path.resolve(resolvedBase, rawName);
+  if (!diskPath.startsWith(resolvedBase + path.sep) || !fs.existsSync(diskPath)) return null;
+  try {
+    const buf = fs.readFileSync(diskPath);
+    const ext = path.extname(rawName).toLowerCase();
+    const mimeType =
+      ext === '.pdf'
+        ? 'application/pdf'
+        : ext === '.png'
+        ? 'image/png'
+        : ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : ext === '.webp'
+        ? 'image/webp'
+        : 'text/plain';
+    return {
+      dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
+      mimeType,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Silently index uploaded Lesson Model Answer PDFs/images in the background for Gemini OCR & grading. */
+function indexLessonModelAnswersInBackground(lessonId: string) {
+  setImmediate(async () => {
+    try {
+      const snap = loadPortalState();
+      const lesson = (snap.lessons || []).find((l: any) => l.id === lessonId);
+      if (!lesson) return;
+      const hwFile = readStoredMaterialFileAsBase64(lesson.homeworkModelAnswerUrl);
+      const quizFile = readStoredMaterialFileAsBase64(lesson.quizModelAnswerUrl);
+      const hwExtracted = hwFile
+        ? await extractTextFromDocumentBase64(hwFile.dataUrl, hwFile.mimeType).catch(() => '')
+        : '';
+      const quizExtracted = quizFile
+        ? await extractTextFromDocumentBase64(quizFile.dataUrl, quizFile.mimeType).catch(() => '')
+        : '';
+
+      if ((hwExtracted && hwExtracted.trim().length > 10) || (quizExtracted && quizExtracted.trim().length > 10)) {
+        const fresh = loadPortalState();
+        const idx = (fresh.lessons || []).findIndex((l: any) => l.id === lessonId);
+        if (idx !== -1) {
+          fresh.lessons[idx] = {
+            ...fresh.lessons[idx],
+            ...(hwExtracted ? { homeworkModelAnswerExtractedText: hwExtracted.trim() } : {}),
+            ...(quizExtracted ? { quizModelAnswerExtractedText: quizExtracted.trim() } : {}),
+          };
+          savePortalState(fresh);
+          console.log(
+            `[Lesson Key Indexed] "${fresh.lessons[idx].name}" (HW=${hwExtracted.length}ch, Quiz=${quizExtracted.length}ch)`
+          );
+        }
+      }
+    } catch (err: any) {
+      console.warn('[Lesson Key Index Notice]', err?.message || err);
+    }
+  });
+}
+
+/** Resolve per-assignment OR matched-Lesson Model Answer Key, uploaded Course Reference PDFs, and calibration notes. */
 function resolveGroundedGradingContext(
   state: PortalState,
   courseId: string,
   assignmentId?: string | null,
-  assignmentTitle?: string | null
+  assignmentTitle?: string | null,
+  lessonId?: string | null,
+  assignmentKind: 'homework' | 'quiz' | 'essay' = 'homework'
 ): {
   modelAnswerKeyText: string;
   modelAnswerTitle: string;
+  modelKeyFileBase64: string | null;
   courseReferenceContext: string;
   rubricCalibrationNotes: string;
 } {
@@ -2792,15 +2864,52 @@ function resolveGroundedGradingContext(
         )
       : undefined);
 
+  const matchedLesson = findMatchingLessonForSubmission(state, {
+    courseId,
+    lessonId: lessonId || null,
+    assignment: String(assignmentTitle || ''),
+  } as HomeworkSubmissionRecord);
+
+  const isQuiz = assignmentKind === 'quiz';
+  const lessonTypedKey = matchedLesson
+    ? String(
+        (isQuiz
+          ? matchedLesson.quizModelAnswer || matchedLesson.homeworkModelAnswer
+          : matchedLesson.homeworkModelAnswer || matchedLesson.quizModelAnswer) || ''
+      ).trim()
+    : '';
+  const lessonExtractedKey = matchedLesson
+    ? String(
+        (isQuiz
+          ? matchedLesson.quizModelAnswerExtractedText || matchedLesson.homeworkModelAnswerExtractedText
+          : matchedLesson.homeworkModelAnswerExtractedText || matchedLesson.quizModelAnswerExtractedText) || ''
+      ).trim()
+    : '';
+  const lessonKeyUrl = matchedLesson
+    ? String(
+        (isQuiz
+          ? matchedLesson.quizModelAnswerUrl || matchedLesson.homeworkModelAnswerUrl
+          : matchedLesson.homeworkModelAnswerUrl || matchedLesson.quizModelAnswerUrl) || ''
+      ).trim()
+    : '';
+
+  const combinedLessonKey = [lessonTypedKey, lessonExtractedKey].filter(Boolean).join('\n\n').trim();
+  const lessonKeyFile = !lessonExtractedKey && lessonKeyUrl
+    ? readStoredMaterialFileAsBase64(lessonKeyUrl)
+    : null;
+
   const modelAnswerKeyText =
-    matchedAssignment?.modelAnswerKeyText?.trim() || currentModelAnswerKey.text;
+    matchedAssignment?.modelAnswerKeyText?.trim() ||
+    combinedLessonKey ||
+    currentModelAnswerKey.text;
   const modelAnswerTitle =
     matchedAssignment?.modelAnswerKeyTitle ||
     matchedAssignment?.title ||
+    matchedLesson?.name ||
     assignmentTitle ||
     currentModelAnswerKey.title;
 
-  // Gather silently indexed Explain Notes & Homework PDFs uploaded to this course
+  // Gather silently indexed Explain Notes & Homework PDFs uploaded to this course + lesson notes
   const courseMats = (state.customMaterials?.[courseId] || []).filter(
     (m: any) => m && typeof m.extractedText === 'string' && m.extractedText.trim().length > 25 && !m.teacherOnly
   );
@@ -2808,6 +2917,13 @@ function resolveGroundedGradingContext(
     const label = m.category === 'homework' ? 'Printed Homework Sheet' : 'Mr. Haitham Explain Notes';
     return `[${label}: ${m.title}]\n${String(m.extractedText).trim().slice(0, 3000)}`;
   });
+  if (matchedLesson?.homeworkNotes || matchedLesson?.quizPrompt) {
+    referenceSections.unshift(
+      `[Lesson Instructions: ${matchedLesson.name}]\n${String(
+        isQuiz ? matchedLesson.quizPrompt || matchedLesson.homeworkNotes : matchedLesson.homeworkNotes || matchedLesson.quizPrompt
+      ).trim()}`
+    );
+  }
   const courseReferenceContext = referenceSections.join('\n\n').slice(0, 10000);
 
   // Gather teacher calibration preferences from prior approved edits on this assignment
@@ -2818,6 +2934,7 @@ function resolveGroundedGradingContext(
   return {
     modelAnswerKeyText,
     modelAnswerTitle,
+    modelKeyFileBase64: !matchedAssignment?.modelAnswerKeyText?.trim() ? lessonKeyFile?.dataUrl || null : null,
     courseReferenceContext,
     rubricCalibrationNotes,
   };
@@ -2851,13 +2968,21 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
       if ((sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay') && Array.isArray(sub.quizQuestions) && sub.quizQuestions.length > 0) {
         generatedReport = await runQuizOrEssayGradingDraft(sub, chosenSystem);
       } else {
-        const grounded = resolveGroundedGradingContext(startState, sub.courseId, sub.assignmentId, sub.assignment);
+        const grounded = resolveGroundedGradingContext(
+          startState,
+          sub.courseId,
+          sub.assignmentId,
+          sub.assignment,
+          sub.lessonId,
+          sub.assignmentKind || 'homework'
+        );
         const result = await runHomeworkCorrectionDraft({
           studentName: sub.studentName,
           assignment: sub.assignment,
           submissionText: sub.submissionText,
           modelAnswerKey: grounded.modelAnswerKeyText,
           modelAnswerTitle: grounded.modelAnswerTitle,
+          modelKeyFileBase64: grounded.modelKeyFileBase64,
           fileName: sub.fileName,
           fileBase64: media?.fileBase64 || null,
           fileMimeType: media?.fileMimeType || sub.fileMimeType || null,
@@ -3742,6 +3867,7 @@ app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Respon
       courseId,
       courseTitle,
       assignmentId = null,
+      lessonId = null,
       dueDate = null,
       assignment = 'Homework Submission',
       assignmentKind = 'homework',
@@ -3815,6 +3941,7 @@ app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Respon
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
       assignmentId: assignmentId ? String(assignmentId) : null,
+      lessonId: lessonId ? String(lessonId) : null,
       dueDate: dueDate ? String(dueDate) : null,
       assignment: String(assignment || 'Homework Submission'),
       assignmentKind: assignmentKind === 'quiz' || assignmentKind === 'essay' ? assignmentKind : 'homework',
@@ -4083,10 +4210,18 @@ app.post('/api/submissions/:id/manual-draft', requireEducatorAuth, (req: Request
   const chosenSystem: 'edexcel' | 'ib' | 'marks' =
     gradingSystem === 'ib' || gradingSystem === 'marks' ? gradingSystem : 'edexcel';
 
+  const groundedManual = resolveGroundedGradingContext(
+    state,
+    sub.courseId,
+    sub.assignmentId,
+    sub.assignment,
+    sub.lessonId,
+    sub.assignmentKind || 'homework'
+  );
   const base = gradeWithFiveRepoEnginePool(
     sub.studentName,
-    sub.assignment || currentModelAnswerKey.title,
-    currentModelAnswerKey.text,
+    sub.assignment || groundedManual.modelAnswerTitle,
+    groundedManual.modelAnswerKeyText,
     sub.submissionText || '',
     sub.fileName,
     Date.now()
@@ -4158,14 +4293,21 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
     if ((sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay') && Array.isArray(sub.quizQuestions) && sub.quizQuestions.length > 0) {
       generatedReport = await runQuizOrEssayGradingDraft(sub, chosenSystem);
     } else {
-      const grounded = resolveGroundedGradingContext(state, sub.courseId, sub.assignmentId, sub.assignment);
+      const grounded = resolveGroundedGradingContext(
+        state,
+        sub.courseId,
+        sub.assignmentId,
+        sub.assignment,
+        sub.lessonId,
+        sub.assignmentKind || 'homework'
+      );
       const result = await runHomeworkCorrectionDraft({
         studentName: sub.studentName,
         assignment: sub.assignment,
         submissionText: sub.submissionText,
         modelAnswerKey: modelAnswerKey || grounded.modelAnswerKeyText,
         modelAnswerTitle: modelAnswerTitle || grounded.modelAnswerTitle,
-        modelKeyFileBase64,
+        modelKeyFileBase64: modelKeyFileBase64 || grounded.modelKeyFileBase64,
         fileName: sub.fileName,
         fileBase64: media?.fileBase64 || null,
         fileMimeType: media?.fileMimeType || sub.fileMimeType || null,
@@ -6074,12 +6216,15 @@ function sanitizeLessonForRole(lesson: any, isTeacher: boolean) {
     quizModelAnswer: _q,
     quizModelAnswerUrl: _qu,
     quizModelAnswerFileName: _qf,
+    quizModelAnswerExtractedText: _qt,
     homeworkModelAnswer: _h,
     homeworkModelAnswerUrl: _hu,
     homeworkModelAnswerFileName: _hf,
+    homeworkModelAnswerExtractedText: _ht,
     extraSheetsModelAnswer: _e,
     extraSheetsModelAnswerUrl: _eu,
     extraSheetsModelAnswerFileName: _ef,
+    extraSheetsModelAnswerExtractedText: _et,
     ...rest
   } = lesson || {};
   return rest;
@@ -6175,6 +6320,9 @@ app.post('/api/lessons', requireLeadTeacherAuth, (req: Request, res: Response) =
   state.lessons = [lesson, ...(state.lessons || [])];
   recordAssistantActivity(state, req, 'Created Lesson', lesson.name, `Group: ${lesson.courseTitle}`, lesson.courseId);
   savePortalState(state);
+  if (lesson.homeworkModelAnswerUrl || lesson.quizModelAnswerUrl) {
+    indexLessonModelAnswersInBackground(lesson.id);
+  }
   return res.json({ success: true, lesson, lessons: state.lessons });
 });
 
@@ -6184,6 +6332,10 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
   if (idx === -1) return res.status(404).json({ success: false, error: 'Lesson not found.' });
   const prev = state.lessons[idx];
   const b = req.body || {};
+  const nextQuizKeyUrl =
+    b.quizModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.quizModelAnswerUrl) || '') : (prev.quizModelAnswerUrl || '');
+  const nextHwKeyUrl =
+    b.homeworkModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.homeworkModelAnswerUrl) || '') : (prev.homeworkModelAnswerUrl || '');
   const updated = {
     ...prev,
     name: b.name !== undefined ? String(b.name).trim() || prev.name : prev.name,
@@ -6196,16 +6348,18 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
     quizFileUrl: b.quizFileUrl !== undefined ? (sanitizeResourceHref(b.quizFileUrl) || '') : (prev.quizFileUrl || ''),
     quizFileName: b.quizFileName !== undefined ? String(b.quizFileName).trim() : (prev.quizFileName || ''),
     quizModelAnswer: b.quizModelAnswer !== undefined ? String(b.quizModelAnswer).trim() : prev.quizModelAnswer,
-    quizModelAnswerUrl: b.quizModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.quizModelAnswerUrl) || '') : (prev.quizModelAnswerUrl || ''),
+    quizModelAnswerUrl: nextQuizKeyUrl,
     quizModelAnswerFileName: b.quizModelAnswerFileName !== undefined ? String(b.quizModelAnswerFileName).trim() : (prev.quizModelAnswerFileName || ''),
+    quizModelAnswerExtractedText: nextQuizKeyUrl === prev.quizModelAnswerUrl ? prev.quizModelAnswerExtractedText : undefined,
     homeworkTitle: b.homeworkTitle !== undefined ? String(b.homeworkTitle).trim() : prev.homeworkTitle,
     homeworkMaxMarks: b.homeworkMaxMarks !== undefined ? Math.max(0, Number(b.homeworkMaxMarks) || 0) : prev.homeworkMaxMarks,
     homeworkNotes: b.homeworkNotes !== undefined ? String(b.homeworkNotes).trim() : prev.homeworkNotes,
     homeworkFileUrl: b.homeworkFileUrl !== undefined ? (sanitizeResourceHref(b.homeworkFileUrl) || '') : (prev.homeworkFileUrl || ''),
     homeworkFileName: b.homeworkFileName !== undefined ? String(b.homeworkFileName).trim() : (prev.homeworkFileName || ''),
     homeworkModelAnswer: b.homeworkModelAnswer !== undefined ? String(b.homeworkModelAnswer).trim() : prev.homeworkModelAnswer,
-    homeworkModelAnswerUrl: b.homeworkModelAnswerUrl !== undefined ? (sanitizeResourceHref(b.homeworkModelAnswerUrl) || '') : (prev.homeworkModelAnswerUrl || ''),
+    homeworkModelAnswerUrl: nextHwKeyUrl,
     homeworkModelAnswerFileName: b.homeworkModelAnswerFileName !== undefined ? String(b.homeworkModelAnswerFileName).trim() : (prev.homeworkModelAnswerFileName || ''),
+    homeworkModelAnswerExtractedText: nextHwKeyUrl === prev.homeworkModelAnswerUrl ? prev.homeworkModelAnswerExtractedText : undefined,
     youtubeUrl: b.youtubeUrl !== undefined ? (sanitizeHttpUrl(b.youtubeUrl) || '') : prev.youtubeUrl,
     extraSheetsTitle: b.extraSheetsTitle !== undefined ? String(b.extraSheetsTitle).trim() : prev.extraSheetsTitle,
     extraSheetsUrl: b.extraSheetsUrl !== undefined ? (sanitizeResourceHref(b.extraSheetsUrl) || '') : prev.extraSheetsUrl,
@@ -6218,6 +6372,9 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
   state.lessons[idx] = updated;
   recordAssistantActivity(state, req, 'Edited Lesson', updated.name, `Group: ${updated.courseTitle}`, updated.courseId);
   savePortalState(state);
+  if (updated.homeworkModelAnswerUrl || updated.quizModelAnswerUrl) {
+    indexLessonModelAnswersInBackground(updated.id);
+  }
   return res.json({ success: true, lesson: updated, lessons: state.lessons });
 });
 

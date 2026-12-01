@@ -649,6 +649,19 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.equal(detailRes.json?.submission?.matchedLesson?.id, taLessonId);
     assert.equal(detailRes.json?.submission?.matchedLesson?.homeworkModelAnswerUrl, keyUpload.json.url);
 
+    // Manual draft / Gemini context resolves the matched Lesson Model Answer key
+    const manualDraftRes = await req(`/api/submissions/${hwSubId}/manual-draft`, {
+      method: 'POST',
+      headers: taHeaders,
+      body: JSON.stringify({ gradingSystem: 'edexcel' }),
+    });
+    assert.equal(manualDraftRes.status, 200);
+    assert.ok(
+      manualDraftRes.json?.report?.questions?.some((q: any) =>
+        String(q.modelSolution || '').includes('x=4, y=2')
+      )
+    );
+
     // Save in-progress review draft (must remain pending)
     const draftSaveRes = await req(`/api/submissions/${hwSubId}/review-draft`, {
       method: 'PUT',
