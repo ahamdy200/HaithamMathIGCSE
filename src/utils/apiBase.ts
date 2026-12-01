@@ -22,7 +22,12 @@ export function getApiBaseUrl(): string {
   }
 
   try {
-    if (window.location.hostname.endsWith('github.io')) {
+    const host = window.location.hostname;
+    if (
+      host.endsWith('github.io') ||
+      host.endsWith('.netlify.app') ||
+      host.endsWith('.netlify.com')
+    ) {
       return DEFAULT_GITHUB_PAGES_API_BASE;
     }
   } catch {

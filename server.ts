@@ -82,9 +82,19 @@ const configuredOrigins = (process.env.ALLOWED_ORIGIN || '')
   .filter(Boolean);
 const ALLOWED_ORIGIN_SET = new Set([...DEFAULT_ALLOWED_ORIGINS, ...configuredOrigins]);
 
+function isAllowedOrigin(origin: string): boolean {
+  if (!origin) return false;
+  if (ALLOWED_ORIGIN_SET.has('*') || ALLOWED_ORIGIN_SET.has(origin)) return true;
+  try {
+    const { hostname } = new URL(origin);
+    if (hostname.endsWith('.netlify.app') || hostname.endsWith('.netlify.com')) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
 app.use((req: Request, res: Response, next) => {
   const origin = String(req.header('Origin') || '').replace(/\/+$/, '');
-  if (origin && (ALLOWED_ORIGIN_SET.has('*') || ALLOWED_ORIGIN_SET.has(origin))) {
+  if (origin && isAllowedOrigin(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Vary', 'Origin');
   }
@@ -92,12 +102,23 @@ app.use((req: Request, res: Response, next) => {
   res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Educator-Token, Idempotency-Key');
   res.header('Access-Control-Expose-Headers', 'X-Response-Time-Ms');
   if (req.method === 'OPTIONS') {
-    if (origin && !ALLOWED_ORIGIN_SET.has('*') && !ALLOWED_ORIGIN_SET.has(origin)) {
+    if (origin && !isAllowedOrigin(origin)) {
       return res.sendStatus(403);
     }
     return res.sendStatus(204);
   }
   next();
+});
+
+// Return JSON (not HTML/text) for body-parser errors so the frontend shows a useful message
+app.use((err: any, _req: Request, res: Response, next: (err?: any) => void) => {
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, error: 'The file is too large for this server. Please try a smaller file.' });
+  }
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, error: 'Invalid request body.' });
+  }
+  next(err);
 });
 
 // Lightweight server latency telemetry (>300ms slow path alerts, zero PII)
