@@ -6,6 +6,7 @@
 [build.environment]
   NODE_VERSION = "22"
   NPM_FLAGS = "--include=dev"
+  VITE_API_BASE_URL = "https://haitham-math-api-production.up.railway.app"
 
 [functions]
   node_bundler = "esbuild"
