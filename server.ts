@@ -38,18 +38,24 @@ app.use((req: Request, res: Response, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  if (
+  const isProdCsp =
     process.env.NODE_ENV === 'production' ||
-    process.env.RAILWAY_ENVIRONMENT ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_SERVICE_ID || process.env.RENDER);
+  if (
+    isProdCsp ||
     req.secure ||
     req.header('x-forwarded-proto') === 'https'
   ) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   if (!req.path.startsWith('/api/')) {
+    const scriptPolicy = isProdCsp ? "script-src 'self'" : "script-src 'self' 'unsafe-inline'";
+    const connectPolicy = isProdCsp
+      ? "connect-src 'self' https://haitham-math-api-production.up.railway.app"
+      : "connect-src 'self' ws: wss: https://haitham-math-api-production.up.railway.app";
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' https://haitham-math-api-production.up.railway.app; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      `default-src 'self'; ${scriptPolicy}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; ${connectPolicy}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
     );
   }
   next();
@@ -515,12 +521,15 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
   const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
   const isPdf = !fileMimeType || fileMimeType.includes('pdf') || fileBase64.startsWith('data:application/pdf');
 
+  let detectedPdfPages = 0;
+
   if (isPdf) {
     try {
       const buffer = Buffer.from(cleanBase64, 'base64');
       const { PDFParse } = await import('pdf-parse');
       const parser = new PDFParse(new Uint8Array(buffer));
       const pdfData = await parser.getText();
+      detectedPdfPages = Number(pdfData?.total) || (Array.isArray(pdfData?.pages) ? pdfData.pages.length : 0);
       const extracted = typeof pdfData === 'string' ? pdfData : (pdfData?.text || '');
       const meaningfulBody = extracted
         .replace(/Mr\.?\s*Haitham\s+Hussien/gi, '')
@@ -533,7 +542,7 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
         return extracted.trim();
       }
       if (extracted && extracted.trim().length > 25) {
-        console.log(`[PDF Extractor] Sparse text (${meaningfulBody.length} body chars) — running Vision OCR for embedded question/solution images...`);
+        console.log(`[PDF Extractor] Sparse text (${meaningfulBody.length} body chars across ${detectedPdfPages || '?'} pages) — running Vision OCR for embedded question/solution images...`);
       }
     } catch (pdfErr: any) {
       console.warn('PDFParse extraction notice:', pdfErr?.message);
@@ -546,13 +555,17 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
     const ocrResolution = mime.includes('pdf')
       ? PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH
       : PartMediaResolutionLevel.MEDIA_RESOLUTION_ULTRA_HIGH;
+    const pageScopeNote =
+      detectedPdfPages > 0
+        ? `This PDF has ${detectedPdfPages} total pages (Page 1 through Page ${detectedPdfPages}). Transcribe ALL ${detectedPdfPages} pages without skipping or stopping early.`
+        : 'Transcribe ALL pages from first page to last page without skipping or stopping early.';
     const ocrResponse = await generateWithRetry(
       {
         model: GRADING_MODEL,
         contents: [
           createPartFromBase64(cleanBase64, mime, ocrResolution),
           {
-            text: 'Transcribe EVERY question number, full question statement, diagram details, mark scheme rules ([M1]/[A1]), COMPLETE step-by-step worked solution, and final answer from ALL pages of this PDF verbatim in sequential order. Format cleanly with clear labels like "QUESTION 16 [2 Marks]". Output plain text only.',
+            text: `Transcribe EVERY question number, full question statement, diagram details, mark scheme rules ([M1]/[A1]), COMPLETE step-by-step worked solution, and final answer from ALL pages of this PDF verbatim in sequential order. ${pageScopeNote} Format cleanly with clear labels like "QUESTION 16 [2 Marks]". Output plain text only.`,
           },
         ],
         config: {
@@ -560,7 +573,7 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
         },
       },
       1,
-      65000,
+      detectedPdfPages > 5 ? 90000 : 65000,
       ['gemini-3-flash-preview', 'gemini-3.6-flash', 'gemini-3.1-flash-lite']
     );
     if (ocrResponse?.text && ocrResponse.text.trim().length > 25) {
@@ -1571,8 +1584,27 @@ app.post('/api/model-key/reset', requireEducatorAuth, (req: Request, res: Respon
 
 interface StudentPageImageInput {
   pageNumber?: number;
+  sourcePageNumber?: number;
+  tilePosition?: 'full' | 'left' | 'right';
   dataUrl: string;
   mimeType?: string;
+}
+
+async function detectPdfPageCountFromBase64(fileBase64?: string | null, fileMimeType?: string | null): Promise<number> {
+  if (!fileBase64) return 0;
+  const isPdf = !fileMimeType || fileMimeType.includes('pdf') || fileBase64.startsWith('data:application/pdf');
+  if (!isPdf) return 1;
+  try {
+    const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    const { PDFParse } = await import('pdf-parse');
+    const parser = new PDFParse(new Uint8Array(buffer));
+    const data = await parser.getText();
+    const total = Number(data?.total) || (Array.isArray(data?.pages) ? data.pages.length : 0);
+    return total > 0 ? total : 1;
+  } catch {
+    return 1;
+  }
 }
 
 /**
@@ -1616,7 +1648,11 @@ async function buildStudentMediaParts(params: {
       const pageNum = page.pageNumber || idx + 1;
       const cleanData = page.dataUrl.includes(',') ? page.dataUrl.split(',')[1] : page.dataUrl;
       const mime = page.mimeType || 'image/jpeg';
-      mediaParts.push({ text: `--- STUDENT HOMEWORK PAGE ${pageNum} ---` });
+      const tileNote =
+        page.sourcePageNumber && page.tilePosition && page.tilePosition !== 'full'
+          ? ` (Source PDF Page ${page.sourcePageNumber} ${page.tilePosition} half)`
+          : '';
+      mediaParts.push({ text: `--- STUDENT HOMEWORK PAGE ${pageNum} of ${validPages.length}${tileNote} ---` });
       mediaParts.push(createPartFromBase64(cleanData, mime, partResolution));
     });
 
@@ -1632,13 +1668,14 @@ async function buildStudentMediaParts(params: {
     const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
     const sendMime = fileMimeType || 'application/pdf';
     const isPdf = sendMime.includes('pdf');
+    const detectedPages = await detectPdfPageCountFromBase64(fileBase64, sendMime);
     const partResolution = isPdf
       ? PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH
       : PartMediaResolutionLevel.MEDIA_RESOLUTION_ULTRA_HIGH;
     const fileSizeBytes = Math.ceil(cleanBase64.length * 0.75);
 
     if (fileSizeBytes > 3 * 1024 * 1024) {
-      console.log(`[Gemini Files API] Uploading ${(fileSizeBytes / 1024 / 1024).toFixed(1)} MB file...`);
+      console.log(`[Gemini Files API] Uploading ${(fileSizeBytes / 1024 / 1024).toFixed(1)} MB file (${detectedPages} page(s))...`);
       const buffer = Buffer.from(cleanBase64, 'base64');
       const blob = new Blob([buffer], { type: sendMime });
       const uploadResult = await ai.files.upload({
@@ -1665,7 +1702,7 @@ async function buildStudentMediaParts(params: {
       mediaParts,
       cleanupFileNames,
       resolutionLabel: partResolution,
-      pageCount: 1,
+      pageCount: detectedPages || 1,
     };
   }
 
@@ -1820,7 +1857,7 @@ EXPECTED QUESTIONS INDEX (to help map handwritten labels like "1", "Q2(a)", etc.
 ${expectedRefs}
 
 TRANSCRIPTION RULES:
-1. Scan EVERY attached page top-to-bottom. Watch carefully for small exponents (e.g. x^2 vs x*2), negative signs (- vs +), division/fraction bars, brackets, radicals, decimals vs commas, and crossed-out rough work (note crossed-out vs kept answer).
+1. TOTAL ATTACHED PAGES: ${pageCount} (Page 1 through Page ${pageCount}). Scan EVERY SINGLE attached page top-to-bottom from Page 1 to Page ${pageCount} — NEVER stop early or skip pages 6..${pageCount}. Watch carefully for small exponents (e.g. x^2 vs x*2), negative signs (- vs +), division/fraction bars, brackets, radicals, decimals vs commas, and crossed-out rough work (note crossed-out vs kept answer).
 2. Read geometric diagrams, number lines, tables, coordinate graphs, and circled multiple-choice answers if present.
 3. Transcribe the student's EXACT math line by line (even if their arithmetic is wrong — never "fix" their mistake!).
 
@@ -1842,7 +1879,11 @@ Return ONLY valid JSON:
   ]
 }`;
 
-          const pass1TimeoutMs = onServerless ? Math.min(22000, Math.floor(getRemainingBudgetMs() * 0.45)) : 45000;
+          const pass1TimeoutMs = onServerless
+            ? Math.min(22000, Math.floor(getRemainingBudgetMs() * 0.45))
+            : pageCount >= 6
+            ? 65000
+            : 45000;
           const ocrResponse = await generateWithRetry(
             {
               model: GRADING_MODEL,
@@ -1967,7 +2008,7 @@ ${compactModelQuestions}
 
 ${pass1TranscriptionSummary ? `PASS-1 VERBATIM HANDWRITING TRANSCRIPTION (cross-check directly against the attached images):\n${pass1TranscriptionSummary}\n` : ''}
 ${effectiveSubmissionText ? `ADDITIONAL SUBMITTED TEXT:\n${effectiveSubmissionText}\n` : ''}
-${hasVisualMedia ? 'INSTRUCTIONS FOR ATTACHED IMAGES/PAGES: Inspect the original attached student pages directly before assigning each mark. Never invent working you cannot actually see on a page.' : ''}
+${hasVisualMedia ? `INSTRUCTIONS FOR ATTACHED IMAGES/PAGES: TOTAL PAGES ATTACHED = ${pageCount} (Pages 1 through ${pageCount}). Inspect ALL ${pageCount} attached pages in sequence before assigning any mark or declaring a question blank — never stop before Page ${pageCount}. Never invent working you cannot actually see on a page.` : ''}
 
 STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
 1. Return an entry for EVERY question listed in TARGET QUESTIONS above. NEVER skip any question.
@@ -1977,7 +2018,13 @@ STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
 5. Award full marks for mathematically equivalent forms (e.g. -2.5 = -5/2) and partial method marks [M1] when valid intermediate steps are shown.`;
 
         const contents: any = hasVisualMedia ? [...mediaParts, { text: gradePrompt }] : gradePrompt;
-        const gradeTimeoutMs = onServerless ? getRemainingBudgetMs() : pageCount > 12 ? 85000 : 55000;
+        const gradeTimeoutMs = onServerless
+          ? getRemainingBudgetMs()
+          : pageCount > 12
+          ? 95000
+          : pageCount >= 6
+          ? 70000
+          : 55000;
 
         const response = await generateWithRetry(
           {
@@ -3514,7 +3561,7 @@ app.post('/api/enrollments/:studentId/reject', requireEducatorAuth, (req: Reques
 });
 
 // POST student submits homework for Mr. Haitham to review manually (no instant AI run on student submit)
-app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) => {
+app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Response) => {
   try {
     const actor = (req as any).portalActor as PortalActor;
     if (actor.role === 'parent') {
@@ -3541,6 +3588,7 @@ app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) =>
       fileBase64 = null,
       fileMimeType = null,
       pageImages = null,
+      totalPdfPages = null,
       a3SpreadCount = 0,
     } = req.body || {};
 
@@ -3549,7 +3597,26 @@ app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) =>
       return res.status(400).json({ success: false, error: 'studentId and courseId are required.' });
     }
 
-    const pagesArr = Array.isArray(pageImages) ? pageImages.slice(0, 30) : [];
+    // Allow up to 50 rendered tiles (covers 25 full landscape A3 PDF pages split into left/right tiles)
+    const pagesArr = Array.isArray(pageImages)
+      ? pageImages
+          .filter((p: any) => p && typeof p.dataUrl === 'string' && p.dataUrl.trim().length > 20)
+          .slice(0, 50)
+      : [];
+    const distinctSourcePages = new Set(
+      pagesArr.map((p: any, idx: number) => Number(p?.sourcePageNumber) || Number(p?.pageNumber) || idx + 1)
+    ).size;
+    const expectedSourcePages = Math.min(25, Math.max(0, Number(totalPdfPages) || 0));
+    if (expectedSourcePages > 0 && pagesArr.length > 0 && distinctSourcePages < expectedSourcePages) {
+      console.warn(
+        `[Submission Mismatch] "${fileName}" expected ${expectedSourcePages} PDF pages, received ${distinctSourcePages} source pages (${pagesArr.length} tiles).`
+      );
+      return res.status(400).json({
+        success: false,
+        error: `Only ${distinctSourcePages} of ${expectedSourcePages} PDF pages were received. Please re-upload the PDF so no pages are lost.`,
+      });
+    }
+
     const cleanText = String(submissionText || '').trim();
     if (pagesArr.length === 0 && !fileBase64 && !cleanText) {
       return res.status(400).json({ success: false, error: 'Please upload a worksheet/photo or enter your working before submitting.' });
@@ -3569,6 +3636,14 @@ app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) =>
 
     const id = `sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const detectedA3Count = Number(a3SpreadCount) || pagesArr.filter((p: any) => p?.tilePosition === 'left').length;
+    const resolvedPageCount =
+      distinctSourcePages > 0
+        ? distinctSourcePages
+        : pagesArr.length > 0
+        ? pagesArr.length
+        : fileBase64
+        ? await detectPdfPageCountFromBase64(fileBase64, fileMimeType)
+        : 0;
     const record: HomeworkSubmissionRecord = {
       id,
       studentId: resolvedStudentId,
@@ -3584,7 +3659,7 @@ app.post('/api/submissions', requirePortalAuth, (req: Request, res: Response) =>
       submissionText: cleanText,
       fileName: fileName ? String(fileName) : null,
       fileMimeType: fileMimeType ? String(fileMimeType) : null,
-      pageCount: pagesArr.length > 0 ? pagesArr.length : fileBase64 ? 1 : 0,
+      pageCount: resolvedPageCount,
       a3SpreadCount: detectedA3Count,
       status: 'pending',
       submittedAt: new Date().toISOString(),

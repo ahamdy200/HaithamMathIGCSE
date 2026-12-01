@@ -183,7 +183,61 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
       headers: edHeaders,
     });
     assert.equal(delRes.status, 200);
+
+    // 6. Multi-page PDF integrity: 7-page submission retains all 7 pages; mismatched 5/7 rejects
+    const makeFakeJpeg = (label: number) => ({
+      pageNumber: label,
+      sourcePageNumber: label,
+      tilePosition: 'full',
+      pageFormat: 'A4',
+      mimeType: 'image/jpeg',
+      dataUrl: `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, label, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).toString('base64')}`,
+    });
+
+    const partial7of5 = await req('/api/submissions', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        studentId: 999999,
+        studentName: 'Test Student',
+        courseId: 'year-9',
+        assignment: '7 Page Integrity Check',
+        fileName: 'homework_7pages.pdf',
+        totalPdfPages: 7,
+        pageImages: [1, 2, 3, 4, 5].map(makeFakeJpeg),
+      }),
+    });
+    assert.equal(partial7of5.status, 400);
+    assert.match(partial7of5.json?.error || '', /5 of 7 PDF pages/);
+
+    const full7 = await req('/api/submissions', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        studentId: 999999,
+        studentName: 'Test Student',
+        courseId: 'year-9',
+        assignment: '7 Page Full Submission',
+        fileName: 'homework_7pages.pdf',
+        totalPdfPages: 7,
+        pageImages: [1, 2, 3, 4, 5, 6, 7].map(makeFakeJpeg),
+      }),
+    });
+    assert.equal(full7.status, 200);
+    assert.equal(full7.json?.submission?.pageCount, 7);
+
+    const detail7 = await req(`/api/submissions/${full7.json.submission.id}`, {
+      headers: edHeaders,
+    });
+    assert.equal(detail7.status, 200);
+    assert.equal(detail7.json?.submission?.pageImages?.length, 7);
+
+    await req(`/api/submissions/${full7.json.submission.id}`, {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
   } finally {
+    server.closeAllConnections?.();
     server.close();
   }
 });

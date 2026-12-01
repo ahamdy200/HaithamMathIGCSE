@@ -970,10 +970,16 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         setPageImages(rendered.pageImages);
         setPdfPageInfo({
           total: rendered.totalPages,
-          rendered: rendered.pageImages.length,
+          rendered: rendered.renderedSourcePages || rendered.pageImages.length,
           a3Spreads: rendered.a3SpreadCount || 0,
         });
-        if (rendered.truncated) {
+        if (rendered.failedPages && rendered.failedPages.length > 0) {
+          showToast(
+            'error',
+            `Warning: PDF has ${rendered.totalPages} pages, but page(s) ${rendered.failedPages.join(', ')} could not be rendered (${rendered.renderedSourcePages} of ${rendered.totalPages} rendered). Please re-export or upload those pages separately.`,
+            8000
+          );
+        } else if (rendered.truncated) {
           showToast(
             'info',
             `PDF has ${rendered.totalPages} pages — the first 25 pages were prepared (25-page maximum per homework).`
@@ -997,7 +1003,18 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       }
     } catch (err: any) {
       console.error('File processing failed:', err);
-      showToast('error', `Could not read pages from "${file.name}". Try a clearer PDF or image.`);
+      if (isPdf && file.size <= 15 * 1024 * 1024) {
+        // Fallback: preserve raw PDF base64 so server Gemini Files API / PDFParse can still read all pages
+        const reader = new FileReader();
+        reader.onload = (ev) => setFileBase64((ev.target?.result as string) || null);
+        reader.readAsDataURL(file);
+        showToast(
+          'info',
+          `Preview could not render "${file.name}" in browser, so the full PDF will be sent directly to the server.`
+        );
+      } else {
+        showToast('error', `Could not read pages from "${file.name}". Try a clearer PDF or image.`);
+      }
     } finally {
       setIsRenderingPages(false);
     }
@@ -1084,6 +1101,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           fileName: selectedFile?.name || (customTextWorking.trim() ? 'Typed_Working.txt' : null),
           fileBase64: pageImages.length > 0 ? null : fileBase64,
           fileMimeType: fileMimeType || null,
+          totalPdfPages: pdfPageInfo?.total || pageImages.length,
           a3SpreadCount: pdfPageInfo?.a3Spreads || 0,
           pageImages: pageImages.map((p) => ({
             pageNumber: p.pageNumber,
@@ -1411,6 +1429,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           fileName: selectedFile?.name || 'direct_sheet.pdf',
           fileBase64: pageImages.length > 0 ? null : fileBase64,
           fileMimeType: fileMimeType || null,
+          totalPdfPages: pdfPageInfo?.total || pageImages.length,
           pageImages: pageImages.map((p) => ({
             pageNumber: p.pageNumber,
             dataUrl: p.dataUrl,

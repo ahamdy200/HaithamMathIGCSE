@@ -18,6 +18,8 @@ export interface RenderedPageImage {
 export interface PdfRenderResult {
   pageImages: RenderedPageImage[];
   totalPages: number;
+  renderedSourcePages: number;
+  failedPages: number[];
   truncated: boolean;
   a3SpreadCount?: number;
 }
@@ -48,101 +50,155 @@ export async function renderPdfPagesToImages(
 ): Promise<PdfRenderResult> {
   const { maxPages = 25, quality = 0.88, contrastBoost = false } = options;
   const arrayBuffer = await file.arrayBuffer();
-  const loadingTask = getDocument({ data: new Uint8Array(arrayBuffer) });
+  const loadingTask = getDocument({
+    data: new Uint8Array(arrayBuffer),
+    stopAtErrors: false,
+  });
   const pdf = await loadingTask.promise;
 
   const totalPages = pdf.numPages;
   const pagesToRender = Math.min(totalPages, maxPages);
   // Adaptive JPEG sizing so 1-25 page PDFs render crisp handwriting while staying compact for API & server limits
   const targetLongestSide =
-    pagesToRender <= 4 ? 2200 : pagesToRender <= 8 ? 1900 : pagesToRender <= 15 ? 1500 : 1280;
-  const effectiveQuality = pagesToRender > 15 ? Math.min(quality, 0.82) : quality;
+    pagesToRender <= 4 ? 2000 : pagesToRender <= 8 ? 1750 : pagesToRender <= 15 ? 1450 : 1200;
+  const effectiveQuality =
+    pagesToRender <= 4
+      ? quality
+      : pagesToRender <= 12
+      ? Math.min(quality, 0.85)
+      : Math.min(quality, 0.8);
 
   const pageImages: RenderedPageImage[] = [];
+  const failedPages: number[] = [];
+  const renderedSourceSet = new Set<number>();
 
-  for (let pageNum = 1; pageNum <= pagesToRender; pageNum++) {
+  const renderSinglePage = async (pageNum: number, longestSideTarget: number, jpegQuality: number) => {
     const page = await pdf.getPage(pageNum);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const longestSide = Math.max(baseViewport.width, baseViewport.height, 1);
-    const scale = Math.min(3.2, Math.max(1.8, targetLongestSide / longestSide));
-    const viewport = page.getViewport({ scale });
-
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
+    try {
+      const baseViewport = page.getViewport({ scale: 1 });
+      const longestSide = Math.max(baseViewport.width, baseViewport.height, 1);
+      const scale = Math.min(3.2, Math.max(1.2, longestSideTarget / longestSide));
+      const viewport = page.getViewport({ scale });
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error(`Could not initialize 2D canvas for PDF page ${pageNum}`);
-    }
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
 
-    // White paper background so transparent PDF layers render cleanly in JPEG
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error(`Could not initialize 2D canvas for PDF page ${pageNum}`);
+      }
 
-    if (contrastBoost) {
-      ctx.filter = 'contrast(1.18) brightness(1.03)';
-    }
+      // White paper background so transparent PDF layers render cleanly in JPEG
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    await page.render({ canvasContext: ctx, viewport, canvas } as any).promise;
-    ctx.filter = 'none';
+      if (contrastBoost) {
+        ctx.filter = 'contrast(1.18) brightness(1.03)';
+      }
 
-    const a3Mode = options.a3SplitMode ?? 'auto';
-    const aspectRatio = canvas.width / Math.max(1, canvas.height);
-    const shouldSplitA3 =
-      a3Mode === 'always' ||
-      (a3Mode === 'auto' && aspectRatio > 1.32);
+      await page.render({ canvasContext: ctx, viewport, canvas } as any).promise;
+      ctx.filter = 'none';
 
-    if (shouldSplitA3) {
-      const overlapPx = Math.round(canvas.width * 0.04);
-      const halfWidth = Math.max(1, Math.round(canvas.width / 2) + overlapPx);
-      const rightStartX = Math.max(0, Math.round(canvas.width / 2) - overlapPx);
-      const rightWidth = Math.max(1, canvas.width - rightStartX);
+      const a3Mode = options.a3SplitMode ?? 'auto';
+      const aspectRatio = canvas.width / Math.max(1, canvas.height);
+      const shouldSplitA3 =
+        a3Mode === 'always' ||
+        (a3Mode === 'auto' && aspectRatio > 1.32);
 
-      const sliceToTile = (sx: number, sw: number, tilePosition: 'left' | 'right') => {
-        const tileCanvas = document.createElement('canvas');
-        tileCanvas.width = sw;
-        tileCanvas.height = canvas.height;
-        const tileCtx = tileCanvas.getContext('2d');
-        if (!tileCtx) return null;
-        tileCtx.fillStyle = '#ffffff';
-        tileCtx.fillRect(0, 0, sw, canvas.height);
-        tileCtx.drawImage(canvas, sx, 0, sw, canvas.height, 0, 0, sw, canvas.height);
-        return {
+      if (shouldSplitA3) {
+        const overlapPx = Math.round(canvas.width * 0.04);
+        const halfWidth = Math.max(1, Math.round(canvas.width / 2) + overlapPx);
+        const rightStartX = Math.max(0, Math.round(canvas.width / 2) - overlapPx);
+        const rightWidth = Math.max(1, canvas.width - rightStartX);
+
+        const sliceToTile = (sx: number, sw: number, tilePosition: 'left' | 'right') => {
+          const tileCanvas = document.createElement('canvas');
+          try {
+            tileCanvas.width = sw;
+            tileCanvas.height = canvas.height;
+            const tileCtx = tileCanvas.getContext('2d');
+            if (!tileCtx) return null;
+            tileCtx.fillStyle = '#ffffff';
+            tileCtx.fillRect(0, 0, sw, canvas.height);
+            tileCtx.drawImage(canvas, sx, 0, sw, canvas.height, 0, 0, sw, canvas.height);
+            return {
+              pageNumber: pageImages.length + 1,
+              sourcePageNumber: pageNum,
+              tilePosition,
+              pageFormat: 'A3' as const,
+              dataUrl: encodeCanvasToJpeg(tileCanvas, jpegQuality),
+              mimeType: 'image/jpeg',
+              width: tileCanvas.width,
+              height: tileCanvas.height,
+              rotation: 0,
+            };
+          } finally {
+            tileCanvas.width = 0;
+            tileCanvas.height = 0;
+          }
+        };
+
+        const leftTile = sliceToTile(0, halfWidth, 'left');
+        if (leftTile) pageImages.push(leftTile);
+        const rightTile = sliceToTile(rightStartX, rightWidth, 'right');
+        if (rightTile) pageImages.push(rightTile);
+      } else {
+        pageImages.push({
           pageNumber: pageImages.length + 1,
           sourcePageNumber: pageNum,
-          tilePosition,
-          pageFormat: 'A3' as const,
-          dataUrl: encodeCanvasToJpeg(tileCanvas, effectiveQuality),
+          tilePosition: 'full',
+          pageFormat: aspectRatio > 1.15 ? 'A3' : 'A4',
+          dataUrl: encodeCanvasToJpeg(canvas, jpegQuality),
           mimeType: 'image/jpeg',
-          width: tileCanvas.width,
-          height: tileCanvas.height,
+          width: canvas.width,
+          height: canvas.height,
           rotation: 0,
-        };
-      };
-
-      const leftTile = sliceToTile(0, halfWidth, 'left');
-      if (leftTile) pageImages.push(leftTile);
-      const rightTile = sliceToTile(rightStartX, rightWidth, 'right');
-      if (rightTile) pageImages.push(rightTile);
-    } else {
-      pageImages.push({
-        pageNumber: pageImages.length + 1,
-        sourcePageNumber: pageNum,
-        tilePosition: 'full',
-        pageFormat: aspectRatio > 1.15 ? 'A3' : 'A4',
-        dataUrl: encodeCanvasToJpeg(canvas, effectiveQuality),
-        mimeType: 'image/jpeg',
-        width: canvas.width,
-        height: canvas.height,
-        rotation: 0,
-      });
+        });
+      }
+      renderedSourceSet.add(pageNum);
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+      try {
+        page.cleanup();
+      } catch {
+        // ignore cleanup errors on older PDF objects
+      }
     }
+  };
+
+  try {
+    for (let pageNum = 1; pageNum <= pagesToRender; pageNum++) {
+      try {
+        await renderSinglePage(pageNum, targetLongestSide, effectiveQuality);
+      } catch (firstErr) {
+        console.warn(`[PDF Renderer] Retrying page ${pageNum}/${pagesToRender} at safer resolution:`, firstErr);
+        try {
+          await renderSinglePage(pageNum, 1200, 0.78);
+        } catch (retryErr) {
+          console.error(`[PDF Renderer] Failed to render page ${pageNum}/${pagesToRender}:`, retryErr);
+          failedPages.push(pageNum);
+        }
+      }
+    }
+  } finally {
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // ignore destroy errors
+    }
+  }
+
+  if (totalPages > 0 && pageImages.length === 0) {
+    throw new Error(`Could not render any pages from the ${totalPages}-page PDF.`);
   }
 
   return {
     pageImages,
     totalPages,
+    renderedSourcePages: renderedSourceSet.size,
+    failedPages,
     truncated: totalPages > pagesToRender,
     a3SpreadCount: pageImages.filter((p) => p.tilePosition === 'left').length,
   };
