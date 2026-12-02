@@ -507,7 +507,8 @@ Put one pair of brackets in each statement to make it correct.
 Total Marks: 10 Marks
 `;
 
-const ACTIVE_MODEL_KEY_FILE = path.resolve(__dirname, 'data', 'active-model-key.json');
+const PORTAL_DATA_ROOT = path.resolve(process.env.PORTAL_DATA_DIR || path.join(__dirname, 'data'));
+const ACTIVE_MODEL_KEY_FILE = path.join(PORTAL_DATA_ROOT, 'active-model-key.json');
 
 function loadPersistedModelKey() {
   try {
@@ -2415,7 +2416,7 @@ interface PortalState {
   demoBookings?: any[];
 }
 
-const DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = PORTAL_DATA_ROOT;
 const SUBMISSIONS_MEDIA_DIR = path.join(DATA_DIR, 'submissions');
 const COURSE_MATERIALS_DIR = path.join(DATA_DIR, 'course-materials');
 const MODEL_KEYS_DIR = path.join(DATA_DIR, 'model-keys');
@@ -2669,6 +2670,7 @@ function loadPortalState(): PortalState {
         revisions: Array.isArray(parsed?.revisions) ? parsed.revisions : [],
         pastPapers: Array.isArray(parsed?.pastPapers) ? parsed.pastPapers : [],
         assistantLogs: Array.isArray(parsed?.assistantLogs) ? parsed.assistantLogs : [],
+        demoBookings: Array.isArray(parsed?.demoBookings) ? parsed.demoBookings : [],
       };
       if (!cachedPortalState.foldersDefaultHiddenApplied) {
         const migrated: Record<string, CourseMajorFolderRecord[]> = {};
@@ -2712,6 +2714,7 @@ function loadPortalState(): PortalState {
     revisions: [],
     pastPapers: [],
     assistantLogs: [],
+    demoBookings: [],
   };
   return cachedPortalState;
 }
@@ -4602,7 +4605,7 @@ app.get('/api/courses/:courseId/videos', requirePortalAuth, (req: Request, res: 
   return res.json({ success: true, videos, deletedBuiltInVideos });
 });
 
-app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const {
     title,
     duration = '15:00',
@@ -4642,7 +4645,7 @@ app.post('/api/courses/:courseId/videos', requireEducatorAuth, (req: Request, re
   return res.json({ success: true, video: item, videos: state.customVideos[courseId] });
 });
 
-app.patch('/api/courses/:courseId/videos/:videoId', requireEducatorAuth, (req: Request, res: Response) => {
+app.patch('/api/courses/:courseId/videos/:videoId', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customVideos?.[courseId] || [];
@@ -4685,13 +4688,17 @@ app.delete('/api/courses/:courseId/videos/:videoId', requireLeadTeacherAuth, (re
     });
   }
   // If not in customVideos, mark as deleted built-in template video for this course
+  const cleanVidId = String(videoId || '').trim().slice(0, 100);
+  if (!cleanVidId) {
+    return res.status(400).json({ success: false, error: 'Invalid video ID.' });
+  }
   state.deletedBuiltInVideos = state.deletedBuiltInVideos || {};
   const prevDel = Array.isArray(state.deletedBuiltInVideos[courseId])
     ? state.deletedBuiltInVideos[courseId]
     : [];
-  if (!prevDel.includes(videoId)) {
-    state.deletedBuiltInVideos[courseId] = [...prevDel, videoId];
-    recordAssistantActivity(state, req, 'Deleted Template Video', videoId, undefined, courseId);
+  if (!prevDel.includes(cleanVidId)) {
+    state.deletedBuiltInVideos[courseId] = [...prevDel, cleanVidId].slice(-200);
+    recordAssistantActivity(state, req, 'Deleted Template Video', cleanVidId, undefined, courseId);
     savePortalState(state);
   }
   return res.json({
@@ -4736,7 +4743,7 @@ app.get('/api/courses/:courseId/materials', requirePortalAuth, (req: Request, re
   return res.json({ success: true, materials, deletedBuiltInMaterials });
 });
 
-app.post('/api/courses/:courseId/materials', requireEducatorAuth, (req: Request, res: Response) => {
+app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Request, res: Response) => {
   try {
     ensureDataDirs();
     const {
@@ -4892,13 +4899,17 @@ app.delete('/api/courses/:courseId/materials/:materialId', requireLeadTeacherAut
   }
 
   // Otherwise mark built-in template material as deleted for this course
+  const cleanMatId = String(materialId || '').trim().slice(0, 100);
+  if (!cleanMatId) {
+    return res.status(400).json({ success: false, error: 'Invalid material ID.' });
+  }
   state.deletedBuiltInMaterials = state.deletedBuiltInMaterials || {};
   const prevDel = Array.isArray(state.deletedBuiltInMaterials[courseId])
     ? state.deletedBuiltInMaterials[courseId]
     : [];
-  if (!prevDel.includes(materialId)) {
-    state.deletedBuiltInMaterials[courseId] = [...prevDel, materialId];
-    recordAssistantActivity(state, req, 'Deleted Template Item', materialId, undefined, courseId);
+  if (!prevDel.includes(cleanMatId)) {
+    state.deletedBuiltInMaterials[courseId] = [...prevDel, cleanMatId].slice(-200);
+    recordAssistantActivity(state, req, 'Deleted Template Item', cleanMatId, undefined, courseId);
     savePortalState(state);
   }
   return res.json({
@@ -4908,7 +4919,7 @@ app.delete('/api/courses/:courseId/materials/:materialId', requireLeadTeacherAut
   });
 });
 
-app.patch('/api/courses/:courseId/materials/:materialId', requireEducatorAuth, (req: Request, res: Response) => {
+app.patch('/api/courses/:courseId/materials/:materialId', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
   const courseId = req.params.courseId;
   const list = state.customMaterials?.[courseId] || [];
@@ -4983,7 +4994,7 @@ app.put('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request,
 
 app.post('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const { majorFolderId = null, name, hiddenForStudents } = req.body || {};
-  const cleanName = String(name || '').trim();
+  const cleanName = String(name || '').trim().slice(0, 100);
   if (!cleanName) {
     return res.status(400).json({ success: false, error: 'Folder name is required.' });
   }
@@ -4998,6 +5009,9 @@ app.post('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request
     if (!targetMajor) {
       return res.status(404).json({ success: false, error: 'Parent folder not found.' });
     }
+    if (targetMajor.subFolders.length >= 50) {
+      return res.status(400).json({ success: false, error: 'Maximum of 50 sub-folders per unit reached.' });
+    }
     const newSub: CourseSubFolderRecord = {
       id: `sf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
       name: cleanName,
@@ -5007,6 +5021,9 @@ app.post('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request
     created = newSub;
     recordAssistantActivity(state, req, 'Created Sub-Folder', cleanName, `Inside ${targetMajor.name}`, courseId);
   } else {
+    if (folders.length >= 50) {
+      return res.status(400).json({ success: false, error: 'Maximum of 50 unit folders per course reached.' });
+    }
     const newMajor: CourseMajorFolderRecord = {
       id: `mf_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
       name: cleanName,
@@ -5049,9 +5066,38 @@ app.delete('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Reque
       return res.status(404).json({ success: false, error: 'Sub-folder not found.' });
     }
     targetMajor.subFolders = targetMajor.subFolders.filter((sf) => sf.id !== subFolderId);
+    // Lock any custom items that belonged to the deleted sub-folder so they never expose publicly
+    if (Array.isArray(state.customMaterials?.[courseId])) {
+      state.customMaterials[courseId] = state.customMaterials[courseId].map((m: any) =>
+        (m.majorFolderId || 'mf-1') === majorFolderId && m.subFolderId === subFolderId
+          ? { ...m, hiddenForStudents: true, teacherOnly: true }
+          : m
+      );
+    }
+    if (Array.isArray(state.customVideos?.[courseId])) {
+      state.customVideos[courseId] = state.customVideos[courseId].map((v: any) =>
+        (v.majorFolderId || 'mf-1') === majorFolderId && v.subFolderId === subFolderId
+          ? { ...v, hiddenForStudents: true }
+          : v
+      );
+    }
     recordAssistantActivity(state, req, 'Deleted Sub-Folder', targetSub.name, `From ${targetMajor.name}`, courseId);
   } else {
     folders = folders.filter((f) => f.id !== majorFolderId);
+    if (Array.isArray(state.customMaterials?.[courseId])) {
+      state.customMaterials[courseId] = state.customMaterials[courseId].map((m: any) =>
+        (m.majorFolderId || 'mf-1') === majorFolderId
+          ? { ...m, hiddenForStudents: true, teacherOnly: true }
+          : m
+      );
+    }
+    if (Array.isArray(state.customVideos?.[courseId])) {
+      state.customVideos[courseId] = state.customVideos[courseId].map((v: any) =>
+        (v.majorFolderId || 'mf-1') === majorFolderId
+          ? { ...v, hiddenForStudents: true }
+          : v
+      );
+    }
     recordAssistantActivity(state, req, 'Deleted Course Folder', targetMajor.name, undefined, courseId);
   }
 
@@ -5071,7 +5117,7 @@ app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) =>
     return res.status(404).send('Material file not found.');
   }
 
-  // Enforce access control if this stored file is marked hidden/teacherOnly, is a lesson model key, or lives inside a hidden folder
+  // Enforce access control if this stored file is marked hidden/teacherOnly, is a lesson model key, or lives inside a hidden/deleted folder
   const state = loadPortalState();
   let isProtectedFile = rawName.startsWith('lesson_key_');
   for (const [cId, matList] of Object.entries(state.customMaterials || {})) {
@@ -5084,8 +5130,9 @@ app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) =>
       } else {
         const folders = normalizeCourseFolders(state.courseFolders?.[cId]);
         const mf = folders.find((f) => f.id === (found.majorFolderId || 'mf-1'));
-        const sf = mf?.subFolders.find((s) => s.id === (found.subFolderId || 'sf-1'));
-        if (mf?.hiddenForStudents || sf?.hiddenForStudents) {
+        const hasSub = Boolean(found.subFolderId && found.subFolderId !== 'root');
+        const sf = hasSub ? mf?.subFolders.find((s) => s.id === found.subFolderId) : undefined;
+        if (!mf || mf.hiddenForStudents || (hasSub && (!sf || sf.hiddenForStudents))) {
           isProtectedFile = true;
         }
       }
@@ -5486,36 +5533,78 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     phone = '',
   } = req.body || {};
 
-  const cleanFullName = String(fullName || '').trim();
-  const cleanUser = String(username || '').trim();
-  const cleanPass = String(password || '').trim();
+  const cleanFullName = String(fullName || '').trim().slice(0, 120);
+  const cleanEmail = String(email || '').trim().slice(0, 160);
+  const cleanPhone = String(phone || '').trim().slice(0, 40);
   const cleanDomain = String(domain || 'Mr.HaithamHusseinig').trim() || 'Mr.HaithamHusseinig';
 
   if (cleanFullName.length < 2) {
-    return res.status(400).json({ success: false, error: 'Please enter your full name.' });
+    return res.status(400).json({ success: false, error: 'Please enter the student full name.' });
   }
-  if (!/^[a-zA-Z0-9._-]{3,40}$/.test(cleanUser)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({
       success: false,
-      error: 'Username must be 3-40 characters (letters, numbers, dot, underscore, or hyphen).',
+      error: 'A valid parent email address is required.',
     });
   }
-  if (cleanPass.length < 6) {
-    return res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
-  }
-  if (['teacher', 'assistant', 'admin'].includes(cleanUser.toLowerCase())) {
-    return res.status(400).json({ success: false, error: 'That username is reserved.' });
+  if (cleanPhone.replace(/\D/g, '').length < 8) {
+    return res.status(400).json({
+      success: false,
+      error: 'A valid parent or student phone / WhatsApp number is required (at least 8 digits).',
+    });
   }
 
   const state = loadPortalState();
-  const duplicate = (state.directoryUsers || []).some(
-    (u) => u.username.toLowerCase() === cleanUser.toLowerCase()
-  );
-  if (duplicate) {
-    return res.status(409).json({
-      success: false,
-      error: 'An account with this username already exists. Please choose another username or sign in.',
-    });
+  let cleanUser = String(username || '').trim();
+  let cleanPass = String(password || '').trim();
+
+  if (cleanUser) {
+    if (!/^[a-zA-Z0-9._-]{3,40}$/.test(cleanUser)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Username must be 3-40 characters (letters, numbers, dot, underscore, or hyphen).',
+      });
+    }
+    if (['teacher', 'assistant', 'admin'].includes(cleanUser.toLowerCase())) {
+      return res.status(400).json({ success: false, error: 'That username is reserved.' });
+    }
+    const duplicate = (state.directoryUsers || []).some(
+      (u) => u.username.toLowerCase() === cleanUser.toLowerCase()
+    );
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        error: 'An account with this username already exists. Please choose another username or sign in.',
+      });
+    }
+  } else {
+    // Auto-generate a clean unique username when student registers without username/password fields
+    const baseSlug =
+      cleanFullName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '.')
+        .replace(/^\.+|\.+$/g, '')
+        .slice(0, 26) || `student.${Date.now().toString().slice(-5)}`;
+    const safeBase =
+      baseSlug.length < 3 || ['teacher', 'assistant', 'admin'].includes(baseSlug)
+        ? `student.${baseSlug}`
+        : baseSlug;
+    let candidate = safeBase;
+    let suffix = 2;
+    const existing = new Set((state.directoryUsers || []).map((u) => u.username.toLowerCase()));
+    while (existing.has(candidate.toLowerCase())) {
+      candidate = `${safeBase}${suffix}`;
+      suffix += 1;
+    }
+    cleanUser = candidate;
+  }
+
+  if (cleanPass) {
+    if (cleanPass.length < 6) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
+    }
+  } else {
+    cleanPass = `Math${crypto.randomInt(1000, 9999)}`;
   }
 
   const nextId = (state.directoryUsers || []).reduce((mx, u) => Math.max(mx, Number(u.id) || 0), 500) + 1;
@@ -5530,12 +5619,14 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     section: String(section || 'A').trim(),
     status: 'pending',
     attendanceMode: 'on_campus',
-    email: email ? String(email).trim() : undefined,
-    phone: phone ? String(phone).trim() : undefined,
+    email: cleanEmail,
+    phone: cleanPhone,
     createdAt: new Date().toISOString(),
   };
 
   state.directoryUsers = [newStudent, ...(state.directoryUsers || [])];
+  state.parentEmails = state.parentEmails || {};
+  state.parentEmails[String(nextId)] = cleanEmail;
 
   if (courseId && String(courseId).trim()) {
     state.enrollments[String(nextId)] = {
@@ -5558,7 +5649,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       courseId: courseId ? String(courseId) : undefined,
       studentId: nextId,
       title: `New Student Registration: ${cleanFullName}`,
-      message: `${cleanFullName} (@${cleanUser}) registered for ${courseTitle || grade} and is awaiting your approval.`,
+      message: `${cleanFullName} (@${cleanUser}) registered for ${courseTitle || grade} (Parent Email: ${cleanEmail}, Phone: ${cleanPhone}) and is awaiting your approval.`,
       type: 'assignment' as const,
       createdAt: new Date().toISOString(),
       readByUserIds: [] as number[],
@@ -5569,8 +5660,16 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   savePortalState(state);
   return res.json({
     success: true,
-    message: "Registration submitted! Your account is awaiting Mr. Haitham's approval.",
-    student: { id: nextId, username: cleanUser, fullName: cleanFullName, status: 'pending' },
+    message:
+      "Registration submitted! Mr. Haitham will review your request and send login details once approved.",
+    student: {
+      id: nextId,
+      username: cleanUser,
+      fullName: cleanFullName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      status: 'pending',
+    },
   });
 });
 
@@ -5828,6 +5927,12 @@ app.delete('/api/directory/users/:id', requireLeadTeacherAuth, (req: Request, re
   state.directoryUsers = (state.directoryUsers || []).filter((u) => u.id !== id);
   if (state.directoryUsers.length === before) {
     return res.status(404).json({ success: false, error: 'Account not found.' });
+  }
+  if (state.enrollments && state.enrollments[String(id)]) {
+    delete state.enrollments[String(id)];
+  }
+  if (state.parentEmails && state.parentEmails[String(id)]) {
+    delete state.parentEmails[String(id)];
   }
   savePortalState(state);
   return res.json({ success: true, customUsers: state.directoryUsers });
@@ -6540,6 +6645,41 @@ app.delete('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Respo
   const target = (state.lessons || []).find((l: any) => l.id === req.params.id);
   state.lessons = (state.lessons || []).filter((l: any) => l.id !== req.params.id);
   if (state.lessons.length === prevLen) return res.status(404).json({ success: false, error: 'Lesson not found.' });
+
+  // Clean up exclusively referenced uploaded lesson files on disk
+  const lessonUrlFields = [
+    'explainNotesUrl',
+    'quizUrl',
+    'quizModelAnswerUrl',
+    'homeworkUrl',
+    'homeworkModelAnswerUrl',
+    'extraSheetsUrl',
+    'extraSheetsModelAnswerUrl',
+  ];
+  const stillReferenced = new Set<string>();
+  for (const l of state.lessons) {
+    for (const f of lessonUrlFields) {
+      if (typeof l?.[f] === 'string' && l[f]) stillReferenced.add(l[f]);
+    }
+  }
+  const prefix = '/api/course-materials/file/';
+  for (const f of lessonUrlFields) {
+    const rawUrl = typeof target?.[f] === 'string' ? target[f] : '';
+    if (rawUrl.startsWith(prefix) && !stillReferenced.has(rawUrl)) {
+      try {
+        const fname = path.basename(decodeURIComponent(rawUrl.slice(prefix.length)));
+        if (fname.startsWith('lesson_file_') || fname.startsWith('lesson_key_')) {
+          const abs = path.resolve(COURSE_MATERIALS_DIR, fname);
+          if (abs.startsWith(path.resolve(COURSE_MATERIALS_DIR) + path.sep) && fs.existsSync(abs)) {
+            fs.unlinkSync(abs);
+          }
+        }
+      } catch {
+        // ignore disk cleanup errors
+      }
+    }
+  }
+
   recordAssistantActivity(state, req, 'Removed Lesson', target?.name || req.params.id, undefined, target?.courseId);
   savePortalState(state);
   return res.json({ success: true, lessons: state.lessons });
@@ -7110,12 +7250,21 @@ app.post('/api/email/test', requireLeadTeacherAuth, async (req: Request, res: Re
 });
 
 app.post('/api/demo-bookings', (req: Request, res: Response) => {
-  const name = String(req.body?.name || '').trim();
-  const phone = String(req.body?.phone || '').trim();
-  const level = String(req.body?.level || '').trim();
-  const targetDate = String(req.body?.targetDate || '').trim();
-  const targetDateIso = String(req.body?.targetDateIso || '').trim();
-  const timeSlot = String(req.body?.timeSlot || '').trim();
+  const rateKey = `demo-booking:${String(req.ip || 'local')}`;
+  const rateCheck = checkAuthRateLimit(rateKey);
+  if (!rateCheck.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Too many demo booking requests. Please wait ${rateCheck.waitSec}s.`,
+    });
+  }
+
+  const name = String(req.body?.name || '').trim().slice(0, 120);
+  const phone = String(req.body?.phone || '').trim().slice(0, 40);
+  const level = String(req.body?.level || '').trim().slice(0, 100);
+  const targetDate = String(req.body?.targetDate || '').trim().slice(0, 60);
+  const targetDateIso = String(req.body?.targetDateIso || '').trim().slice(0, 20);
+  const timeSlot = String(req.body?.timeSlot || '').trim().slice(0, 40);
   const attendeeType = req.body?.attendeeType === 'student' ? 'student' : 'student_parent';
   const notes = String(req.body?.notes || '').trim().slice(0, 800);
 
@@ -7158,6 +7307,18 @@ app.get('/api/demo-bookings', requireLeadTeacherAuth, (_req: Request, res: Respo
     success: true,
     bookings: Array.isArray(state.demoBookings) ? state.demoBookings : [],
   });
+});
+
+app.delete('/api/demo-bookings/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const prev = Array.isArray(state.demoBookings) ? state.demoBookings : [];
+  const next = prev.filter((b: any) => b?.id !== req.params.id);
+  if (next.length === prev.length) {
+    return res.status(404).json({ success: false, error: 'Demo booking not found.' });
+  }
+  state.demoBookings = next;
+  savePortalState(state);
+  return res.json({ success: true, bookings: next });
 });
 
 // Ensure unknown /api/* paths always return JSON 404 instead of SPA index.html

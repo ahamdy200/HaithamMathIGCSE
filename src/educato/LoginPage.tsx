@@ -14,7 +14,7 @@ import {
 import { useAuth } from './AuthContext';
 import { DOMAINS } from './students';
 import { COURSES } from './courses';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 import { WhyHaithamFeatureSection } from '../components/landing/WhyHaithamFeatureSection';
@@ -60,8 +60,18 @@ export function LoginPage() {
         setDemoDropdownOpen(false);
       }
     };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDemoDropdownOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
   }, []);
 
   const launchDemoTest = (track: DemoTrackId) => {
@@ -99,6 +109,24 @@ export function LoginPage() {
     setSuccessMsg('');
     setIsSubmitting(true);
     if (isRegistering) {
+      const trimmedName = fullName.trim();
+      const trimmedEmail = regEmail.trim();
+      const trimmedPhone = regPhone.trim();
+      if (trimmedName.length < 2) {
+        setError('Please enter the student full name.');
+        setIsSubmitting(false);
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setError('Please enter a valid parent email address.');
+        setIsSubmitting(false);
+        return;
+      }
+      if (trimmedPhone.replace(/\D/g, '').length < 8) {
+        setError('Please enter a valid phone / WhatsApp number (at least 8 digits).');
+        setIsSubmitting(false);
+        return;
+      }
       try {
         const selectedCourse = COURSES.find((c) => c.id === regCourseId);
         const res = await fetch(apiUrl('/api/auth/register'), {
@@ -106,26 +134,23 @@ export function LoginPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             domain,
-            fullName: fullName.trim(),
-            username: username.trim(),
-            password: password.trim(),
+            fullName: trimmedName,
             courseId: selectedCourse?.id || regCourseId,
             courseTitle: selectedCourse?.name || regCourseId,
             grade: selectedCourse?.name || 'Year 9',
-            email: regEmail.trim(),
-            phone: regPhone.trim(),
+            email: trimmedEmail,
+            phone: trimmedPhone,
           }),
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.success) {
-          setError(data?.error || 'Could not complete registration.');
+        const parsed = await safeParseJson<any>(res);
+        if (!parsed.ok || !parsed.data?.success) {
+          setError(parsed.error || parsed.data?.error || 'Could not complete registration.');
         } else {
           setSuccessMsg(
-            data?.message || "Registration submitted! Waiting for Mr. Haitham's approval."
+            parsed.data?.message ||
+              "Registration submitted! Mr. Haitham will review your request and send login details once approved."
           );
           setFullName('');
-          setUsername('');
-          setPassword('');
           setRegEmail('');
           setRegPhone('');
           setStudentAction('signin');
@@ -553,21 +578,26 @@ export function LoginPage() {
                   {isRegistering && (
                     <>
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                        <label htmlFor="reg-fullname" className="block text-sm font-medium text-gray-700 mb-1">
+                          Full Name <span className="text-red-500">*</span>
+                        </label>
                         <input
+                          id="reg-fullname"
                           type="text"
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm"
                           placeholder="Student full name"
+                          autoComplete="name"
                           required
                         />
                       </div>
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Class / Math Group
+                        <label htmlFor="reg-course" className="block text-sm font-medium text-gray-700 mb-1">
+                          Class / Math Group <span className="text-red-500">*</span>
                         </label>
                         <select
+                          id="reg-course"
                           value={regCourseId}
                           onChange={(e) => setRegCourseId(e.target.value)}
                           className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
@@ -581,27 +611,33 @@ export function LoginPage() {
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            Parent Email (Optional)
+                          <label htmlFor="reg-parent-email" className="block text-xs font-medium text-gray-700 mb-1">
+                            Parent Email <span className="text-red-500">*</span>
                           </label>
                           <input
+                            id="reg-parent-email"
                             type="email"
                             value={regEmail}
                             onChange={(e) => setRegEmail(e.target.value)}
-                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
+                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
                             placeholder="parent@example.com"
+                            autoComplete="email"
+                            required
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-gray-600 mb-1">
-                            Phone / WhatsApp (Optional)
+                          <label htmlFor="reg-phone" className="block text-xs font-medium text-gray-700 mb-1">
+                            Phone / WhatsApp <span className="text-red-500">*</span>
                           </label>
                           <input
-                            type="text"
+                            id="reg-phone"
+                            type="tel"
                             value={regPhone}
                             onChange={(e) => setRegPhone(e.target.value)}
-                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white"
+                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
                             placeholder="+20 1..."
+                            autoComplete="tel"
+                            required
                           />
                         </div>
                       </div>
@@ -609,8 +645,11 @@ export function LoginPage() {
                   )}
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">School Domain</label>
+                    <label htmlFor="login-domain" className="block text-sm font-medium text-gray-700 mb-1">
+                      School Domain
+                    </label>
                     <select
+                      id="login-domain"
                       value={domain}
                       onChange={(e) => setDomain(e.target.value)}
                       className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
@@ -623,39 +662,51 @@ export function LoginPage() {
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Username</label>
-                    <input
-                      type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
-                      placeholder={tabMeta.usernamePlaceholder}
-                      required
-                    />
-                  </div>
+                  {!isRegistering && (
+                    <>
+                      <div>
+                        <label htmlFor="login-username" className="block text-sm font-medium text-gray-700 mb-1">
+                          Username
+                        </label>
+                        <input
+                          id="login-username"
+                          type="text"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                          placeholder={tabMeta.usernamePlaceholder}
+                          autoComplete="username"
+                          required
+                        />
+                      </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className="w-full px-3.5 pr-10 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
-                        placeholder={isRegistering ? 'Choose a password (min 6 chars)' : 'Enter your password'}
-                        required
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showPassword ? 'Hide' : 'Show'}
-                      </button>
-                    </div>
-                  </div>
+                      <div>
+                        <label htmlFor="login-password" className="block text-sm font-medium text-gray-700 mb-1">
+                          Password
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="login-password"
+                            type={showPassword ? 'text' : 'password'}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            className="w-full px-3.5 pr-10 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                            placeholder="Enter your password"
+                            autoComplete="current-password"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showPassword ? 'Hide' : 'Show'}
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <button
                     type="submit"

@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Bell, CheckCircle2, ChevronDown, Users, X, ArrowUpRight, Search } from 'lucide-react';
+import { Bell, Calendar, CheckCircle2, ChevronDown, Users, X, ArrowUpRight, Search, Trash2 } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { COURSES, Course, CourseEnrollment } from './courses';
-import { STUDENTS, RCIS_CAPACITY } from './students';
-import { apiUrl } from '../utils/apiBase';
+import { STUDENTS } from './students';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
 import { swrFetch } from '../utils/swrCache';
@@ -85,31 +85,46 @@ export function DashboardPage({
   const [assignPickerOpen, setAssignPickerOpen] = useState<boolean>(false);
   const [parentPickerOpen, setParentPickerOpen] = useState<boolean>(false);
   const [studentPickerQuery, setStudentPickerQuery] = useState<string>('');
+  const [demoBookings, setDemoBookings] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!showCsvImportModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCsvImportModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCsvImportModal]);
 
   const loadTeacherData = useCallback(async () => {
     if (!isTeacher) return;
     try {
       const headers = educatorAuthHeaders();
-      const [enrRes, subRes, dirRes, outboxRes] = await Promise.all([
+      const [enrRes, subRes, dirRes, outboxRes, demoRes] = await Promise.all([
         fetch(apiUrl('/api/enrollments'), { headers }),
         fetch(apiUrl('/api/submissions?role=teacher'), { headers }),
         fetch(apiUrl('/api/directory/users'), { headers }),
         fetch(apiUrl('/api/outbox'), { headers }),
+        fetch(apiUrl('/api/demo-bookings'), { headers }),
       ]);
-      if (enrRes.ok) {
-        const data = await enrRes.json();
-        setAllEnrollments(Array.isArray(data?.enrollments) ? data.enrollments : []);
+      const [enrP, subP, dirP, outP, demoP] = await Promise.all([
+        safeParseJson<any>(enrRes),
+        safeParseJson<any>(subRes),
+        safeParseJson<any>(dirRes),
+        safeParseJson<any>(outboxRes),
+        safeParseJson<any>(demoRes),
+      ]);
+      if (enrP.ok && enrP.data) {
+        setAllEnrollments(Array.isArray(enrP.data?.enrollments) ? enrP.data.enrollments : []);
       }
-      if (subRes.ok) {
-        const subData = await subRes.json();
-        const subs = Array.isArray(subData?.submissions) ? subData.submissions : [];
+      if (subP.ok && subP.data) {
+        const subs = Array.isArray(subP.data?.submissions) ? subP.data.submissions : [];
         setPendingSubmissionsCount(subs.filter((s: any) => s.status === 'pending').length);
       }
-      if (dirRes.ok) {
-        const dirData = await dirRes.json();
-        const custom = Array.isArray(dirData?.customUsers) ? dirData.customUsers : [];
+      if (dirP.ok && dirP.data) {
+        const custom = Array.isArray(dirP.data?.customUsers) ? dirP.data.customUsers : [];
         setDirectorySeats(custom);
-        setParentEmailsMap(dirData?.parentEmails || {});
+        setParentEmailsMap(dirP.data?.parentEmails || {});
         setActiveSeatsCount(custom.length);
         const firstStudent = custom.find((u: DirectorySeatUser) => u.role === 'student');
         if (firstStudent) {
@@ -117,14 +132,33 @@ export function DashboardPage({
           setEditParentStudentId((prev) => (prev > 0 ? prev : firstStudent.id));
         }
       }
-      if (outboxRes.ok) {
-        const outData = await outboxRes.json();
-        setOutboxCount(Array.isArray(outData?.outbox) ? outData.outbox.length : 0);
+      if (outP.ok && outP.data) {
+        setOutboxCount(Array.isArray(outP.data?.outbox) ? outP.data.outbox.length : 0);
+      }
+      if (demoP.ok && demoP.data) {
+        setDemoBookings(Array.isArray(demoP.data?.bookings) ? demoP.data.bookings : []);
       }
     } catch (err) {
       console.error('Failed to load educator dashboard data:', err);
     }
   }, [isTeacher]);
+
+  const handleDismissDemoBooking = async (bookingId: string) => {
+    try {
+      const res = await fetch(apiUrl(`/api/demo-bookings/${bookingId}`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok) {
+        setDirectoryNotice(parsed.error || 'Could not remove demo booking.');
+        return;
+      }
+      setDemoBookings(Array.isArray(parsed.data?.bookings) ? parsed.data.bookings : []);
+    } catch {
+      setDirectoryNotice('Network error removing demo booking.');
+    }
+  };
 
   const loadParentData = useCallback(async () => {
     if (!isParent || !user?.linkedStudentId) return;
@@ -241,7 +275,7 @@ export function DashboardPage({
         STUDENTS.find((s) => s.id === studentId) ||
         directorySeats.find((u) => u.id === studentId);
       const course = overrideCourseId ? COURSES.find((c) => c.id === overrideCourseId) : undefined;
-      await fetch(apiUrl(`/api/enrollments/${studentId}/approve`), {
+      const res = await fetch(apiUrl(`/api/enrollments/${studentId}/approve`), {
         method: 'POST',
         headers: educatorAuthHeaders(),
         body: JSON.stringify({
@@ -251,7 +285,14 @@ export function DashboardPage({
           studentName: st?.fullName,
         }),
       });
-      await loadTeacherData();
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok) {
+        setDirectoryNotice(parsed.error || 'Could not approve enrollment.');
+      } else {
+        await loadTeacherData();
+      }
+    } catch {
+      setDirectoryNotice('Network error approving enrollment.');
     } finally {
       setActionBusyId(null);
     }
@@ -260,14 +301,21 @@ export function DashboardPage({
   const handleTeacherReject = async (studentId: number) => {
     setActionBusyId(studentId);
     try {
-      await fetch(apiUrl(`/api/enrollments/${studentId}/reject`), {
+      const res = await fetch(apiUrl(`/api/enrollments/${studentId}/reject`), {
         method: 'POST',
         headers: educatorAuthHeaders(),
         body: JSON.stringify({
           teacherNote: 'Please select your assigned class group and resubmit for approval.',
         }),
       });
-      await loadTeacherData();
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok) {
+        setDirectoryNotice(parsed.error || 'Could not reject enrollment.');
+      } else {
+        await loadTeacherData();
+      }
+    } catch {
+      setDirectoryNotice('Network error rejecting enrollment.');
     } finally {
       setActionBusyId(null);
     }
@@ -285,10 +333,15 @@ export function DashboardPage({
           courseTitle: pendingEnr?.courseTitle,
         }),
       });
-      if (res.ok) {
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok) {
         setDirectoryNotice(`Approved & activated ${student.fullName} (@${student.username}).`);
         await loadTeacherData();
+      } else {
+        setDirectoryNotice(parsed.error || 'Could not approve registration.');
       }
+    } catch {
+      setDirectoryNotice('Network error approving registration.');
     } finally {
       setActionBusyId(null);
     }
@@ -301,10 +354,15 @@ export function DashboardPage({
         method: 'DELETE',
         headers: educatorAuthHeaders(),
       });
-      if (res.ok) {
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok) {
         setDirectoryNotice(`Declined & removed pending registration for ${student.fullName}.`);
         await loadTeacherData();
+      } else {
+        setDirectoryNotice(parsed.error || 'Could not remove registration.');
       }
+    } catch {
+      setDirectoryNotice('Network error removing registration.');
     } finally {
       setActionBusyId(null);
     }
@@ -314,15 +372,22 @@ export function DashboardPage({
     e.preventDefault();
     if (!editParentEmailVal.trim()) return;
     setDirectoryNotice(null);
-    const res = await fetch(apiUrl('/api/directory/parent-email'), {
-      method: 'POST',
-      headers: educatorAuthHeaders(),
-      body: JSON.stringify({ studentId: editParentStudentId, parentEmail: editParentEmailVal.trim() }),
-    });
-    if (res.ok) {
-      setDirectoryNotice(`Saved parent notification email for Student #${editParentStudentId}.`);
-      setEditParentEmailVal('');
-      await loadTeacherData();
+    try {
+      const res = await fetch(apiUrl('/api/directory/parent-email'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({ studentId: editParentStudentId, parentEmail: editParentEmailVal.trim() }),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok) {
+        setDirectoryNotice(`Saved parent notification email for Student #${editParentStudentId}.`);
+        setEditParentEmailVal('');
+        await loadTeacherData();
+      } else {
+        setDirectoryNotice(parsed.error || 'Could not save parent email.');
+      }
+    } catch {
+      setDirectoryNotice('Network error saving parent email.');
     }
   };
 
@@ -351,16 +416,24 @@ export function DashboardPage({
       setDirectoryNotice('No valid rows found. Format: username,password,Full Name,student|parent,Mr.HaithamHusseinig,parent@email');
       return;
     }
-    const res = await fetch(apiUrl('/api/directory/users'), {
-      method: 'POST',
-      headers: educatorAuthHeaders(),
-      body: JSON.stringify({ users: parsedUsers }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setDirectoryNotice(`Imported ${data.addedCount || parsedUsers.length} account(s) into Mr.HaithamHusseinig Directory.`);
-      setCsvImportText('');
-      await loadTeacherData();
+    try {
+      const res = await fetch(apiUrl('/api/directory/users'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({ users: parsedUsers }),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok) {
+        setDirectoryNotice(
+          `Imported ${parsed.data?.addedCount || parsedUsers.length} account(s) into Mr.HaithamHusseinig Directory.`
+        );
+        setCsvImportText('');
+        await loadTeacherData();
+      } else {
+        setDirectoryNotice(parsed.error || 'Could not import CSV seats.');
+      }
+    } catch {
+      setDirectoryNotice('Network error importing CSV seats.');
     }
   };
 
@@ -626,9 +699,6 @@ export function DashboardPage({
   const approvedEnrollments = allEnrollments.filter((e) => e.status === 'approved');
   const studentCourse = !isTeacher ? visibleCourses[0] : null;
   const featuredContinueCourse = studentCourse || visibleCourses[2] || visibleCourses[0] || COURSES[0];
-  const studentMaterialCount = studentCourse
-    ? studentCourse.materials.filter((m) => !m.teacherOnly).length
-    : 0;
 
   const filteredDashboardCourses = visibleCourses.filter((c) => {
     const q = courseSearch.trim().toLowerCase();
@@ -956,7 +1026,9 @@ export function DashboardPage({
                         </p>
                         <p className="text-xs text-indigo-900 mt-0.5">
                           Requested Group: <strong>{pendingReq?.courseTitle || stu.grade || 'IGCSE'}</strong>
-                          {stu.email ? ` · ${stu.email}` : ''}
+                          {stu.email ? ` · Parent Email: ${stu.email}` : ''}
+                          {stu.phone ? ` · Phone: ${stu.phone}` : ''}
+                          {stu.password ? ` · Temp Pass: ${stu.password}` : ''}
                         </p>
                       </div>
                     </div>
@@ -1276,9 +1348,60 @@ export function DashboardPage({
         );
       })()}
 
+      {/* Educator Free Demo Bookings Panel */}
+      {isTeacher && demoBookings.length > 0 && (
+        <div className="bg-white rounded-2xl border border-[#DCE5F0] p-6 space-y-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#163252]" />
+              <h2 className="text-base font-bold text-[#13294B] math-serif">
+                Free Live Demo Bookings ({demoBookings.length})
+              </h2>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-500">
+              Submitted via public landing page
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {demoBookings.slice(0, 12).map((b: any) => (
+              <div
+                key={b.id}
+                className="rounded-xl border border-[#DCE5F0] bg-[#F7F6F2] p-3.5 flex items-start justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-bold text-[#13294B] truncate">{b.name}</p>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF4FA] text-[#163252] border border-[#C5D6E8]">
+                      {b.level || 'IGCSE'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#355070]">
+                    <strong>{b.targetDate}</strong> · {b.timeSlot} (
+                    {b.attendeeType === 'student' ? 'Student Only' : 'Student & Parent'})
+                  </p>
+                  <p className="text-xs font-mono text-[#163252]">Phone / WhatsApp: {b.phone}</p>
+                  {b.notes && <p className="text-[11px] text-slate-600 italic">&ldquo;{b.notes}&rdquo;</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDismissDemoBooking(b.id)}
+                  title="Dismiss booking"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Clean Modal for Bulk Roster & CSV Import */}
       {showCsvImportModal && isTeacher && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Roster and CSV Import"
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setShowCsvImportModal(false)}
         >
@@ -1631,13 +1754,13 @@ export function DashboardPage({
               ))}
             </div>
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={courseSearch}
                 onChange={(e) => setCourseSearch(e.target.value)}
                 placeholder="Search courses or syllabus..."
-                className="pl-8 pr-3.5 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs text-slate-800 w-64 outline-none focus:border-[#1B365D]"
+                className="ps-8 pe-3.5 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs text-slate-800 w-64 outline-none focus:border-[#1B365D]"
               />
             </div>
           </div>

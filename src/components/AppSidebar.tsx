@@ -152,7 +152,7 @@ export function AppSidebar({
     }
   }, [isDesktopCollapsed]);
 
-  // Global Cmd+\ (macOS) / Ctrl+\ (Windows/Linux) shortcut.
+  // Global Cmd+\ (macOS) / Ctrl+\ (Windows/Linux) shortcut + Escape closes mobile drawer.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.code === 'Backslash')) {
@@ -162,11 +162,13 @@ export function AppSidebar({
         setRailTooltip(null);
         suppressHoverRef.current = true;
         onToggleDesktopCollapse();
+      } else if (e.key === 'Escape' && isOpenMobile) {
+        onCloseMobile();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onToggleDesktopCollapse]);
+  }, [onToggleDesktopCollapse, isOpenMobile, onCloseMobile]);
 
   useEffect(() => {
     return () => clearHoverTimer();

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Calendar, CheckCircle2, Clock, ExternalLink, MessageCircle, UserCheck, Users, X } from 'lucide-react';
-import { apiUrl } from '../../utils/apiBase';
+import { apiUrl, safeParseJson } from '../../utils/apiBase';
 
 const LEVEL_OPTIONS = [
   'Pre-IGCSE (Y6–Y8)',
@@ -65,20 +65,6 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState<DemoBookingRecord | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, onClose]);
-
   const resetForm = () => {
     setConfirmed(null);
     setError('');
@@ -86,6 +72,25 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
     setPhone('');
     setNotes('');
   };
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -106,7 +111,7 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
     }
 
     setSubmitting(true);
-    const record: DemoBookingRecord = {
+    const payload: DemoBookingRecord = {
       id: `demo_${Date.now()}`,
       name: trimmedName,
       phone: trimmedPhone,
@@ -120,56 +125,73 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
     };
 
     try {
-      const existingRaw = localStorage.getItem('mr_haitham_demo_bookings');
-      const existing: DemoBookingRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
-      localStorage.setItem('mr_haitham_demo_bookings', JSON.stringify([record, ...existing].slice(0, 20)));
-    } catch {
-      // ignore storage errors
-    }
-
-    try {
-      await fetch(apiUrl('/api/demo-bookings'), {
+      const res = await fetch(apiUrl('/api/demo-bookings'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      }).catch(() => {});
+        body: JSON.stringify(payload),
+      });
+      const parsed = await safeParseJson<{ success?: boolean; booking?: DemoBookingRecord; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.success) {
+        setError(parsed.error || parsed.data?.error || 'Could not save booking. Please try again.');
+        return;
+      }
+      const savedRecord = parsed.data.booking || payload;
+      try {
+        const existingRaw = localStorage.getItem('mr_haitham_demo_bookings');
+        const existing: DemoBookingRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
+        localStorage.setItem('mr_haitham_demo_bookings', JSON.stringify([savedRecord, ...existing].slice(0, 20)));
+      } catch {
+        // ignore storage errors
+      }
+      setConfirmed(savedRecord);
+      try {
+        void confetti({ particleCount: 100, spread: 75, origin: { y: 0.5 } });
+      } catch {
+        // fallback safely if canvas is unavailable
+      }
+    } catch {
+      setError('Network error saving your demo booking. Please check your connection and try again.');
     } finally {
       setSubmitting(false);
     }
-
-    setConfirmed(record);
-    try {
-      void confetti({ particleCount: 100, spread: 75, origin: { y: 0.5 } });
-    } catch {
-      // fallback safely if canvas is unavailable
-    }
   };
 
+  const configuredWhatsapp = String(
+    (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || ''
+  ).replace(/\D/g, '');
+  const whatsappText = confirmed
+    ? `Hello Mr. Haitham, I booked a Free 30-Min Live Demo (${confirmed.level}) for ${confirmed.name} on ${confirmed.targetDate} at ${confirmed.timeSlot} (${
+        confirmed.attendeeType === 'student_parent' ? 'Student & Parent' : 'Student Only'
+      }). WhatsApp: ${confirmed.phone}${confirmed.notes ? ` | Notes: ${confirmed.notes}` : ''}`
+    : '';
   const whatsappHref = confirmed
-    ? `https://wa.me/201000000000?text=${encodeURIComponent(
-        `Hello Mr. Haitham, I booked a Free 30-Min Live Demo (${confirmed.level}) for ${confirmed.name} on ${confirmed.targetDate} at ${confirmed.timeSlot} (${
-          confirmed.attendeeType === 'student_parent' ? 'Student & Parent' : 'Student Only'
-        }). WhatsApp: ${confirmed.phone}${confirmed.notes ? ` | Notes: ${confirmed.notes}` : ''}`
-      )}`
+    ? `https://wa.me/${configuredWhatsapp}?text=${encodeURIComponent(whatsappText)}`
     : '#';
 
   const googleCalendarHref = confirmed
     ? (() => {
         const ymd = confirmed.targetDateIso.replace(/-/g, '');
+        const slotMap: Record<string, [string, string]> = {
+          '4:00 PM Cairo': ['160000', '163000'],
+          '5:30 PM Cairo': ['173000', '180000'],
+          '7:00 PM Cairo': ['190000', '193000'],
+          '8:30 PM Cairo': ['203000', '210000'],
+        };
+        const [startT, endT] = slotMap[confirmed.timeSlot] || ['173000', '180000'];
         const title = `Free IGCSE Math Live Demo — Mr. Haitham (${confirmed.level})`;
         const details = `Student: ${confirmed.name} | Attendance: ${
           confirmed.attendeeType === 'student_parent' ? 'Student & Parent' : 'Student Only'
         } | Time: ${confirmed.timeSlot}`;
         return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
           title
-        )}&dates=${ymd}/${ymd}&details=${encodeURIComponent(details)}`;
+        )}&dates=${ymd}T${startT}/${ymd}T${endT}&ctz=Africa/Cairo&details=${encodeURIComponent(details)}`;
       })()
     : '#';
 
   return (
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
-      onClick={onClose}
+      onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-label="Book a Free 30-Minute Live Demo"

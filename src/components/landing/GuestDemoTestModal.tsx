@@ -30,8 +30,8 @@ const DEMO_TRACKS: Record<
         id: 'ol-1',
         topic: 'Surds & Indices',
         prompt: 'Rationalize and simplify: 12 / (√5 − 1)',
-        options: ['3(√5 + 1)', '3(√5 − 1)', '6(√5 + 1)', '12√5 + 3'],
-        correctIndex: 0,
+        options: ['3(√5 − 1)', '3(√5 + 1)', '6(√5 + 1)', '12√5 + 3'],
+        correctIndex: 1,
         explanation:
           'Multiply numerator and denominator by (√5 + 1): 12(√5 + 1) / (5 − 1) = 12(√5 + 1) / 4 = 3(√5 + 1).',
       },
@@ -39,8 +39,8 @@ const DEMO_TRACKS: Record<
         id: 'ol-2',
         topic: 'Quadratic Equations',
         prompt: 'Solve for x: 2x² − 7x + 3 = 0',
-        options: ['x = 1/2 or x = 3', 'x = −1/2 or x = −3', 'x = 3/2 or x = 1', 'x = 2 or x = 3'],
-        correctIndex: 0,
+        options: ['x = −1/2 or x = −3', 'x = 3/2 or x = 1', 'x = 2 or x = 3', 'x = 1/2 or x = 3'],
+        correctIndex: 3,
         explanation:
           'Factorize: (2x − 1)(x − 3) = 0, giving x = 1/2 or x = 3.',
       },
@@ -59,8 +59,8 @@ const DEMO_TRACKS: Record<
         topic: 'Simultaneous Gradient',
         prompt:
           'Line L passes through (2, 7) and is perpendicular to y = (1/3)x − 4. What is the gradient of line L?',
-        options: ['−3', '3', '−1/3', '1/3'],
-        correctIndex: 0,
+        options: ['3', '−1/3', '−3', '1/3'],
+        correctIndex: 2,
         explanation:
           'Perpendicular gradients multiply to −1: m × (1/3) = −1 ⇒ m = −3.',
       },
@@ -69,8 +69,8 @@ const DEMO_TRACKS: Record<
         topic: 'Trigonometry',
         prompt:
           'In a right-angled triangle, the opposite side to angle θ is 6 cm and the hypotenuse is 10 cm. What is cos θ?',
-        options: ['0.8', '0.6', '0.75', '1.25'],
-        correctIndex: 0,
+        options: ['0.6', '0.8', '0.75', '1.25'],
+        correctIndex: 1,
         explanation:
           'By Pythagoras, adjacent side = √(10² − 6²) = 8 cm, so cos θ = 8/10 = 0.8.',
       },
@@ -85,8 +85,8 @@ const DEMO_TRACKS: Record<
         id: 'fd-1',
         topic: 'BIDMAS & Directed Numbers',
         prompt: 'Evaluate cleanly without a calculator: 18 − 3 × (4 − 7)',
-        options: ['27', '9', '−45', '15'],
-        correctIndex: 0,
+        options: ['9', '−45', '27', '15'],
+        correctIndex: 2,
         explanation:
           'Brackets first: (4 − 7) = −3. Multiply next: 3 × (−3) = −9. Finally: 18 − (−9) = 18 + 9 = 27.',
       },
@@ -103,8 +103,8 @@ const DEMO_TRACKS: Record<
         id: 'fd-3',
         topic: 'Linear Equations',
         prompt: 'Solve for y: 5y + 9 = 2y + 24',
-        options: ['y = 5', 'y = 11', 'y = 3', 'y = 7'],
-        correctIndex: 0,
+        options: ['y = 11', 'y = 3', 'y = 7', 'y = 5'],
+        correctIndex: 3,
         explanation:
           'Subtract 2y and subtract 9 from both sides: 3y = 15 ⇒ y = 5.',
       },
@@ -113,8 +113,8 @@ const DEMO_TRACKS: Record<
         topic: 'Percentages & Ratio',
         prompt:
           'A notebook costs 240 EGP before a 15% discount. What is the discounted price?',
-        options: ['204 EGP', '225 EGP', '196 EGP', '216 EGP'],
-        correctIndex: 0,
+        options: ['225 EGP', '204 EGP', '196 EGP', '216 EGP'],
+        correctIndex: 1,
         explanation:
           '10% of 240 is 24, 5% is 12 ⇒ 15% = 36 EGP. 240 − 36 = 204 EGP.',
       },
@@ -122,8 +122,8 @@ const DEMO_TRACKS: Record<
         id: 'fd-5',
         topic: 'Foundational Geometry',
         prompt: 'Two interior angles of a triangle are 48° and 67°. What is the third angle?',
-        options: ['65°', '75°', '55°', '115°'],
-        correctIndex: 0,
+        options: ['75°', '55°', '65°', '115°'],
+        correctIndex: 2,
         explanation:
           'Angles in a triangle sum to 180°: 180° − (48° + 67°) = 180° − 115° = 65°.',
       },
