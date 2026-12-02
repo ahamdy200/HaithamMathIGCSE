@@ -1,3 +1,4 @@
+import { useDialogFocus } from './useDialogFocus';
 import React, { useEffect, useState } from 'react';
 import { Award, CheckCircle2, Compass, RotateCcw, Sparkles, X, XCircle } from 'lucide-react';
 
@@ -10,6 +11,7 @@ interface DemoQuestion {
   options: string[];
   correctIndex: number;
   explanation: string;
+  showCircleDiagram?: boolean;
 }
 
 const DEMO_TRACKS: Record<
@@ -48,7 +50,8 @@ const DEMO_TRACKS: Record<
         id: 'ol-3',
         topic: 'Circle Theorems',
         prompt:
-          'A, B, and C lie on a circle with center O. Angle AOB at the center is 116°. Find angle ACB on the major arc.',
+          'A and B lie on a circle with centre O. C lies on the major arc AB. The smaller angle AOB is 116°. Find angle ACB.',
+        showCircleDiagram: true,
         options: ['58°', '64°', '116°', '232°'],
         correctIndex: 0,
         explanation:
@@ -154,19 +157,12 @@ export function GuestDemoTestModal({
     setSubmitted(false);
   }, [initialTrack, isOpen]);
 
+  const dialogRef = useDialogFocus(isOpen, onClose);
+
+  const resultRef = React.useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, onClose]);
+    if (submitted) resultRef.current?.focus();
+  }, [submitted]);
 
   if (!isOpen) return null;
 
@@ -178,6 +174,8 @@ export function GuestDemoTestModal({
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="Free Guest Demo Diagnostic Test"
@@ -246,7 +244,7 @@ export function GuestDemoTestModal({
                   <Award size={24} />
                 </div>
                 <div>
-                  <p className="text-sm font-bold text-[#13294B]">
+                  <p ref={resultRef} tabIndex={-1} className="text-sm font-bold text-[#13294B]">
                     Diagnostic Score: {correctCount} / {track.questions.length} (
                     {Math.round((correctCount / track.questions.length) * 100)}%)
                   </p>
@@ -276,7 +274,7 @@ export function GuestDemoTestModal({
                   }}
                   className="px-4 py-2 rounded-xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold inline-flex items-center gap-1.5 transition shadow-sm"
                 >
-                  <Sparkles size={13} /> Book Free Live Demo
+                  <Sparkles size={13} /> Request a Free Live Demo
                 </button>
               </div>
             </div>
@@ -314,6 +312,21 @@ export function GuestDemoTestModal({
                 </div>
 
                 <p className="text-sm font-semibold text-[#13294B]">{q.prompt}</p>
+                {q.showCircleDiagram && (
+                  <svg viewBox="0 0 152 132" className="w-40 text-[#13294B]" role="img" aria-label="Circle with centre O, A and B above O, and C on the lower arc. The angle AOB is 116 degrees.">
+                    <circle cx="76" cy="68" r="36" fill="none" stroke="currentColor" />
+                    <path d="M45 49 L76 68 L107 49 M45 49 L76 104 L107 49" fill="none" stroke="currentColor" />
+                    <path d="M66 62 A12 12 0 0 1 86 62" fill="none" stroke="currentColor" />
+                    <circle cx="76" cy="68" r="2" fill="currentColor" />
+                    <g fill="currentColor" fontSize="9" textAnchor="middle">
+                      <text x="38" y="46">A</text>
+                      <text x="114" y="46">B</text>
+                      <text x="76" y="119">C</text>
+                      <text x="76" y="82">O</text>
+                      <text x="76" y="50">116°</text>
+                    </g>
+                  </svg>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {q.options.map((opt, optIdx) => {
@@ -335,6 +348,7 @@ export function GuestDemoTestModal({
                         key={opt}
                         type="button"
                         disabled={submitted}
+                        aria-pressed={isSelected}
                         onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
                         className={`px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm transition ${optClass}`}
                       >

@@ -5,4 +5,7 @@
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
+  <url><loc>https://ahamdy200.github.io/HaithamMathIGCSE/courses/cambridge/</loc></url>
+  <url><loc>https://ahamdy200.github.io/HaithamMathIGCSE/courses/edexcel/</loc></url>
+  <url><loc>https://ahamdy200.github.io/HaithamMathIGCSE/courses/foundations/</loc></url>
 </urlset>

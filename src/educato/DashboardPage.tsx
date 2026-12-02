@@ -854,7 +854,7 @@ export function DashboardPage({
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={`${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`}
+              src={`${import.meta.env.BASE_URL}assets/haitham-logo.png?v=3`}
               alt="Mr. Haitham Crest"
               className="w-9 h-9 rounded-xl object-cover shadow-sm ring-2 ring-sky-200/30 bg-[#163252] shrink-0"
             />

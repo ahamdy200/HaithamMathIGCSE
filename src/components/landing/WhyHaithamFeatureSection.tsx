@@ -1,3 +1,4 @@
+import { useDialogFocus } from './useDialogFocus';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -150,19 +151,7 @@ export function WhyHaithamFeatureSection({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!activePreview) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActivePreview(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [activePreview]);
+  const dialogRef = useDialogFocus(Boolean(activePreview), () => setActivePreview(null));
 
   return (
     <section
@@ -273,6 +262,8 @@ export function WhyHaithamFeatureSection({
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
           onClick={() => setActivePreview(null)}
+          ref={dialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label={activePreview.title}
@@ -345,7 +336,7 @@ export function WhyHaithamFeatureSection({
                   }}
                   className="px-5 py-2.5 rounded-full bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold transition shadow-sm"
                 >
-                  Book Free 30-Min Live Demo
+                  Request a Free Live Demo
                 </button>
               </div>
             </div>

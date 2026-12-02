@@ -398,12 +398,17 @@ async function generateWithRetry(
           ...(clonedConfig ? { config: clonedConfig } : {}),
           model: modelCandidate,
         };
-        const callPromise = ai.models.generateContent(activeParams);
-        callPromise.catch(() => {});
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Gemini request timed out after ${timeoutMs}ms for ${modelCandidate}`)), timeoutMs)
-        );
-        return await Promise.race([callPromise, timeoutPromise]);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => {
+              reject(new Error(`Gemini request timed out after ${timeoutMs}ms for ${modelCandidate}`));
+            }, timeoutMs);
+          });
+          return await Promise.race([ai.models.generateContent(activeParams), timeoutPromise]);
+        } finally {
+          clearTimeout(timeout);
+        }
       } catch (error: any) {
         lastError = error;
         attempt++;
@@ -9447,6 +9452,7 @@ async function startServer() {
         index: false,
       })
     );
+    app.use('/courses', express.static(path.join(distDir, 'courses')));
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));

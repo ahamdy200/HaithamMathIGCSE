@@ -24,6 +24,17 @@ test.after(() => {
   }
 });
 
+process.env.GEMINI_API_KEY = 'test-key';
+const realFetch = globalThis.fetch;
+test.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.hostname === '127.0.0.1') return realFetch(input, init);
+  return Response.json(
+    { error: { message: 'Automated marking is unavailable in this test' } },
+    { status: 400 },
+  );
+});
+
 const { app } = await import('../server');
 
 test('gradingRules: roundMarksHalf avoids floating-point drift', () => {
@@ -1297,6 +1308,6 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.equal(cleanupUser.status, 200);
   } finally {
     server.closeAllConnections?.();
-    server.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

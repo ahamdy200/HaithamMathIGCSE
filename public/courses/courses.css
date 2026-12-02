@@ -1,0 +1,30 @@
+body {
+  margin: 0;
+  background: #f7f6f2;
+  color: #13294b;
+  font: 1rem/1.6 system-ui, sans-serif;
+}
+main {
+  max-width: 45rem;
+  margin: auto;
+  padding: 2rem 1.25rem 4rem;
+}
+h1, h2 { font-family: Georgia, serif; line-height: 1.2; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); margin: 0; }
+a { color: #13294b; }
+.course-code { margin-top: 2rem; font-weight: 700; }
+section {
+  background: white;
+  border: 1px solid #b8cce0;
+  border-radius: 1rem;
+  padding: 1rem 1.5rem;
+  margin: 1.5rem 0;
+}
+summary { cursor: pointer; font-weight: 700; }
+.action {
+  display: inline-block;
+  background: #13294b;
+  color: white;
+  border-radius: 2rem;
+  padding: .75rem 1.25rem;
+}

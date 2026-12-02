@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { useDialogFocus } from './useDialogFocus';
+import React, { useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -30,28 +31,18 @@ export function PlatformPreviewTour({
 }: PlatformPreviewTourProps) {
   const [selectedPath, setSelectedPath] = useState<'edexcel' | 'cambridge'>('edexcel');
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, onClose]);
+  const dialogRef = useDialogFocus(isOpen, onClose);
 
   if (!isOpen) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 bg-[#F7F6F2] text-[#13294B] flex flex-col overflow-hidden animate-in fade-in duration-200"
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="Platform Preview Tour — Take a Sneak Peek"
+      aria-label="Platform Preview Tour — See How the Portal Works"
     >
       {/* Sticky Top Header */}
       <header className="sticky top-0 z-30 bg-[#F7F6F2]/90 backdrop-blur-md border-b border-[#C5D6E8] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -102,7 +93,7 @@ export function PlatformPreviewTour({
             }}
             className="px-4 py-2 rounded-2xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold inline-flex items-center gap-1.5 transition shadow-sm cursor-pointer"
           >
-            <Calendar size={14} /> Enroll / Book Demo
+            <Calendar size={14} /> Request a Live Demo
           </button>
         </div>
       </header>
@@ -445,7 +436,7 @@ export function PlatformPreviewTour({
                 Ready to See It Live?
               </span>
               <h2 className="text-2xl sm:text-3xl font-bold math-serif">
-                Book a Free 30-Minute Live Demo with Mr. Haitham
+                Request a Free Live Demo with Mr. Haitham
               </h2>
               <p className="text-xs sm:text-sm text-sky-100/85 leading-relaxed">
                 Meet Mr. Haitham with your child, review current level readiness, and walk out with
@@ -461,7 +452,7 @@ export function PlatformPreviewTour({
                 }}
                 className="px-6 py-3 rounded-2xl bg-[#7DD3FC] hover:bg-[#BAE6FD] text-[#13294B] text-xs sm:text-sm font-black transition shadow-md cursor-pointer"
               >
-                Book Free 30-Min Live Demo
+                Request a Free Live Demo
               </button>
               <button
                 type="button"
@@ -471,7 +462,7 @@ export function PlatformPreviewTour({
                 }}
                 className="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-bold transition cursor-pointer"
               >
-                Try Free Demo Test
+                Take the 5-Question Test
               </button>
               <button
                 type="button"

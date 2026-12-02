@@ -99,7 +99,7 @@ export function FreeDemoPromoSection({
               onClick={onOpenBookingModal}
               className="px-6 py-3 rounded-full bg-gradient-to-b from-[#214672] to-[#13294B] text-white text-xs sm:text-sm font-bold shadow-[0_4px_0_#0A192F,0_8px_16px_rgba(19,41,75,0.2)] active:translate-y-0.5 inline-flex items-center gap-2 transition cursor-pointer"
             >
-              <Calendar size={15} /> Book Free 30-Min Live Demo
+              <Calendar size={15} /> Request a Free Live Demo
             </button>
           </div>
         </div>

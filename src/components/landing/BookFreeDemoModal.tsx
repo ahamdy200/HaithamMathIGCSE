@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useDialogFocus } from './useDialogFocus';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Calendar, CheckCircle2, Clock, ExternalLink, MessageCircle, UserCheck, Users, X } from 'lucide-react';
+import { CheckCircle2, Clock, MessageCircle, UserCheck, Users, X } from 'lucide-react';
 import { apiUrl, safeParseJson } from '../../utils/apiBase';
 
 const LEVEL_OPTIONS = [
@@ -39,12 +40,14 @@ interface BookFreeDemoModalProps {
 export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
   const dateOptions = useMemo(() => {
     const out: { label: string; iso: string }[] = [];
-    const base = new Date();
+    const cairoDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date());
+    const base = new Date(`${cairoDay}T00:00:00Z`);
     for (let i = 1; i <= 5; i += 1) {
       const d = new Date(base);
-      d.setDate(base.getDate() + i);
+      d.setUTCDate(base.getUTCDate() + i);
       const iso = d.toISOString().slice(0, 10);
       const label = d.toLocaleDateString('en-US', {
+        timeZone: 'UTC',
         weekday: 'short',
         month: 'short',
         day: 'numeric',
@@ -64,6 +67,7 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState<DemoBookingRecord | null>(null);
+  const confirmationRef = useRef<HTMLHeadingElement>(null);
 
   const resetForm = () => {
     setConfirmed(null);
@@ -78,19 +82,10 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
     onClose();
   };
 
+  const dialogRef = useDialogFocus(isOpen, handleClose);
   useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen]);
+    if (confirmed) confirmationRef.current?.focus();
+  }, [confirmed]);
 
   if (!isOpen) return null;
 
@@ -136,13 +131,6 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
         return;
       }
       const savedRecord = parsed.data.booking || payload;
-      try {
-        const existingRaw = localStorage.getItem('mr_haitham_demo_bookings');
-        const existing: DemoBookingRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
-        localStorage.setItem('mr_haitham_demo_bookings', JSON.stringify([savedRecord, ...existing].slice(0, 20)));
-      } catch {
-        // ignore storage errors
-      }
       setConfirmed(savedRecord);
       try {
         void confetti({ particleCount: 100, spread: 75, origin: { y: 0.5 } });
@@ -160,41 +148,19 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
     (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || '201009970992'
   ).replace(/\D/g, '');
   const whatsappText = confirmed
-    ? `Hello Mr. Haitham, I booked a Free 30-Min Live Demo (${confirmed.level}) for ${confirmed.name} on ${confirmed.targetDate} at ${confirmed.timeSlot} (${
-        confirmed.attendeeType === 'student_parent' ? 'Student & Parent' : 'Student Only'
-      }). WhatsApp: ${confirmed.phone}${confirmed.notes ? ` | Notes: ${confirmed.notes}` : ''}`
+    ? `Hello Mr. Haitham, I’m following up on my free demo request (${confirmed.id}).`
     : '';
-  const whatsappHref = confirmed
-    ? `https://wa.me/${configuredWhatsapp}?text=${encodeURIComponent(whatsappText)}`
-    : '#';
-
-  const googleCalendarHref = confirmed
-    ? (() => {
-        const ymd = confirmed.targetDateIso.replace(/-/g, '');
-        const slotMap: Record<string, [string, string]> = {
-          '4:00 PM Cairo': ['160000', '163000'],
-          '5:30 PM Cairo': ['173000', '180000'],
-          '7:00 PM Cairo': ['190000', '193000'],
-          '8:30 PM Cairo': ['203000', '210000'],
-        };
-        const [startT, endT] = slotMap[confirmed.timeSlot] || ['173000', '180000'];
-        const title = `Free IGCSE Math Live Demo — Mr. Haitham (${confirmed.level})`;
-        const details = `Student: ${confirmed.name} | Attendance: ${
-          confirmed.attendeeType === 'student_parent' ? 'Student & Parent' : 'Student Only'
-        } | Time: ${confirmed.timeSlot}`;
-        return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
-          title
-        )}&dates=${ymd}T${startT}/${ymd}T${endT}&ctz=Africa/Cairo&details=${encodeURIComponent(details)}`;
-      })()
-    : '#';
+  const whatsappHref = `https://wa.me/${configuredWhatsapp}?text=${encodeURIComponent(whatsappText)}`;
 
   return (
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
       onClick={handleClose}
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="Book a Free 30-Minute Live Demo"
+      aria-label="Request a Free 30-Minute Live Demo"
     >
       <div
         className="w-full max-w-xl bg-[#F7F6F2] border-2 border-[#C5D6E8] rounded-3xl shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col"
@@ -206,8 +172,8 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
             <span className="text-[10px] font-bold uppercase tracking-widest text-[#7DD3FC]">
               100% Free · 30-Min Interactive Session
             </span>
-            <h2 className="text-lg sm:text-xl font-bold math-serif">
-              {confirmed ? 'Demo Session Reserved!' : 'Book Your Free Live Demo'}
+            <h2 ref={confirmationRef} tabIndex={-1} className="text-lg sm:text-xl font-bold math-serif">
+              {confirmed ? 'Demo request received' : 'Request a Free Live Demo'}
             </h2>
           </div>
           <button
@@ -230,9 +196,9 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
               <div className="flex items-center gap-3 p-4 rounded-2xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252]">
                 <CheckCircle2 size={26} className="shrink-0" />
                 <div>
-                  <p className="text-sm font-bold">Your live slot request is saved!</p>
+                  <p className="text-sm font-bold">We’ll confirm your time by WhatsApp.</p>
                   <p className="text-xs opacity-90">
-                    Confirm via WhatsApp or save directly to Google Calendar below.
+                    The time shown below is your preference.
                   </p>
                 </div>
               </div>
@@ -247,7 +213,7 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
                   <span className="font-bold text-[#163252]">{confirmed.level}</span>
                 </div>
                 <div className="flex justify-between gap-2 border-b border-[#EEF3F9] pb-2">
-                  <span className="text-[#5b7797]">Session Date &amp; Time</span>
+                  <span className="text-[#5b7797]">Preferred Date &amp; Time</span>
                   <span className="font-bold text-[#13294B]">
                     {confirmed.targetDate} · {confirmed.timeSlot}
                   </span>
@@ -267,15 +233,7 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
                   rel="noopener noreferrer"
                   className="px-4 py-3 rounded-2xl bg-[#163252] hover:bg-[#214266] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition shadow-sm"
                 >
-                  <MessageCircle size={16} /> Confirm on WhatsApp
-                </a>
-                <a
-                  href={googleCalendarHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-3 rounded-2xl bg-white hover:bg-[#EEF4FA] text-[#163252] border-2 border-[#D3DFEC] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition"
-                >
-                  <Calendar size={16} /> Add Session to Google Calendar <ExternalLink size={13} />
+                  <MessageCircle size={16} /> Follow up on WhatsApp
                 </a>
               </div>
 
@@ -293,17 +251,18 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
                   {error}
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-[#13294B] mb-1">
+                  <label htmlFor="demo-student-name" className="block text-xs font-bold text-[#13294B] mb-1">
                     Student Name *
                   </label>
                   <input
+                    id="demo-student-name"
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -313,10 +272,11 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#13294B] mb-1">
+                  <label htmlFor="demo-phone" className="block text-xs font-bold text-[#13294B] mb-1">
                     Phone / WhatsApp *
                   </label>
                   <input
+                    id="demo-phone"
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
@@ -328,14 +288,15 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#13294B] mb-1.5">
+                <p id="demo-level" className="block text-xs font-bold text-[#13294B] mb-1.5">
                   Level / IGCSE Track
-                </label>
-                <div className="flex flex-wrap gap-1.5">
+                </p>
+                <div role="group" aria-labelledby="demo-level" className="flex flex-wrap gap-1.5">
                   {LEVEL_OPTIONS.map((opt) => (
                     <button
                       key={opt}
                       type="button"
+                      aria-pressed={level === opt}
                       onClick={() => setLevel(opt)}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
                         level === opt
@@ -350,14 +311,15 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#13294B] mb-1.5">
+                <p id="demo-day" className="block text-xs font-bold text-[#13294B] mb-1.5">
                   Preferred Day
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                </p>
+                <div role="group" aria-labelledby="demo-day" className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                   {dateOptions.map((d, i) => (
                     <button
                       key={d.iso}
                       type="button"
+                      aria-pressed={targetDateIdx === i}
                       onClick={() => setTargetDateIdx(i)}
                       className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition text-center ${
                         targetDateIdx === i
@@ -372,14 +334,15 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#13294B] mb-1.5">
+                <p id="demo-time" className="block text-xs font-bold text-[#13294B] mb-1.5">
                   Preferred Time Slot
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                </p>
+                <div role="group" aria-labelledby="demo-time" className="grid grid-cols-2 gap-2">
                   {TIME_SLOTS.map((slot) => (
                     <button
                       key={slot.id}
                       type="button"
+                      aria-pressed={timeSlot === slot.label}
                       onClick={() => setTimeSlot(slot.label)}
                       className={`p-2.5 rounded-xl border text-left transition flex items-center gap-2.5 ${
                         timeSlot === slot.label
@@ -398,12 +361,13 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#13294B] mb-1.5">
+                <p id="demo-attendees" className="block text-xs font-bold text-[#13294B] mb-1.5">
                   Who Will Attend?
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                </p>
+                <div role="group" aria-labelledby="demo-attendees" className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    aria-pressed={attendeeType === 'student'}
                     onClick={() => setAttendeeType('student')}
                     className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition ${
                       attendeeType === 'student'
@@ -415,6 +379,7 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={attendeeType === 'student_parent'}
                     onClick={() => setAttendeeType('student_parent')}
                     className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition ${
                       attendeeType === 'student_parent'
@@ -428,10 +393,11 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#13294B] mb-1">
+                <label htmlFor="demo-notes" className="block text-xs font-bold text-[#13294B] mb-1">
                   Topics / Goals (Optional)
                 </label>
                 <textarea
+                  id="demo-notes"
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
@@ -440,12 +406,16 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
                 />
               </div>
 
+              <p className="text-xs text-slate-600">
+                Mr. Haitham’s team uses these details to arrange your demo and contact you on
+                WhatsApp. You can ask the team to delete your request through the same channel.
+              </p>
               <button
                 type="submit"
                 disabled={submitting}
                 className="w-full py-3 rounded-full bg-gradient-to-b from-[#214672] to-[#13294B] text-white text-sm font-bold shadow-[0_4px_0_#0A192F,0_8px_16px_rgba(19,41,75,0.2)] active:translate-y-0.5 transition"
               >
-                {submitting ? 'Reserving Demo Slot...' : 'Confirm Free Demo Session'}
+                {submitting ? 'Sending request…' : 'Request a Free Demo'}
               </button>
             </form>
           )}

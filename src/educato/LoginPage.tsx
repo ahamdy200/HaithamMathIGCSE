@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -19,14 +19,26 @@ import { TeacherBioCard } from '../components/TeacherBioCard';
 import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 import { WhyHaithamFeatureSection } from '../components/landing/WhyHaithamFeatureSection';
 import { FreeDemoPromoSection } from '../components/landing/FreeDemoPromoSection';
-import { BookFreeDemoModal } from '../components/landing/BookFreeDemoModal';
-import { GuestDemoTestModal, type DemoTrackId } from '../components/landing/GuestDemoTestModal';
-import { PlatformPreviewTour } from '../components/landing/PlatformPreviewTour';
+
+import type { DemoTrackId } from '../components/landing/GuestDemoTestModal';
+
+const BookFreeDemoModal = lazy(() => import('../components/landing/BookFreeDemoModal').then((module) => ({ default: module.BookFreeDemoModal })));
+const GuestDemoTestModal = lazy(() => import('../components/landing/GuestDemoTestModal').then((module) => ({ default: module.GuestDemoTestModal })));
+const PlatformPreviewTour = lazy(() => import('../components/landing/PlatformPreviewTour').then((module) => ({ default: module.PlatformPreviewTour })));
 
 type LoginPortalTab = 'student' | 'teacher' | 'assistant';
 
 export function LoginPage() {
   const { loginWithDirectory } = useAuth();
+
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem('mr_haitham_demo_bookings');
+    } catch {
+      // Browsers can restrict access to local storage.
+    }
+  }, []);
+
   const [portalTab, setPortalTab] = useState<LoginPortalTab>('student');
   const [studentAction, setStudentAction] = useState<'signin' | 'register'>('signin');
   const [domain, setDomain] = useState<string>(DOMAINS[0]);
@@ -47,7 +59,9 @@ export function LoginPage() {
   const loginCardRef = useRef<HTMLDivElement | null>(null);
   const [demoDropdownOpen, setDemoDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [bookingModalOpen, setBookingModalOpen] = useState(
+    () => new URLSearchParams(window.location.search).get('demo') === 'request',
+  );
   const [demoTestModalOpen, setDemoTestModalOpen] = useState(false);
   const [demoTestTrack, setDemoTestTrack] = useState<DemoTrackId>('full');
   const [tourOpen, setTourOpen] = useState(false);
@@ -229,14 +243,14 @@ export function LoginPage() {
 
           {/* Center Desktop Discovery Pills */}
           <div className="hidden lg:flex items-center gap-1.5 xl:gap-2">
-            {/* Pill 1: Book Free Demo */}
+            {/* Pill 1: Request a Live Demo */}
             <button
               type="button"
               onClick={() => setBookingModalOpen(true)}
               className="anim-header-pill px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] inline-flex items-center gap-1.5 hover:scale-105 active:scale-95 transition cursor-pointer"
             >
               <Calendar size={13} className="anim-calendar-tilt text-[#163252]" />
-              <span>Book Free Demo</span>
+              <span>Request a Live Demo</span>
               <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-[#163252] text-white">
                 LIVE
               </span>
@@ -251,7 +265,7 @@ export function LoginPage() {
                 className="anim-header-pill px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] inline-flex items-center gap-1.5 hover:scale-105 active:scale-95 transition cursor-pointer"
               >
                 <Compass size={14} className="anim-compass-wiggle text-[#163252]" />
-                <span>Free Demo Test</span>
+                <span>5-Question Test</span>
                 <ChevronDown
                   size={13}
                   className={`transition-transform duration-200 ${demoDropdownOpen ? 'rotate-180' : ''}`}
@@ -319,7 +333,7 @@ export function LoginPage() {
               </div>
             </div>
 
-            {/* Pill 3: Take a Sneak Peek */}
+            {/* Pill 3: See How the Portal Works */}
             <button
               type="button"
               onClick={() => setTourOpen(true)}
@@ -328,7 +342,7 @@ export function LoginPage() {
               <span className="anim-sneak-peek-sparkle inline-flex">
                 <Sparkles size={13} className="text-[#2563EB]" />
               </span>
-              <span>Take a Sneak Peek</span>
+              <span>See How the Portal Works</span>
             </button>
           </div>
 
@@ -366,7 +380,7 @@ export function LoginPage() {
                 className="p-2.5 rounded-xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-bold flex items-center gap-1.5 text-left"
               >
                 <Calendar size={14} className="shrink-0" />
-                <span>Book Free Demo</span>
+                <span>Request a Live Demo</span>
               </button>
               <button
                 type="button"
@@ -377,7 +391,7 @@ export function LoginPage() {
                 className="p-2.5 rounded-xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-bold flex items-center gap-1.5 text-left"
               >
                 <Sparkles size={14} className="text-[#2563EB] shrink-0" />
-                <span>Sneak Peek</span>
+                <span>Portal Preview</span>
               </button>
               <button
                 type="button"
@@ -415,9 +429,7 @@ export function LoginPage() {
                   IGCSE Mathematics Taught Clearly — One Step at a Time.
                 </h1>
                 <p className="text-sm sm:text-base text-[#355070] leading-relaxed max-w-xl">
-                  Join Mr. Haitham Hussien&apos;s Blue Notebook studio: structured video &amp; unit
-                  folders, 7-page A3 homework checking with method marks, and educator-verified
-                  parent reports.
+                  Learn each topic step by step, submit your handwritten work, and get teacher-reviewed feedback.
                 </p>
               </div>
 
@@ -427,21 +439,21 @@ export function LoginPage() {
                   onClick={() => setBookingModalOpen(true)}
                   className="px-5 py-3 rounded-full bg-gradient-to-b from-[#214672] to-[#13294B] text-white text-xs sm:text-sm font-bold shadow-[0_4px_0_#0A192F,0_8px_16px_rgba(19,41,75,0.2)] active:translate-y-0.5 inline-flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Calendar size={15} /> Book Free 30-Min Live Demo
+                  <Calendar size={15} /> Request a Free Live Demo
                 </button>
                 <button
                   type="button"
                   onClick={() => setTourOpen(true)}
                   className="px-5 py-3 rounded-full bg-white hover:bg-[#EEF4FA] border-2 border-[#C5D6E8] text-[#163252] text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Sparkles size={15} className="text-[#2563EB]" /> Take a Sneak Peek
+                  <Sparkles size={15} className="text-[#2563EB]" /> See How the Portal Works
                 </button>
                 <button
                   type="button"
                   onClick={() => launchDemoTest('full')}
                   className="px-4 py-2.5 rounded-full bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                 >
-                  Try Free Demo Test <ArrowRight size={13} />
+                  Take the 5-Question Test <ArrowRight size={13} />
                 </button>
               </div>
 
@@ -450,13 +462,13 @@ export function LoginPage() {
 
             {/* Right Column: Student / Teacher / Assistant Portal Sign In Card */}
             <div ref={loginCardRef} id="portal-login" className="lg:col-span-6">
-              <div className="bg-white rounded-3xl shadow-xl border border-[#d3dfec] p-6 sm:p-8 max-w-lg mx-auto lg:ml-auto">
-                <div className="text-center mb-5">
-                  <div className="inline-flex items-center justify-center mb-3">
+              <div className="bg-white rounded-3xl shadow-xl border border-[#d3dfec] p-5 sm:p-6 max-w-lg mx-auto lg:ml-auto">
+                <div className="text-center mb-3">
+                  <div className="inline-flex items-center justify-center mb-2">
                     <img
                       src={HAITHAM_LOGO_SRC}
                       alt="Mr. Haitham Hussien Crest"
-                      className="w-20 h-20 rounded-2xl object-cover shadow-xl ring-2 ring-[#163252]/20 bg-[#163252]"
+                      className="w-12 h-12 rounded-xl object-cover shadow-xl ring-2 ring-[#163252]/20 bg-[#163252]"
                     />
                   </div>
                   <h2 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h2>
@@ -644,23 +656,29 @@ export function LoginPage() {
                     </>
                   )}
 
-                  <div>
-                    <label htmlFor="login-domain" className="block text-sm font-medium text-gray-700 mb-1">
-                      School Domain
-                    </label>
-                    <select
-                      id="login-domain"
-                      value={domain}
-                      onChange={(e) => setDomain(e.target.value)}
-                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
-                    >
-                      {DOMAINS.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {DOMAINS.length > 1 && (
+                    <div>
+                      <label htmlFor="login-domain" className="block text-sm font-medium text-gray-700 mb-1">
+                        School Domain
+                      </label>
+                      <select
+                        id="login-domain"
+                        aria-describedby="login-domain-help"
+                        value={domain}
+                        onChange={(e) => setDomain(e.target.value)}
+                        className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
+                      >
+                        {DOMAINS.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                      <p id="login-domain-help" className="mt-1 text-xs text-slate-600">
+                        Choose the school domain your teacher gave you when setting up your account.
+                      </p>
+                    </div>
+                  )}
 
                   {!isRegistering && (
                     <>
@@ -721,6 +739,10 @@ export function LoginPage() {
                   </button>
                 </form>
 
+                <p className="mt-3 text-xs text-slate-600">
+                  Need your username or password, or waiting for approval? Contact your teacher
+                  through your class WhatsApp group.
+                </p>
                 {/* Undecided Visitor Footer Link */}
                 <div className="mt-5 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-gray-500">
@@ -733,7 +755,7 @@ export function LoginPage() {
                     onClick={() => setTourOpen(true)}
                     className="font-bold text-[#163252] hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Sparkles size={12} className="text-[#2563EB]" /> Still exploring? Take a Sneak Peek &rarr;
+                    <Sparkles size={12} className="text-[#2563EB]" /> Still exploring? See How the Portal Works &rarr;
                   </button>
                 </div>
               </div>
@@ -767,31 +789,48 @@ export function LoginPage() {
               Pre-IGCSE, OL Cambridge (0580 / 0980), and Pearson Edexcel International GCSE (Linear
               4MA1 &amp; Modular 4XMA1) cohorts.
             </p>
+            <nav aria-label="Explore courses" className="flex flex-wrap gap-x-4 gap-y-2">
+              <a className="underline" href={`${import.meta.env.BASE_URL}courses/cambridge/`}>Cambridge IGCSE</a>
+              <a className="underline" href={`${import.meta.env.BASE_URL}courses/edexcel/`}>Pearson Edexcel</a>
+              <a className="underline" href={`${import.meta.env.BASE_URL}courses/foundations/`}>Lower Secondary and Pre-IGCSE</a>
+            </nav>
           </section>
         </footer>
       </main>
 
       {/* Guest Demo Diagnostic Modal */}
-      <GuestDemoTestModal
-        isOpen={demoTestModalOpen}
-        initialTrack={demoTestTrack}
-        onClose={() => setDemoTestModalOpen(false)}
-        onBookLiveDemo={() => setBookingModalOpen(true)}
-      />
+      {demoTestModalOpen && (
+        <Suspense fallback={null}>
+          <GuestDemoTestModal
+            isOpen={demoTestModalOpen}
+            initialTrack={demoTestTrack}
+            onClose={() => setDemoTestModalOpen(false)}
+            onBookLiveDemo={() => setBookingModalOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* Free Live Demo Booking Modal */}
-      <BookFreeDemoModal
-        isOpen={bookingModalOpen}
-        onClose={() => setBookingModalOpen(false)}
-      />
+      {bookingModalOpen && (
+        <Suspense fallback={null}>
+          <BookFreeDemoModal
+            isOpen={bookingModalOpen}
+            onClose={() => setBookingModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Full-Screen Interactive Platform Preview Tour */}
-      <PlatformPreviewTour
-        isOpen={tourOpen}
-        onClose={() => setTourOpen(false)}
-        onBookLiveDemo={() => setBookingModalOpen(true)}
-        onStartDemoTest={(track) => launchDemoTest(track)}
-      />
+      {tourOpen && (
+        <Suspense fallback={null}>
+          <PlatformPreviewTour
+            isOpen={tourOpen}
+            onClose={() => setTourOpen(false)}
+            onBookLiveDemo={() => setBookingModalOpen(true)}
+            onStartDemoTest={(track) => launchDemoTest(track)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

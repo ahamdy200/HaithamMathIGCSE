@@ -25,7 +25,9 @@ jobs:
       - run: npm ci
         env:
           NPM_FLAGS: "--include=dev"
-      - run: npx vite build
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
         env:
           GITHUB_PAGES: "true"
       - uses: actions/upload-pages-artifact@v3

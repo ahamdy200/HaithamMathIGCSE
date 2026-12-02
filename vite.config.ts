@@ -1,9 +1,18 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { readdirSync } from 'node:fs';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  if (command === 'build') {
+    const publicAssets = path.join(import.meta.dirname, 'public/assets/aistudio');
+    const publicAnswerKey = 'order-of-operations-model-answer-key_202610250939_18187_be349899.pdf';
+    if (readdirSync(publicAssets).some((name) => name !== publicAnswerKey)) {
+      throw new Error('Only the approved model answer key may be published from public/assets/aistudio.');
+    }
+  }
+
   return {
     base: process.env.GITHUB_PAGES ? '/HaithamMathIGCSE/' : '/',
     plugins: [react(), tailwindcss()],
