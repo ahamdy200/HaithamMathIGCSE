@@ -7,7 +7,7 @@ import { LessonSketchSvg } from '../components/LessonSketchSvg';
 const StudentHomeworkPortal = lazy(() =>
   import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
 );
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
 import type { GradingSystem, QuizDefinition, CourseMajorFolder, TeacherLessonRecord } from '../types';
@@ -125,9 +125,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
   const [savingNewFolder, setSavingNewFolder] = useState(false);
   const [deletingFolderKey, setDeletingFolderKey] = useState<string | null>(null);
 
-  // Smart Lesson-Aware Sketch state
-  const [hoveredVideoTopic, setHoveredVideoTopic] = useState<string>('');
-
   // Quizzes & Essays Engine state
   const [customQuizzes, setCustomQuizzes] = useState<QuizDefinition[]>([]);
   const [selectedQuiz, setSelectedQuiz] = useState<QuizDefinition | null>(null);
@@ -157,43 +154,44 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
         fetch(apiUrl(`/api/courses/${course.id}/folders?role=${roleParam}`), { headers }),
         fetch(apiUrl(`/api/lessons?courseId=${course.id}`), { headers }),
       ]);
-      if (vRes.ok) {
-        const vData = await vRes.json();
-        setCustomVideos(Array.isArray(vData?.videos) ? vData.videos : []);
+      const [vParsed, qParsed, mParsed, fParsed, lParsed] = await Promise.all([
+        safeParseJson<any>(vRes),
+        safeParseJson<any>(qRes),
+        safeParseJson<any>(mRes),
+        safeParseJson<any>(fRes),
+        safeParseJson<any>(lRes),
+      ]);
+      if (vParsed.ok && vParsed.data) {
+        setCustomVideos(Array.isArray(vParsed.data.videos) ? vParsed.data.videos : []);
         setDeletedBuiltInVideoIds(
-          Array.isArray(vData?.deletedBuiltInVideos) ? vData.deletedBuiltInVideos : []
+          Array.isArray(vParsed.data.deletedBuiltInVideos) ? vParsed.data.deletedBuiltInVideos : []
         );
       }
-      if (qRes.ok) {
-        const qData = await qRes.json();
-        setCustomQuizzes(Array.isArray(qData?.quizzes) ? qData.quizzes : []);
+      if (qParsed.ok && qParsed.data) {
+        setCustomQuizzes(Array.isArray(qParsed.data.quizzes) ? qParsed.data.quizzes : []);
       }
-      if (mRes.ok) {
-        const mData = await mRes.json();
-        setCustomMaterials(Array.isArray(mData?.materials) ? mData.materials : []);
+      if (mParsed.ok && mParsed.data) {
+        setCustomMaterials(Array.isArray(mParsed.data.materials) ? mParsed.data.materials : []);
         setDeletedBuiltInMaterialIds(
-          Array.isArray(mData?.deletedBuiltInMaterials) ? mData.deletedBuiltInMaterials : []
+          Array.isArray(mParsed.data.deletedBuiltInMaterials) ? mParsed.data.deletedBuiltInMaterials : []
         );
       }
-      if (fRes.ok) {
-        const fData = await fRes.json();
-        if (Array.isArray(fData?.folders)) {
-          const loadedFolders: CourseMajorFolder[] = fData.folders;
-          setCourseFolders(loadedFolders);
-          if (loadedFolders.length > 0 && !loadedFolders.some((f) => f.id === selectedMajorFolderId)) {
-            setSelectedMajorFolderId(loadedFolders[0].id);
-            setSelectedSubFolderId('all');
-          }
-        }
+      if (fParsed.ok && Array.isArray(fParsed.data?.folders)) {
+        const loadedFolders: CourseMajorFolder[] = fParsed.data.folders;
+        setCourseFolders(loadedFolders);
+        setSelectedMajorFolderId((prev) =>
+          loadedFolders.length > 0 && !loadedFolders.some((f) => f.id === prev)
+            ? loadedFolders[0].id
+            : prev
+        );
       }
-      if (lRes.ok) {
-        const lData = await lRes.json();
-        setCourseLessons(Array.isArray(lData?.lessons) ? lData.lessons : []);
+      if (lParsed.ok && lParsed.data) {
+        setCourseLessons(Array.isArray(lParsed.data.lessons) ? lParsed.data.lessons : []);
       }
     } catch {
-      // ignore offline transient fetch error
+      setQuizNotice('Could not refresh course content. Please check your connection and try again.');
     }
-  }, [course.id, user?.role]);
+  }, [course.id, user?.role, isTeacher]);
 
   useEffect(() => {
     loadCourseExtensions();
@@ -631,19 +629,37 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
       : allVideos.filter((v) => !v.hiddenForStudents);
 
   const handleDeleteCourseMaterial = async (matId: string) => {
-    const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), {
-      method: 'DELETE',
-      headers: educatorAuthHeaders(),
-    });
-    if (res.ok) await loadCourseExtensions();
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/materials/${matId}`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok) {
+        setQuizNotice(parsed.error || 'Could not delete material.');
+        return;
+      }
+      await loadCourseExtensions();
+    } catch {
+      setQuizNotice('Network error deleting material.');
+    }
   };
 
   const handleDeleteCourseVideo = async (videoId: string) => {
-    const res = await fetch(apiUrl(`/api/courses/${course.id}/videos/${videoId}`), {
-      method: 'DELETE',
-      headers: educatorAuthHeaders(),
-    });
-    if (res.ok) await loadCourseExtensions();
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${course.id}/videos/${videoId}`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok) {
+        setQuizNotice(parsed.error || 'Could not delete video.');
+        return;
+      }
+      await loadCourseExtensions();
+    } catch {
+      setQuizNotice('Network error deleting video.');
+    }
   };
 
   const allCourseMaterials = [
@@ -698,7 +714,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
   const selectedMajorObj = courseFolders.find((f) => f.id === selectedMajorFolderId);
   const selectedSubObj = selectedMajorObj?.subFolders?.find((s) => s.id === selectedSubFolderId);
   const smartLessonTopic =
-    hoveredVideoTopic ||
     playingVideo?.title ||
     (activeTab === 'materials' && selectedMajorObj
       ? `${selectedMajorObj.name} ${selectedSubObj?.name || ''}`
@@ -774,6 +789,24 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
 
       {activeTab === 'materials' && (
         <div className="space-y-6">
+          {quizNotice && (
+            <div
+              className={`px-4 py-3 rounded-xl text-xs font-semibold border flex items-center justify-between gap-2 ${
+                /fail|error|could not|unable|exceed|invalid|required/i.test(quizNotice)
+                  ? 'bg-red-50 border-red-200 text-red-800'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              <span>{quizNotice}</span>
+              <button
+                type="button"
+                onClick={() => setQuizNotice(null)}
+                className="text-[11px] opacity-75 hover:opacity-100 underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {courseLessons.length > 0 && (
             <div className="bg-white rounded-2xl border border-[#DCE5F0] p-5 space-y-3 shadow-xs">
               <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
@@ -785,14 +818,22 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const res = await fetch(apiUrl(`/api/lessons/${editingCourseLesson.id}`), {
-                      method: 'PUT',
-                      headers: educatorAuthHeaders(),
-                      body: JSON.stringify(editingCourseLesson),
-                    });
-                    if (res.ok) {
+                    try {
+                      const res = await fetch(apiUrl(`/api/lessons/${editingCourseLesson.id}`), {
+                        method: 'PUT',
+                        headers: educatorAuthHeaders(),
+                        body: JSON.stringify(editingCourseLesson),
+                      });
+                      const parsed = await safeParseJson<any>(res);
+                      if (!parsed.ok) {
+                        setQuizNotice(parsed.error || 'Could not update lesson.');
+                        return;
+                      }
                       setEditingCourseLesson(null);
+                      setQuizNotice('Lesson updated successfully.');
                       await loadCourseExtensions();
+                    } catch {
+                      setQuizNotice('Network error updating lesson.');
                     }
                   }}
                   className="bg-[#FAF9F5] border border-[#1B365D]/30 rounded-xl p-3 space-y-2.5"
@@ -858,11 +899,21 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                           <button
                             type="button"
                             onClick={async () => {
-                              const res = await fetch(apiUrl(`/api/lessons/${lesson.id}`), {
-                                method: 'DELETE',
-                                headers: educatorAuthHeaders(),
-                              });
-                              if (res.ok) await loadCourseExtensions();
+                              try {
+                                const res = await fetch(apiUrl(`/api/lessons/${lesson.id}`), {
+                                  method: 'DELETE',
+                                  headers: educatorAuthHeaders(),
+                                });
+                                const parsed = await safeParseJson<any>(res);
+                                if (!parsed.ok) {
+                                  setQuizNotice(parsed.error || 'Could not delete lesson.');
+                                  return;
+                                }
+                                setQuizNotice(`Removed lesson "${lesson.name}".`);
+                                await loadCourseExtensions();
+                              } catch {
+                                setQuizNotice('Network error deleting lesson.');
+                              }
                             }}
                             className="px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-bold inline-flex items-center gap-1"
                           >
@@ -1693,7 +1744,7 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
 
                           {/* Nested Folder Direct Items & Sub-Folders with Left Hierarchy Connector Line */}
                           {isMajorOpen && (
-                            <div className="ml-5 pl-3.5 border-l-2 border-[#DCE5F0] pb-3 pr-3 space-y-2">
+                            <div className="ms-5 ps-3.5 border-s-2 border-[#DCE5F0] pb-3 pe-3 space-y-2">
                               {isTeacher &&
                                 !simulatingStudent &&
                                 creatingFolderTarget?.majorFolderId === major.id && (
@@ -1943,7 +1994,7 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                                         !simulatingStudent &&
                                         inlineUploadTarget?.majorFolderId === major.id &&
                                         inlineUploadTarget?.subFolderId === sub.id)) && (
-                                      <div className="ml-4 pl-3 border-l-2 border-[#E5E7EB] pb-2.5 pr-2.5 space-y-2">
+                                      <div className="ms-4 ps-3 border-s-2 border-[#E5E7EB] pb-2.5 pe-2.5 space-y-2">
                                         {renderInlineActionForm(major.id, sub.id, `Sub #${sIdx + 1}: ${sub.name}`)}
 
                                         {subItems.length === 0 && subVideos.length === 0 ? (
@@ -2018,8 +2069,10 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                 <select
                   value={selectedMajorFolderId}
                   onChange={(e) => {
-                    setSelectedMajorFolderId(e.target.value);
-                    setSelectedSubFolderId('sf-1');
+                    const nextMajorId = e.target.value;
+                    setSelectedMajorFolderId(nextMajorId);
+                    const nextMajor = courseFolders.find((mf) => mf.id === nextMajorId);
+                    setSelectedSubFolderId(nextMajor?.subFolders?.[0]?.id || 'root');
                   }}
                   className="px-2.5 py-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold"
                 >
@@ -2030,10 +2083,15 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
                   ))}
                 </select>
                 <select
-                  value={selectedSubFolderId === 'all' ? 'sf-1' : selectedSubFolderId}
+                  value={
+                    selectedSubFolderId === 'all'
+                      ? courseFolders.find((mf) => mf.id === selectedMajorFolderId)?.subFolders?.[0]?.id || 'root'
+                      : selectedSubFolderId
+                  }
                   onChange={(e) => setSelectedSubFolderId(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold"
                 >
+                  <option value="root">Folder Root (No Sub-Folder)</option>
                   {(courseFolders.find((mf) => mf.id === selectedMajorFolderId)?.subFolders || []).map((sf, i) => (
                     <option key={sf.id} value={sf.id}>
                       Sub #{i + 1}: {sf.name}
@@ -2325,15 +2383,6 @@ export function CoursePage({ course, onActiveTopicChange }: CoursePageProps) {
           </Suspense>
         </div>
       )}
-    </div>
-  );
-}
-
-function EmptyState({ icon, text }: { icon: string; text: string }) {
-  return (
-    <div className="text-center py-12">
-      <span className="text-4xl">{icon}</span>
-      <p className="text-gray-400 text-sm mt-3">{text}</p>
     </div>
   );
 }

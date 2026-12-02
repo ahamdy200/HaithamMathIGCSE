@@ -6,7 +6,6 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardCheck,
-  FileCheck2,
   FolderOpen,
   MailCheck,
   Sparkles,
@@ -153,7 +152,7 @@ export function PlatformPreviewTour({
                     Weekly Math Report — Youssef Ahmed (OL Edexcel Linear 4MA1)
                   </p>
                   <p className="text-[#5b7797] text-[11px]">
-                    From: Mr. Haitham Hussien &lt;portal@haithammath.com&gt; &bull; Verified by Educator
+                    From: Mr. Haitham Hussien &bull; IGCSE Math Portal &bull; Verified by Educator
                   </p>
                 </div>
                 <span className="px-2.5 py-1 rounded-lg bg-white border border-[#D3DFEC] text-[11px] font-bold text-[#163252]">

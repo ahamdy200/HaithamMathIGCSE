@@ -269,7 +269,19 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     });
     assert.equal(vidDel.status, 200);
 
-    // 7. Student registration -> blocked 403 while pending -> educator approval -> 200 login
+    // 7. Student registration -> mandatory parent email & phone -> blocked 403 while pending -> educator approval -> 200 login
+    const missingContactRes = await req('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Missing Contact Student',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        grade: 'Year 7',
+      }),
+    });
+    assert.equal(missingContactRes.status, 400);
+
     const testUsername = `test.reg.${Date.now()}`;
     const regRes = await req('/api/auth/register', {
       method: 'POST',
@@ -278,6 +290,8 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
         fullName: 'Reg Test Student',
         username: testUsername,
         password: 'password123',
+        email: 'parent.reg.test@example.com',
+        phone: '+201001234567',
         courseId: 'year-7',
         courseTitle: 'Year 7',
         grade: 'Year 7',
@@ -287,6 +301,24 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     const regStudentId = regRes.json?.student?.id;
     assert.ok(regStudentId);
     assert.equal(regRes.json?.student?.status, 'pending');
+
+    // Also verify registration without username/password auto-generates credentials
+    const autoCredRes = await req('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Auto Cred Student',
+        email: 'parent.auto@example.com',
+        phone: '+201009998877',
+        courseId: 'year-9',
+        courseTitle: 'Year 9',
+        grade: 'Year 9',
+      }),
+    });
+    assert.equal(autoCredRes.status, 200);
+    assert.ok(autoCredRes.json?.student?.username);
+    const autoCredId = autoCredRes.json?.student?.id;
+    await req(`/api/directory/users/${autoCredId}`, { method: 'DELETE', headers: edHeaders });
 
     const pendingLogin = await req('/api/auth/login', {
       method: 'POST',
@@ -831,6 +863,35 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     });
     assert.equal(delTemplateRes.status, 200);
     assert.ok(delTemplateRes.json?.deletedBuiltInMaterials?.includes('tpl_test_1'));
+
+    // 13. Demo bookings CRUD
+    const demoCreateRes = await req('/api/demo-bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Demo Test Parent',
+        phone: '+201001112233',
+        level: 'Year 9',
+        targetDate: 'Wed, Dec 3',
+        targetDateIso: '2026-12-03',
+        timeSlot: '5:30 PM Cairo',
+        attendeeType: 'student_parent',
+      }),
+    });
+    assert.equal(demoCreateRes.status, 200);
+    const demoBookingId = demoCreateRes.json?.booking?.id;
+    assert.ok(demoBookingId);
+
+    const demoListRes = await req('/api/demo-bookings', { headers: edHeaders });
+    assert.equal(demoListRes.status, 200);
+    assert.ok(demoListRes.json?.bookings?.some((b: any) => b.id === demoBookingId));
+
+    const demoDelRes = await req(`/api/demo-bookings/${demoBookingId}`, {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
+    assert.equal(demoDelRes.status, 200);
+    assert.ok(!demoDelRes.json?.bookings?.some((b: any) => b.id === demoBookingId));
 
     // Cleanup test submission & lesson
     await req(`/api/submissions/${hwSubId}`, { method: 'DELETE', headers: edHeaders });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { Bell, Menu, Languages } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { DashboardPage } from './DashboardPage';
@@ -9,7 +9,7 @@ import { AdminPinModal, hasEducatorSession, clearEducatorSession } from '../comp
 import { verifyEducatorSessionServer, educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
 import { readStored, writeStored } from '../utils/safeStorage';
-import { apiUrl } from '../utils/apiBase';
+import { apiUrl, safeParseJson } from '../utils/apiBase';
 import type { PortalNotification } from '../types';
 
 const loadCoursePage = () => import('./CoursePage');
@@ -99,6 +99,25 @@ export function Layout() {
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [pendingHomeworkCount, setPendingHomeworkCount] = useState(0);
   const [showNotificationsMenu, setShowNotificationsMenu] = useState(false);
+  const notifMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showNotificationsMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (notifMenuRef.current && !notifMenuRef.current.contains(e.target as Node)) {
+        setShowNotificationsMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNotificationsMenu(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showNotificationsMenu]);
   const [focusSubmissionId, setFocusSubmissionId] = useState<string | null>(null);
   const [activeLessonTopic, setActiveLessonTopic] = useState<string>('');
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
@@ -142,9 +161,9 @@ export function Layout() {
       const res = await fetch(apiUrl(`/api/enrollments?studentId=${targetStudentId}`), {
         headers: portalAuthHeaders(),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const found: CourseEnrollment | null = data?.enrollment || null;
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok && parsed.data) {
+        const found: CourseEnrollment | null = parsed.data?.enrollment || null;
         setEnrollment(found);
         if (found?.status === 'approved' && found.courseId) {
           setActiveCourseId(found.courseId);
@@ -172,19 +191,17 @@ export function Layout() {
         apiUrl(`/api/notifications?role=${encodeURIComponent(user.role)}${courseParam}${studentParam}`),
         { headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders() }
       );
-      if (res.ok) {
-        const data = await res.json();
-        setNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok && parsed.data) {
+        setNotifications(Array.isArray(parsed.data?.notifications) ? parsed.data.notifications : []);
       }
       if (isTeacher) {
         const subRes = await fetch(apiUrl('/api/submissions?limit=1'), {
           headers: educatorAuthHeaders(),
         });
-        if (subRes.ok) {
-          const subData = await subRes.json();
-          if (typeof subData?.pendingCount === 'number') {
-            setPendingHomeworkCount(subData.pendingCount);
-          }
+        const subParsed = await safeParseJson<any>(subRes);
+        if (subParsed.ok && typeof subParsed.data?.pendingCount === 'number') {
+          setPendingHomeworkCount(subParsed.data.pendingCount);
         }
       }
     } catch {
@@ -367,10 +384,12 @@ export function Layout() {
               })}
             </select>
           )}
-          <div className="relative">
+          <div ref={notifMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setShowNotificationsMenu((v) => !v)}
+              aria-expanded={showNotificationsMenu}
+              aria-haspopup="menu"
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-[#E5E7EB] hover:border-[#1B365D]/40 shadow-2xs text-xs font-semibold text-gray-700 transition"
             >
               <Bell className="w-3.5 h-3.5 text-[#1B365D]" />
@@ -383,7 +402,7 @@ export function Layout() {
             </button>
 
             {showNotificationsMenu && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-gray-200 rounded-2xl shadow-xl z-40 overflow-hidden">
+              <div className="absolute end-0 mt-2 w-80 sm:w-96 bg-white border border-gray-200 rounded-2xl shadow-xl z-40 overflow-hidden">
                 <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-[#f7f9fc]">
                   <span className="text-xs font-bold text-gray-900">Portal Notifications</span>
                   <button
