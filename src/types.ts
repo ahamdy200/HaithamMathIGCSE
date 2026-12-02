@@ -58,7 +58,7 @@ export interface HomeworkActionPlanItem {
 }
 
 export type GradingSystem = 'edexcel' | 'ib' | 'marks';
-export type AssignmentKind = 'homework' | 'quiz' | 'essay';
+export type AssignmentKind = 'homework' | 'quiz' | 'essay' | 'monthly_exam';
 
 export interface QuizQuestion {
   id: string;
@@ -73,12 +73,19 @@ export interface QuizDefinition {
   id: string;
   courseId: string;
   lessonId?: string;
+  topicId?: string;
+  status?: 'published' | 'draft';
+  maxMarks?: number;
   title: string;
   kind: 'quiz' | 'essay';
+  quizFormat?: 'mcq_excel' | 'mcq_pdf' | 'essay_pdf' | 'essay';
   gradingSystem: GradingSystem;
   instructions: string;
   quizFileUrl?: string;
   quizFileName?: string;
+  quizModelAnswerUrl?: string;
+  quizModelAnswerFileName?: string;
+  quizModelAnswer?: string;
   dueDate?: string;
   questions: QuizQuestion[];
   createdAt: string;
@@ -172,6 +179,9 @@ export interface HomeworkAssignmentRecord {
   courseId: string;
   courseTitle: string;
   lessonId?: string;
+  topicId?: string;
+  maxMarks?: number;
+  status?: 'published' | 'draft';
   title: string;
   instructions: string;
   dueDate: string;
@@ -240,6 +250,8 @@ export interface HomeworkSubmissionRecord {
   courseId: string;
   courseTitle: string;
   lessonId?: string | null;
+  assignmentId?: string | null;
+  monthlyExamId?: string | null;
   assignment: string;
   assignmentKind?: AssignmentKind;
   gradingSystem?: GradingSystem;
@@ -270,6 +282,7 @@ export interface TeacherLessonRecord {
   courseTitle: string;
   deadline: string;
   quizTitle?: string;
+  quizDueDate?: string;
   quizMaxMarks: number;
   quizPrompt?: string;
   quizFileUrl?: string;
@@ -278,6 +291,7 @@ export interface TeacherLessonRecord {
   quizModelAnswerUrl?: string;
   quizModelAnswerFileName?: string;
   homeworkTitle?: string;
+  homeworkDueDate?: string;
   homeworkMaxMarks: number;
   homeworkNotes?: string;
   homeworkFileUrl?: string;
@@ -285,8 +299,11 @@ export interface TeacherLessonRecord {
   homeworkModelAnswer?: string;
   homeworkModelAnswerUrl?: string;
   homeworkModelAnswerFileName?: string;
+  videoTitle?: string;
+  videoDueDate?: string;
   youtubeUrl?: string;
   extraSheetsTitle?: string;
+  extraSheetsDueDate?: string;
   extraSheetsUrl?: string;
   extraSheetsFileName?: string;
   extraSheetsModelAnswer?: string;
@@ -311,6 +328,7 @@ export interface MonthlyExamRecord {
   courseId: string;
   courseTitle: string;
   examDate: string;
+  dueDate?: string;
   maxMarks: number;
   examNotes?: string;
   examFileUrl?: string;
@@ -387,4 +405,108 @@ export interface AssistantWorkloadSummary {
   contentManaged: number;
   approvalsHandled: number;
   activeGroups: string[];
+}
+
+export type ClassroomWorkState =
+  | 'assigned'
+  | 'turned_in'
+  | 'late'
+  | 'missing'
+  | 'draft_graded'
+  | 'returned';
+
+export interface ClassroomStudentWorkStatus {
+  studentId: number;
+  studentName: string;
+  studentUsername: string;
+  state: ClassroomWorkState;
+  submissionId?: string | null;
+  earnedMarks?: number | null;
+  maxMarks?: number;
+  percentage?: number | null;
+  grade?: string | null;
+  submittedAt?: string | null;
+  publishedAt?: string | null;
+  draftStatus?: 'queued' | 'generating' | 'ready' | 'failed' | null;
+  teacherNote?: string | null;
+  fileName?: string | null;
+  submissionText?: string | null;
+  pageCount?: number;
+}
+
+export interface ClassroomClassworkItem {
+  id: string;
+  kind: 'homework' | 'quiz' | 'material' | 'video' | 'monthly_exam';
+  title: string;
+  description?: string;
+  topicId?: string;
+  status: 'published' | 'draft';
+  hiddenForStudents?: boolean;
+  maxMarks: number;
+  dueDate?: string;
+  gradingSystem?: GradingSystem;
+  resourceUrl?: string;
+  resourceName?: string;
+  hasModelKey?: boolean;
+  lessonId?: string;
+  createdAt: string;
+  counts?: {
+    turnedIn: number;
+    assigned: number;
+    missing: number;
+    draftGraded: number;
+    graded: number;
+    totalStudents: number;
+  };
+  studentStatuses?: ClassroomStudentWorkStatus[];
+}
+
+export interface ClassroomGradebookColumn {
+  id: string;
+  kind: 'homework' | 'quiz' | 'monthly_exam';
+  title: string;
+  topicId?: string;
+  maxMarks: number;
+  dueDate?: string;
+  classAvgPct: number | null;
+  classAvgMarks: number | null;
+}
+
+export interface ClassroomGradebookCell {
+  state: ClassroomWorkState;
+  earnedMarks: number | null;
+  maxMarks: number;
+  percentage: number | null;
+  grade?: string | null;
+  submissionId?: string | null;
+  isDraftMark?: boolean;
+  teacherNote?: string | null;
+}
+
+export interface ClassroomGradebookRow {
+  studentId: number;
+  studentName: string;
+  studentUsername: string;
+  overallAvg: number | null;
+  cells: Record<string, ClassroomGradebookCell>;
+}
+
+export interface ClassroomRosterStudent {
+  studentId: number;
+  studentName: string;
+  studentUsername: string;
+  grade?: string;
+  email?: string;
+  phone?: string;
+}
+
+export interface ClassroomOverviewPayload {
+  courseId: string;
+  topics: CourseMajorFolder[];
+  roster: ClassroomRosterStudent[];
+  items: ClassroomClassworkItem[];
+  gradebook: {
+    columns: ClassroomGradebookColumn[];
+    rows: ClassroomGradebookRow[];
+  };
 }

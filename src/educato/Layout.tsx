@@ -1,14 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
-import { Bell, Menu, Languages } from 'lucide-react';
+import { ArrowLeft, Bell, Menu } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { DashboardPage } from './DashboardPage';
-import { COURSES, CourseEnrollment } from './courses';
+import { COURSES, type Course, CourseEnrollment } from './courses';
 import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { AdminPinModal, hasEducatorSession, clearEducatorSession } from '../components/Auth/AdminPinModal';
 import { verifyEducatorSessionServer, educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
-import { readStored, writeStored } from '../utils/safeStorage';
 import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { getNotificationMeta } from '../utils/notificationMeta';
 import type { PortalNotification } from '../types';
@@ -81,23 +80,18 @@ export function Layout() {
   const { user } = useAuth();
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState('dashboard');
+  const [navHistory, setNavHistory] = useState<Array<{ view: string; courseId: string | null }>>([]);
+  const navStateRef = useRef<{ view: string; courseId: string | null }>({ view: 'dashboard', courseId: null });
+  const isPoppingHistoryRef = useRef(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [textDir, setTextDir] = useState<'ltr' | 'rtl'>(() =>
-    readStored('igcse_portal_dir') === 'rtl' ? 'rtl' : 'ltr'
-  );
-
-  const toggleTextDir = () => {
-    const next = textDir === 'ltr' ? 'rtl' : 'ltr';
-    setTextDir(next);
-    writeStored('igcse_portal_dir', next);
-  };
 
   const [enrollment, setEnrollment] = useState<CourseEnrollment | null>(null);
   const [enrollmentLoading, setEnrollmentLoading] = useState<boolean>(
     user?.role === 'student' || user?.role === 'parent'
   );
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
+  const [customCourses, setCustomCourses] = useState<Course[]>([]);
   const [pendingHomeworkCount, setPendingHomeworkCount] = useState(0);
   const [showNotificationsMenu, setShowNotificationsMenu] = useState(false);
   const notifMenuRef = useRef<HTMLDivElement | null>(null);
@@ -122,7 +116,7 @@ export function Layout() {
   const [focusSubmissionId, setFocusSubmissionId] = useState<string | null>(null);
   const [focusAssignmentId, setFocusAssignmentId] = useState<string | null>(null);
   const [courseFocusTarget, setCourseFocusTarget] = useState<{
-    tab?: 'materials' | 'quizzes' | 'homework';
+    tab?: 'classwork' | 'people' | 'marks' | 'materials' | 'quizzes' | 'homework';
     quizId?: string | null;
     lessonId?: string | null;
     nonce: number;
@@ -195,6 +189,25 @@ export function Layout() {
     refreshEnrollment();
   }, [refreshEnrollment, user?.isAssistant]);
 
+  const loadCustomCourses = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await fetch(apiUrl('/api/courses'), {
+        headers: portalAuthHeaders(),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (parsed.ok && Array.isArray(parsed.data?.courses)) {
+        setCustomCourses(parsed.data.courses);
+      }
+    } catch {
+      // ignore transient errors
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadCustomCourses();
+  }, [loadCustomCourses]);
+
   const loadNotifications = useCallback(async () => {
     if (!user) return;
     try {
@@ -259,18 +272,100 @@ export function Layout() {
     ? notifications.filter((n) => !n.readByUserIds.includes(user.id)).length
     : 0;
 
+  const allCourses = React.useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Course[] = [];
+    for (const c of [...customCourses, ...COURSES]) {
+      if (!seen.has(c.id)) {
+        seen.add(c.id);
+        combined.push(c);
+      }
+    }
+    return combined;
+  }, [customCourses]);
+
   const visibleCourses = isTeacher
-    ? COURSES
+    ? allCourses
     : isApprovedStudent || isApprovedParent
-    ? COURSES.filter((c) => c.id === enrollment?.courseId)
+    ? allCourses.filter((c) => c.id === enrollment?.courseId)
     : [];
 
   const activeCourse = visibleCourses.find((c) => c.id === activeCourseId) || null;
 
-  const handleSelectView = (view: string) => {
-    if (isAssistant) {
-      setActiveView('pending-homework');
+  useEffect(() => {
+    navStateRef.current = { view: activeView, courseId: activeCourseId };
+  }, [activeView, activeCourseId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.history.replaceState({ portalView: activeView, portalCourseId: activeCourseId }, '');
+    } catch {
+      // ignore sandbox history errors
+    }
+    const onPopState = (ev: PopStateEvent) => {
+      const st = ev.state;
+      if (st && typeof st.portalView === 'string') {
+        isPoppingHistoryRef.current = true;
+        setActiveCourseId(st.portalCourseId ?? null);
+        setActiveView(st.portalView);
+        setNavHistory((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+        setMobileMenuOpen(false);
+        return;
+      }
+      // Fallback: pop internal history stack if user hits browser back button
+      setNavHistory((prev) => {
+        if (prev.length === 0) return prev;
+        const last = prev[prev.length - 1];
+        isPoppingHistoryRef.current = true;
+        setActiveCourseId(last.courseId);
+        setActiveView(last.view);
+        return prev.slice(0, -1);
+      });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const commitNavigation = (nextView: string, nextCourseId: string | null = activeCourseId) => {
+    const curr = navStateRef.current;
+    if (curr.view === nextView && curr.courseId === nextCourseId) {
       setMobileMenuOpen(false);
+      return;
+    }
+    if (!isPoppingHistoryRef.current) {
+      setNavHistory((prev) => [...prev.slice(-19), curr]);
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.pushState({ portalView: nextView, portalCourseId: nextCourseId }, '');
+        } catch {
+          // ignore sandbox history errors
+        }
+      }
+    }
+    isPoppingHistoryRef.current = false;
+    navStateRef.current = { view: nextView, courseId: nextCourseId };
+    setActiveCourseId(nextCourseId);
+    setActiveView(nextView);
+    setMobileMenuOpen(false);
+  };
+
+  const handleGoBack = () => {
+    if (navHistory.length > 0) {
+      const prevEntry = navHistory[navHistory.length - 1];
+      setNavHistory((prev) => prev.slice(0, -1));
+      setActiveCourseId(prevEntry.courseId);
+      setActiveView(prevEntry.view);
+      setMobileMenuOpen(false);
+      return;
+    }
+    setActiveView('dashboard');
+    setMobileMenuOpen(false);
+  };
+
+  const handleSelectView = (view: string, overrideCourseId?: string | null) => {
+    if (isAssistant) {
+      commitNavigation('pending-homework', overrideCourseId ?? activeCourseId);
       return;
     }
     if (!isTeacher) {
@@ -291,7 +386,7 @@ export function Layout() {
         return;
       }
       if (!isApprovedStudent && !isParent && (view === 'homework-studio' || view === 'course')) {
-        setActiveView('dashboard');
+        commitNavigation('dashboard', null);
         return;
       }
     } else if (view === 'admin-console') {
@@ -309,8 +404,7 @@ export function Layout() {
     if (view !== 'course') {
       setActiveLessonTopic('');
     }
-    setActiveView(view);
-    setMobileMenuOpen(false);
+    commitNavigation(view, overrideCourseId !== undefined ? overrideCourseId : activeCourseId);
   };
 
   const handleOpenNotification = (notif: PortalNotification) => {
@@ -420,8 +514,8 @@ export function Layout() {
         unreadNotificationCount={unreadCount}
         pendingHomeworkCount={pendingHomeworkCount}
         onSelectCourse={(cid) => {
-          setActiveCourseId(cid);
-          setMobileMenuOpen(false);
+          setCourseFocusTarget({ tab: 'classwork', nonce: Date.now() });
+          commitNavigation('course', cid);
         }}
         onSelectView={handleSelectView}
         onPrefetchView={prefetchViewChunk}
@@ -431,7 +525,6 @@ export function Layout() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
       <main
-        dir={textDir}
         className="flex-1 min-w-0 relative min-h-screen transition-[padding] duration-200"
       >
         {/* Large 30% Transparent Dynamic Math Shape Watermark (updates per chosen course/lesson) */}
@@ -453,27 +546,33 @@ export function Layout() {
           />
         </div>
 
-        {/* Top Mobile Drawer Trigger + Child Switcher + Notification Header */}
-        <div className="relative z-20 px-4 sm:px-6 lg:px-8 pt-4 flex items-center justify-between md:justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open navigation menu"
-            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#13294B] shadow-2xs"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+        {/* Top Mobile Drawer Trigger + Back Button + Child Switcher + Notification Header */}
+        <div className="relative z-20 px-4 sm:px-6 lg:px-8 pt-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleTextDir}
-            aria-label={textDir === 'ltr' ? 'Switch layout to Arabic RTL' : 'Switch layout to English LTR'}
-            title={textDir === 'ltr' ? 'Switch to RTL (Arabic Layout)' : 'Switch to LTR (English Layout)'}
-            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-[#E5E7EB] hover:border-[#1B365D]/40 shadow-2xs text-xs font-semibold text-gray-700 transition"
-          >
-            <Languages className="w-3.5 h-3.5 text-[#1B365D]" />
-            <span>{textDir === 'ltr' ? 'EN' : 'AR'}</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#13294B] shadow-2xs"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            {(navHistory.length > 0 || activeView !== 'dashboard') && !isAssistant && (
+              <button
+                type="button"
+                onClick={handleGoBack}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] hover:border-[#1B365D]/40 hover:bg-[#f4f8fc] shadow-2xs text-xs font-bold text-[#13294B] transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>
+                  {navHistory.length > 0 && navHistory[navHistory.length - 1].view === 'course'
+                    ? 'Back to Class'
+                    : 'Back'}
+                </span>
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
           {isParent && parentChildIds.length > 1 && (
             <select
               value={targetStudentId || ''}
@@ -608,8 +707,28 @@ export function Layout() {
                     onOpenNotification={handleOpenNotification}
                     focusTarget={dashboardFocusTarget}
                     onRefreshEnrollment={refreshEnrollment}
-                    onSelectCourse={setActiveCourseId}
+                    onCoursesChanged={loadCustomCourses}
+                    onSelectCourse={(cid) => {
+                      setCourseFocusTarget({ tab: 'classwork', nonce: Date.now() });
+                      commitNavigation('course', cid);
+                    }}
+                    onOpenCourseTab={(cid, tab) => {
+                      setCourseFocusTarget({ tab, nonce: Date.now() });
+                      commitNavigation('course', cid);
+                    }}
+                    onOpenQuiz={(cid, quizId) => {
+                      setCourseFocusTarget({
+                        tab: 'quizzes',
+                        quizId,
+                        nonce: Date.now(),
+                      });
+                      commitNavigation('course', cid);
+                    }}
                     onSelectView={handleSelectView}
+                    onOpenAssignmentInStudio={(hwId) => {
+                      setFocusAssignmentId(hwId);
+                      handleSelectView('homework-studio');
+                    }}
                     onHoverTopicChange={setActiveLessonTopic}
                   />
                 )}
@@ -621,6 +740,7 @@ export function Layout() {
                     focusLessonId={courseFocusTarget?.lessonId}
                     focusNonce={courseFocusTarget?.nonce}
                     onActiveTopicChange={setActiveLessonTopic}
+                    onBackToDashboard={() => handleSelectView('dashboard')}
                   />
                 )}
                 {activeView === 'progress' && (
@@ -653,6 +773,35 @@ export function Layout() {
                     onClearFocusAssignment={() => setFocusAssignmentId(null)}
                     onOpenNotification={handleOpenNotification}
                     onNotificationsUpdated={loadNotifications}
+                    onOpenCourseClasswork={() => {
+                      const targetCid =
+                        activeCourse?.id || enrollment?.courseId || visibleCourses[0]?.id || null;
+                      if (targetCid) {
+                        setCourseFocusTarget({
+                          tab: 'classwork',
+                          nonce: Date.now(),
+                        });
+                        commitNavigation('course', targetCid);
+                      }
+                    }}
+                    onOpenCourseQuiz={(quizId) => {
+                      const targetCid =
+                        activeCourse?.id || enrollment?.courseId || visibleCourses[0]?.id || null;
+                      if (targetCid) {
+                        setCourseFocusTarget({
+                          tab: 'quizzes',
+                          quizId,
+                          nonce: Date.now(),
+                        });
+                        commitNavigation('course', targetCid);
+                      }
+                    }}
+                    onBack={handleGoBack}
+                    backLabel={
+                      navHistory.length > 0 && navHistory[navHistory.length - 1].view === 'course'
+                        ? 'Back to Class'
+                        : 'Back to Home'
+                    }
                   />
                 )}
                 {activeView === 'admin-console' && isLeadTeacher && hasEducatorSession() && (

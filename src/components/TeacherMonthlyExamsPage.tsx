@@ -35,6 +35,7 @@ interface ExamFormState {
   title: string;
   courseId: string;
   examDate: string;
+  dueDate: string;
   maxMarks: number;
   examNotes: string;
   examFileUrl: string;
@@ -48,6 +49,7 @@ const makeDefaultForm = (): ExamFormState => ({
   title: '',
   courseId: COURSES[0]?.id || 'year-6-checkpoint',
   examDate: new Date().toISOString().slice(0, 10),
+  dueDate: '',
   maxMarks: 50,
   examNotes: '',
   examFileUrl: '',
@@ -144,6 +146,7 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
       title: exam.title || '',
       courseId: exam.courseId || COURSES[0]?.id || 'year-6-checkpoint',
       examDate: exam.examDate || new Date().toISOString().slice(0, 10),
+      dueDate: exam.dueDate ? exam.dueDate.slice(0, 16) : '',
       maxMarks: Number(exam.maxMarks) || 50,
       examNotes: exam.examNotes || '',
       examFileUrl: exam.examFileUrl || '',
@@ -382,8 +385,8 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
           </div>
 
           <div className="p-6 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="lg:col-span-2 space-y-1.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-4 space-y-1.5">
                 <label className="text-xs font-semibold text-gray-700 block">
                   Exam Title / Name <span className="text-red-500">*</span>
                 </label>
@@ -397,7 +400,7 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="lg:col-span-3 space-y-1.5">
                 <label className="text-xs font-semibold text-gray-700 block">
                   Assigned Group <span className="text-red-500">*</span>
                 </label>
@@ -415,32 +418,41 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 block">Exam Date</label>
-                  <input
-                    type="date"
-                    value={form.examDate}
-                    onChange={(e) => setForm((f) => ({ ...f, examDate: e.target.value }))}
-                    className="w-full px-2.5 py-2.5 rounded-xl border border-gray-200 text-xs bg-white focus:outline-none focus:border-[#1B365D]"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 block">
-                    Total Mark <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={500}
-                    required
-                    value={form.maxMarks}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, maxMarks: Math.max(1, Number(e.target.value) || 1) }))
-                    }
-                    className="w-full px-2.5 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-[#163252] text-center focus:outline-none focus:border-[#1B365D]"
-                  />
-                </div>
+              <div className="lg:col-span-2 space-y-1.5">
+                <label className="text-xs font-semibold text-gray-700 block">Exam Date</label>
+                <input
+                  type="date"
+                  value={form.examDate}
+                  onChange={(e) => setForm((f) => ({ ...f, examDate: e.target.value }))}
+                  className="w-full px-2.5 py-2.5 rounded-xl border border-gray-200 text-xs bg-white focus:outline-none focus:border-[#1B365D]"
+                />
+              </div>
+
+              <div className="lg:col-span-2 space-y-1.5">
+                <label className="text-xs font-semibold text-gray-700 block">Due Date</label>
+                <input
+                  type="datetime-local"
+                  value={form.dueDate}
+                  onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))}
+                  className="w-full px-2.5 py-2.5 rounded-xl border border-gray-200 text-xs bg-white focus:outline-none focus:border-[#1B365D]"
+                />
+              </div>
+
+              <div className="lg:col-span-1 space-y-1.5">
+                <label className="text-xs font-semibold text-gray-700 block">
+                  Mark <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  required
+                  value={form.maxMarks}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, maxMarks: Math.max(1, Number(e.target.value) || 1) }))
+                  }
+                  className="w-full px-2 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-[#163252] text-center focus:outline-none focus:border-[#1B365D]"
+                />
               </div>
             </div>
 
@@ -625,8 +637,13 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
                           </span>
                           <span className="inline-flex items-center gap-1 text-[11px] text-gray-500">
                             <CalendarClock className="w-3 h-3" />
-                            {exam.examDate}
+                            Exam: {exam.examDate}
                           </span>
+                          {exam.dueDate && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-bold">
+                              Due: {new Date(exam.dueDate).toLocaleString('en-GB')}
+                            </span>
+                          )}
                         </div>
                         {exam.examNotes && (
                           <p className="text-xs text-gray-600">{exam.examNotes}</p>

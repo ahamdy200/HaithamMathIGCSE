@@ -93,7 +93,7 @@ export function Sidebar({
         {
           kind: 'link',
           id: 'dashboard',
-          label: 'Dashboard',
+          label: 'Home',
           icon: Home,
           isActive: activeView === 'dashboard',
           onClick: () => onSelectView('dashboard'),
@@ -300,7 +300,7 @@ export function Sidebar({
       label: 'Homework & Reports',
       icon: ClipboardCheck,
       isActive: activeView === 'homework-studio',
-      badgeText: unreadNotificationCount > 0 ? `${unreadNotificationCount} new` : 'Submit',
+      badgeText: unreadNotificationCount > 0 ? `${unreadNotificationCount} new` : undefined,
       badgeTone: unreadNotificationCount > 0 ? 'accent' : 'default',
       showDotWhenCollapsed: unreadNotificationCount > 0,
       dotColorClass: 'bg-[#349B68]',

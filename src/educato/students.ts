@@ -1,4 +1,4 @@
-export const DOMAINS = ['Mr.HaithamHusseinig', 'IGCSE-Online'] as const;
+export const DOMAINS = ['Mr.HaithamHusseinig'] as const;
 export type PortalDomain = (typeof DOMAINS)[number] | string;
 export const RCIS_CAPACITY = 3500;
 

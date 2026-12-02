@@ -65,6 +65,7 @@ export interface Course {
   description: string;
   videos: CourseVideo[];
   materials: CourseMaterial[];
+  isCustom?: boolean;
 }
 
 export const COURSES: Course[] = [

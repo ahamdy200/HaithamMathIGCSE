@@ -2272,10 +2272,11 @@ interface HomeworkSubmissionRecord {
   courseId: string;
   courseTitle: string;
   assignmentId?: string | null;
+  monthlyExamId?: string | null;
   lessonId?: string | null;
   dueDate?: string | null;
   assignment: string;
-  assignmentKind?: 'homework' | 'quiz' | 'essay';
+  assignmentKind?: 'homework' | 'quiz' | 'essay' | 'monthly_exam';
   gradingSystem?: 'edexcel' | 'ib' | 'marks';
   submissionText: string;
   fileName?: string | null;
@@ -2353,6 +2354,9 @@ interface HomeworkAssignmentRecord {
   courseId: string;
   courseTitle: string;
   lessonId?: string;
+  topicId?: string;
+  maxMarks?: number;
+  status?: 'published' | 'draft';
   title: string;
   instructions: string;
   dueDate: string;
@@ -2435,6 +2439,7 @@ interface PortalState {
   pastPapers: any[];
   assistantLogs: any[];
   demoBookings?: any[];
+  customCourses?: any[];
 }
 
 const DATA_DIR = PORTAL_DATA_ROOT;
@@ -2692,6 +2697,7 @@ function loadPortalState(): PortalState {
         pastPapers: Array.isArray(parsed?.pastPapers) ? parsed.pastPapers : [],
         assistantLogs: Array.isArray(parsed?.assistantLogs) ? parsed.assistantLogs : [],
         demoBookings: Array.isArray(parsed?.demoBookings) ? parsed.demoBookings : [],
+        customCourses: Array.isArray(parsed?.customCourses) ? parsed.customCourses : [],
       };
       if (!cachedPortalState.foldersDefaultHiddenApplied) {
         const migrated: Record<string, CourseMajorFolderRecord[]> = {};
@@ -2736,6 +2742,7 @@ function loadPortalState(): PortalState {
     pastPapers: [],
     assistantLogs: [],
     demoBookings: [],
+    customCourses: [],
   };
   return cachedPortalState;
 }
@@ -2896,14 +2903,102 @@ function indexLessonModelAnswersInBackground(lessonId: string) {
   });
 }
 
-/** Resolve per-assignment OR matched-Lesson Model Answer Key, uploaded Course Reference PDFs, and calibration notes. */
+/** Silently extract & index text from Monthly Exam PDF model answers. */
+function indexMonthlyExamModelAnswerInBackground(examId: string) {
+  setImmediate(async () => {
+    try {
+      const state = loadPortalState();
+      const exam = (state.monthlyExams || []).find((e: any) => e.id === examId);
+      if (!exam || !exam.modelAnswerUrl) return;
+      const fileObj = readStoredMaterialFileAsBase64(exam.modelAnswerUrl);
+      if (!fileObj) return;
+      const extracted = await extractTextFromDocumentBase64(fileObj.dataUrl, fileObj.mimeType).catch(() => '');
+      if (extracted && extracted.trim().length > 10) {
+        const fresh = loadPortalState();
+        const idx = (fresh.monthlyExams || []).findIndex((e: any) => e.id === examId);
+        if (idx !== -1) {
+          fresh.monthlyExams[idx] = {
+            ...fresh.monthlyExams[idx],
+            modelAnswerExtractedText: extracted.trim(),
+          };
+          savePortalState(fresh);
+        }
+      }
+    } catch (err: any) {
+      console.warn('[Monthly Exam Key Index Notice]', err?.message || err);
+    }
+  });
+}
+
+/** Silently extract & index text from Quiz / Essay PDF model answers. */
+function indexQuizModelAnswerInBackground(quizId: string) {
+  setImmediate(async () => {
+    try {
+      const state = loadPortalState();
+      const quiz = (state.customQuizzes || []).find((q: any) => q.id === quizId);
+      if (!quiz || !quiz.quizModelAnswerUrl) return;
+      const fileObj = readStoredMaterialFileAsBase64(quiz.quizModelAnswerUrl);
+      if (!fileObj) return;
+      const extracted = await extractTextFromDocumentBase64(fileObj.dataUrl, fileObj.mimeType).catch(() => '');
+      if (extracted && extracted.trim().length > 5) {
+        const fresh = loadPortalState();
+        const idx = (fresh.customQuizzes || []).findIndex((q: any) => q.id === quizId);
+        if (idx !== -1) {
+          fresh.customQuizzes[idx] = {
+            ...fresh.customQuizzes[idx],
+            quizModelAnswerExtractedText: extracted.trim(),
+          };
+          savePortalState(fresh);
+        }
+      }
+    } catch (err: any) {
+      console.warn('[Quiz Key Index Notice]', err?.message || err);
+    }
+  });
+}
+
+/** Sync a published Monthly Exam grade back into exam.scores so Gradebook, Cards, and Reports match. */
+function syncPublishedMonthlyExamScore(state: PortalState, sub: HomeworkSubmissionRecord, finalizedReport: any) {
+  if (!state.monthlyExams || state.monthlyExams.length === 0) return;
+  const subTitle = String(sub.assignment || '').trim().toLowerCase();
+  const examIdx = state.monthlyExams.findIndex(
+    (e: any) =>
+      (sub.monthlyExamId && e.id === sub.monthlyExamId) ||
+      (sub.assignmentId && e.id === sub.assignmentId) ||
+      (sub.assignmentKind === 'monthly_exam' &&
+        e.courseId === sub.courseId &&
+        String(e.title || '').trim().toLowerCase() === subTitle)
+  );
+  if (examIdx === -1) return;
+  const exam = state.monthlyExams[examIdx];
+  const examMax = Math.max(1, Number(exam.maxMarks) || Number(finalizedReport?.totalMarks) || 50);
+  const subTotal = Math.max(1, Number(finalizedReport?.totalMarks) || examMax);
+  const rawEarned = Number(finalizedReport?.earnedMarks ?? 0);
+  const normalizedEarned =
+    subTotal === examMax ? rawEarned : roundMarksHalf((rawEarned / subTotal) * examMax);
+  const scores = Array.isArray(exam.scores) ? [...exam.scores] : [];
+  const sIdx = scores.findIndex((s: any) => Number(s.studentId) === Number(sub.studentId));
+  const entry = {
+    studentId: Number(sub.studentId),
+    studentName: sub.studentName,
+    earnedMarks: Math.max(0, Math.min(examMax, normalizedEarned)),
+    note: String(sub.teacherNote || finalizedReport?.generalFeedback || '').trim().slice(0, 240),
+    gradedAt: finalizedReport?.publishedAt || new Date().toISOString(),
+  };
+  if (sIdx >= 0) scores[sIdx] = entry;
+  else scores.push(entry);
+  state.monthlyExams[examIdx] = { ...exam, scores };
+}
+
+/** Resolve per-assignment, Monthly Exam, OR matched-Lesson Model Answer Key, uploaded Course Reference PDFs, and calibration notes. */
 function resolveGroundedGradingContext(
   state: PortalState,
   courseId: string,
   assignmentId?: string | null,
   assignmentTitle?: string | null,
   lessonId?: string | null,
-  assignmentKind: 'homework' | 'quiz' | 'essay' = 'homework'
+  assignmentKind: 'homework' | 'quiz' | 'essay' | 'monthly_exam' = 'homework',
+  monthlyExamId?: string | null
 ): {
   modelAnswerKeyText: string;
   modelAnswerTitle: string;
@@ -2919,13 +3014,58 @@ function resolveGroundedGradingContext(
         )
       : undefined);
 
+  const matchedMonthlyExam =
+    (monthlyExamId ? (state.monthlyExams || []).find((e: any) => e.id === monthlyExamId) : undefined) ||
+    (assignmentId && String(assignmentId).startsWith('mexam_')
+      ? (state.monthlyExams || []).find((e: any) => e.id === assignmentId)
+      : undefined) ||
+    (assignmentTitle
+      ? (state.monthlyExams || []).find(
+          (e: any) =>
+            e.courseId === courseId &&
+            String(e.title || '').trim().toLowerCase() === assignmentTitle.trim().toLowerCase()
+        )
+      : undefined);
+
   const matchedLesson = findMatchingLessonForSubmission(state, {
     courseId,
     lessonId: lessonId || null,
     assignment: String(assignmentTitle || ''),
   } as HomeworkSubmissionRecord);
 
-  const isQuiz = assignmentKind === 'quiz';
+  const matchedQuiz =
+    (assignmentId ? (state.customQuizzes || []).find((q: any) => q.id === assignmentId) : undefined) ||
+    (assignmentTitle
+      ? (state.customQuizzes || []).find(
+          (q: any) =>
+            q.courseId === courseId &&
+            String(q.title || '').trim().toLowerCase() === assignmentTitle.trim().toLowerCase()
+        )
+      : undefined);
+
+  const isQuiz = assignmentKind === 'quiz' || Boolean(matchedQuiz?.kind === 'quiz');
+  const quizTypedKey = matchedQuiz
+    ? [matchedQuiz.quizModelAnswer, matchedQuiz.quizModelAnswerExtractedText]
+        .filter((v) => typeof v === 'string' && v.trim().length > 0)
+        .join('\n\n')
+        .trim()
+    : '';
+  const quizKeyFile =
+    matchedQuiz && !matchedQuiz.quizModelAnswerExtractedText && matchedQuiz.quizModelAnswerUrl
+      ? readStoredMaterialFileAsBase64(matchedQuiz.quizModelAnswerUrl)
+      : null;
+
+  const examTypedKey = matchedMonthlyExam
+    ? [matchedMonthlyExam.modelAnswerText, matchedMonthlyExam.modelAnswerExtractedText]
+        .filter((v) => typeof v === 'string' && v.trim().length > 0)
+        .join('\n\n')
+        .trim()
+    : '';
+  const examKeyFile =
+    matchedMonthlyExam && !matchedMonthlyExam.modelAnswerExtractedText && matchedMonthlyExam.modelAnswerUrl
+      ? readStoredMaterialFileAsBase64(matchedMonthlyExam.modelAnswerUrl)
+      : null;
+
   const lessonTypedKey = matchedLesson
     ? String(
         (isQuiz
@@ -2954,17 +3094,23 @@ function resolveGroundedGradingContext(
     : null;
 
   const modelAnswerKeyText =
+    quizTypedKey ||
+    examTypedKey ||
     matchedAssignment?.modelAnswerKeyText?.trim() ||
     combinedLessonKey ||
     currentModelAnswerKey.text;
   const modelAnswerTitle =
+    matchedQuiz?.quizModelAnswerFileName ||
+    matchedQuiz?.title ||
+    matchedMonthlyExam?.modelAnswerFileName ||
+    matchedMonthlyExam?.title ||
     matchedAssignment?.modelAnswerKeyTitle ||
     matchedAssignment?.title ||
     matchedLesson?.name ||
     assignmentTitle ||
     currentModelAnswerKey.title;
 
-  // Gather silently indexed Explain Notes & Homework PDFs uploaded to this course + lesson notes
+  // Gather silently indexed Explain Notes & Homework PDFs uploaded to this course + lesson/exam notes
   const courseMats = (state.customMaterials?.[courseId] || []).filter(
     (m: any) => m && typeof m.extractedText === 'string' && m.extractedText.trim().length > 25 && !m.teacherOnly
   );
@@ -2972,7 +3118,19 @@ function resolveGroundedGradingContext(
     const label = m.category === 'homework' ? 'Printed Homework Sheet' : 'Mr. Haitham Explain Notes';
     return `[${label}: ${m.title}]\n${String(m.extractedText).trim().slice(0, 3000)}`;
   });
-  if (matchedLesson?.homeworkNotes || matchedLesson?.quizPrompt) {
+  if (matchedQuiz) {
+    const modeDirective =
+      matchedQuiz.quizFormat === 'mcq_pdf'
+        ? '[QUIZ AUTO-CORRECTION MODE: MCQ PDF ANSWER MATCHING] Extract each question number and the student choice (option letter A/B/C/D or option text) from their uploaded sheet, and match each selection against the Teacher Model Answer Key above for exact marks.'
+        : '[QUIZ AUTO-CORRECTION MODE: HANDWRITING & WORKED-STEPS OCR] Use full mathematical OCR on the student’s uploaded PDF/photos or written essay working and grade step-by-step against the Teacher Model Answer Key.';
+    referenceSections.unshift(
+      `${modeDirective}\n[Quiz / Essay Instructions: ${matchedQuiz.title} (${matchedQuiz.maxMarks || ''} marks)]\n${String(matchedQuiz.instructions || '').trim()}`
+    );
+  } else if (matchedMonthlyExam?.examNotes) {
+    referenceSections.unshift(
+      `[Monthly Exam Scope (${matchedMonthlyExam.title}, Max ${matchedMonthlyExam.maxMarks} marks)]\n${String(matchedMonthlyExam.examNotes).trim()}`
+    );
+  } else if (matchedLesson?.homeworkNotes || matchedLesson?.quizPrompt) {
     referenceSections.unshift(
       `[Lesson Instructions: ${matchedLesson.name}]\n${String(
         isQuiz ? matchedLesson.quizPrompt || matchedLesson.homeworkNotes : matchedLesson.homeworkNotes || matchedLesson.quizPrompt
@@ -2982,14 +3140,17 @@ function resolveGroundedGradingContext(
   const courseReferenceContext = referenceSections.join('\n\n').slice(0, 10000);
 
   // Gather teacher calibration preferences from prior approved edits on this assignment
-  const calKey = `${courseId}::${String(assignmentTitle || matchedAssignment?.title || '').trim().toLowerCase()}`;
+  const calKey = `${courseId}::${String(assignmentTitle || matchedAssignment?.title || matchedMonthlyExam?.title || matchedQuiz?.title || '').trim().toLowerCase()}`;
   const notes = state.rubricCalibrations?.[calKey] || [];
   const rubricCalibrationNotes = notes.slice(0, 8).map((n) => `- ${n}`).join('\n');
 
   return {
     modelAnswerKeyText,
     modelAnswerTitle,
-    modelKeyFileBase64: !matchedAssignment?.modelAnswerKeyText?.trim() ? lessonKeyFile?.dataUrl || null : null,
+    modelKeyFileBase64:
+      quizKeyFile?.dataUrl ||
+      examKeyFile?.dataUrl ||
+      (!matchedAssignment?.modelAnswerKeyText?.trim() ? lessonKeyFile?.dataUrl || null : null),
     courseReferenceContext,
     rubricCalibrationNotes,
   };
@@ -3029,7 +3190,8 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
           sub.assignmentId,
           sub.assignment,
           sub.lessonId,
-          sub.assignmentKind || 'homework'
+          sub.assignmentKind || 'homework',
+          sub.monthlyExamId
         );
         const result = await runHomeworkCorrectionDraft({
           studentName: sub.studentName,
@@ -3044,7 +3206,7 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
           pageImages: media?.pageImages || null,
           precisionMode: 'deep',
           gradingSystem: chosenSystem,
-          assignmentKind: sub.assignmentKind || 'homework',
+          assignmentKind: sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay' ? sub.assignmentKind : 'homework',
           courseReferenceContext: grounded.courseReferenceContext,
           rubricCalibrationNotes: grounded.rubricCalibrationNotes,
         });
@@ -3162,6 +3324,8 @@ function lessonHasMaterials(lesson: any): boolean {
 function syncLessonToPortalResources(state: PortalState, lesson: any) {
   const hwId = `hw_lesson_${lesson.id}`;
   const quizId = `quiz_lesson_${lesson.id}`;
+  const effectiveHwDue = String(lesson.homeworkDueDate || lesson.deadline || '').trim();
+  const effectiveQuizDue = String(lesson.quizDueDate || lesson.deadline || '').trim();
 
   // Sync Homework -> Homework Portal (state.assignments)
   state.assignments = (state.assignments || []).filter(
@@ -3180,7 +3344,8 @@ function syncLessonToPortalResources(state: PortalState, lesson: any) {
         `Homework assigned in lesson "${lesson.name}".${
           Number(lesson.homeworkMaxMarks) > 0 ? ` Total Marks: ${lesson.homeworkMaxMarks}.` : ''
         }`,
-      dueDate: String(lesson.deadline || '').trim(),
+      dueDate: effectiveHwDue,
+      maxMarks: Math.max(0, Number(lesson.homeworkMaxMarks) || 20),
       gradingSystem: 'edexcel',
       modelAnswerKeyTitle:
         lesson.homeworkModelAnswer || lesson.homeworkModelAnswerUrl ? `${hwTitle} — Model Answer` : undefined,
@@ -3212,12 +3377,13 @@ function syncLessonToPortalResources(state: PortalState, lesson: any) {
       title: qTitle,
       kind: 'quiz',
       gradingSystem: 'edexcel',
+      maxMarks: qMarks,
       instructions:
         String(lesson.quizPrompt || '').trim() ||
         `Quiz assigned in lesson "${lesson.name}". Submit your working for Mr. Haitham's review.`,
       quizFileUrl: lesson.quizFileUrl || undefined,
       quizFileName: lesson.quizFileName || undefined,
-      dueDate: String(lesson.deadline || '').trim() || undefined,
+      dueDate: effectiveQuizDue || undefined,
       questions: [
         {
           id: `lq_${lesson.id}_1`,
@@ -3243,6 +3409,11 @@ function emitLessonComponentNotifications(
 ): PortalNotification[] {
   if (options.sendNotifications === false) return [];
   const created: PortalNotification[] = [];
+  const hwDueLabel = formatFriendlyDeadline(lesson.homeworkDueDate || lesson.deadline);
+  const quizDueLabel = formatFriendlyDeadline(lesson.quizDueDate || lesson.deadline);
+  const matDueLabel = formatFriendlyDeadline(
+    lesson.extraSheetsDueDate || lesson.videoDueDate || lesson.deadline
+  );
   const dueLabel = formatFriendlyDeadline(lesson.deadline);
   const hwId = `hw_lesson_${lesson.id}`;
   const quizId = `quiz_lesson_${lesson.id}`;
@@ -3262,7 +3433,8 @@ function emitLessonComponentNotifications(
       prevLesson.homeworkNotes !== lesson.homeworkNotes ||
       prevLesson.homeworkFileUrl !== lesson.homeworkFileUrl ||
       prevLesson.homeworkMaxMarks !== lesson.homeworkMaxMarks ||
-      prevLesson.deadline !== lesson.deadline);
+      (prevLesson.homeworkDueDate || prevLesson.deadline) !==
+        (lesson.homeworkDueDate || lesson.deadline));
   const quizChanged =
     prevLesson &&
     nowHasQuiz &&
@@ -3270,7 +3442,8 @@ function emitLessonComponentNotifications(
       prevLesson.quizPrompt !== lesson.quizPrompt ||
       prevLesson.quizFileUrl !== lesson.quizFileUrl ||
       prevLesson.quizMaxMarks !== lesson.quizMaxMarks ||
-      prevLesson.deadline !== lesson.deadline);
+      (prevLesson.quizDueDate || prevLesson.deadline) !==
+        (lesson.quizDueDate || lesson.deadline));
   const matChanged =
     prevLesson &&
     nowHasMat &&
@@ -3303,11 +3476,11 @@ function emitLessonComponentNotifications(
         title: `${isUpdate ? 'Updated Homework' : 'New Homework'}: ${hwLabel}`,
         message: `${lesson.courseTitle} · Lesson: ${lesson.name}${
           Number(lesson.homeworkMaxMarks) > 0 ? ` · ${lesson.homeworkMaxMarks} marks` : ''
-        }${dueLabel ? ` · Due: ${dueLabel}` : ''}${
+        }${hwDueLabel ? ` · Due: ${hwDueLabel}` : ''}${
           lesson.homeworkNotes ? ` — ${lesson.homeworkNotes}` : ''
         }`,
         type: 'homework',
-        dueDate: lesson.deadline || undefined,
+        dueDate: lesson.homeworkDueDate || lesson.deadline || undefined,
       })
     );
   }
@@ -3328,11 +3501,11 @@ function emitLessonComponentNotifications(
         title: `${isUpdate ? 'Updated Quiz' : 'New Quiz'}: ${qLabel}`,
         message: `${lesson.courseTitle} · Lesson: ${lesson.name}${
           Number(lesson.quizMaxMarks) > 0 ? ` · ${lesson.quizMaxMarks} marks` : ''
-        }${dueLabel ? ` · Due: ${dueLabel}` : ''}${
+        }${quizDueLabel ? ` · Due: ${quizDueLabel}` : ''}${
           lesson.quizPrompt ? ` — ${lesson.quizPrompt}` : ''
         }`,
         type: 'quiz',
-        dueDate: lesson.deadline || undefined,
+        dueDate: lesson.quizDueDate || lesson.deadline || undefined,
       })
     );
   }
@@ -3356,9 +3529,9 @@ function emitLessonComponentNotifications(
         targetItemId: lesson.id,
         actionLabel: 'Open Lesson →',
         title: `${isUpdate ? 'Updated Lesson Material' : 'New Lesson Material'}: ${lesson.name}`,
-        message: `${lesson.courseTitle} · ${parts.join(' & ')}${dueLabel ? ` · Due: ${dueLabel}` : ''}`,
+        message: `${lesson.courseTitle} · ${parts.join(' & ')}${matDueLabel ? ` · Due: ${matDueLabel}` : ''}`,
         type: 'lesson',
-        dueDate: lesson.deadline || undefined,
+        dueDate: lesson.extraSheetsDueDate || lesson.videoDueDate || lesson.deadline || undefined,
       })
     );
   }
@@ -3393,9 +3566,11 @@ function appendTeacherSubmissionNotification(state: PortalState, record: Homewor
       ? 'Quiz Submitted'
       : record.assignmentKind === 'essay'
       ? 'Essay Submitted'
+      : record.assignmentKind === 'monthly_exam'
+      ? 'Monthly Exam Submitted'
       : 'Homework Submitted';
   const workDetail =
-    record.assignmentKind === 'homework'
+    record.assignmentKind === 'homework' || record.assignmentKind === 'monthly_exam'
       ? record.pageCount > 0
         ? `${record.pageCount} page(s)`
         : 'typed working'
@@ -3736,10 +3911,25 @@ async function runQuizOrEssayGradingDraft(
     const expected = String(q.correctAnswer || '').trim();
 
     if (q.type === 'mcq') {
+      const opts = Array.isArray(q.options) ? q.options.map((o: any) => String(o || '').trim()) : [];
+      const letterMap = ['A', 'B', 'C', 'D', 'E', 'F'];
+      const resolveExpectedText = (exp: string): string => {
+        const letterMatch = exp.trim().match(/^([A-F])(?:\s*[).:\-]\s*.*)?$/i);
+        if (letterMatch) {
+          const idx = letterMap.indexOf(letterMatch[1].toUpperCase());
+          if (idx >= 0 && opts[idx]) return opts[idx];
+        }
+        return exp.trim();
+      };
+      const normalizedStudent = studentAns.trim().toLowerCase();
+      const resolvedExp = resolveExpectedText(expected);
       const isCorrect =
         Boolean(studentAns) &&
         Boolean(expected) &&
-        studentAns.toLowerCase() === expected.toLowerCase();
+        (normalizedStudent === expected.trim().toLowerCase() ||
+          normalizedStudent === resolvedExp.toLowerCase() ||
+          (letterMap.includes(expected.trim().toUpperCase()) &&
+            opts[letterMap.indexOf(expected.trim().toUpperCase())]?.toLowerCase() === normalizedStudent));
       const earned = isCorrect ? maxMarks : 0;
       questionsOut.push({
         questionNumber: i + 1,
@@ -4215,6 +4405,7 @@ app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Respon
       courseId,
       courseTitle,
       assignmentId = null,
+      monthlyExamId = null,
       lessonId = null,
       dueDate = null,
       assignment = 'Homework Submission',
@@ -4289,10 +4480,21 @@ app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Respon
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
       assignmentId: assignmentId ? String(assignmentId) : null,
+      monthlyExamId:
+        monthlyExamId
+          ? String(monthlyExamId)
+          : assignmentId && String(assignmentId).startsWith('mexam_')
+          ? String(assignmentId)
+          : null,
       lessonId: lessonId ? String(lessonId) : null,
       dueDate: dueDate ? String(dueDate) : null,
       assignment: String(assignment || 'Homework Submission'),
-      assignmentKind: assignmentKind === 'quiz' || assignmentKind === 'essay' ? assignmentKind : 'homework',
+      assignmentKind:
+        assignmentKind === 'quiz' ||
+        assignmentKind === 'essay' ||
+        assignmentKind === 'monthly_exam'
+          ? assignmentKind
+          : 'homework',
       gradingSystem: gradingSystem === 'ib' || gradingSystem === 'marks' ? gradingSystem : 'edexcel',
       submissionText: cleanText,
       fileName: fileName ? String(fileName) : null,
@@ -4533,7 +4735,7 @@ app.put('/api/submissions/:id/review-draft', requireEducatorAuth, (req: Request,
     state,
     req,
     'Saved Grading Draft',
-    `${sub.studentName} â€” ${sub.assignment}`,
+    `${sub.studentName} — ${sub.assignment}`,
     `${recalculated.earnedMarks}/${recalculated.totalMarks} (${recalculated.percentage}%)`,
     sub.courseId
   );
@@ -4647,7 +4849,8 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
         sub.assignmentId,
         sub.assignment,
         sub.lessonId,
-        sub.assignmentKind || 'homework'
+        sub.assignmentKind || 'homework',
+        sub.monthlyExamId
       );
       const result = await runHomeworkCorrectionDraft({
         studentName: sub.studentName,
@@ -4662,7 +4865,10 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
         pageImages: media?.pageImages || null,
         precisionMode,
         gradingSystem: chosenSystem,
-        assignmentKind: sub.assignmentKind || 'homework',
+        assignmentKind:
+          sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay'
+            ? sub.assignmentKind
+            : 'homework',
         courseReferenceContext: grounded.courseReferenceContext,
         rubricCalibrationNotes: grounded.rubricCalibrationNotes,
       });
@@ -4839,11 +5045,14 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
   );
 
   state.submissions[idx] = updatedSub;
+  syncPublishedMonthlyExamScore(state, updatedSub, finalizedReport);
   const gradedKindLabel =
     sub.assignmentKind === 'quiz'
       ? 'Quiz Graded'
       : sub.assignmentKind === 'essay'
       ? 'Essay Graded'
+      : sub.assignmentKind === 'monthly_exam'
+      ? 'Monthly Exam Graded'
       : 'Homework Graded';
   pushPortalNotification(state, {
     recipientRole: 'all',
@@ -4854,16 +5063,20 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     targetItemId: sub.id,
     actionLabel: 'View Report →',
     title: `${gradedKindLabel}: ${sub.assignment}`,
-    message: `${actor.fullName} graded & released your ${sub.assignmentKind || 'homework'} (${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} · ${finalizedReport.percentage}%).`,
+    message: `${actor.fullName} graded & released your ${sub.assignmentKind === 'monthly_exam' ? 'monthly exam' : sub.assignmentKind || 'homework'} (${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} · ${finalizedReport.percentage}%).`,
     type: 'report',
     createdAt: publishedAt,
   });
   recordAssistantActivity(
     state,
     req,
-    sub.assignmentKind === 'quiz' ? 'Graded Quiz Submission' : 'Graded Homework Submission',
-    `${sub.studentName} â€” ${sub.assignment}`,
-    `${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} (${finalizedReport.percentage}%) Â· ${sub.assignmentKind || 'homework'}`,
+    sub.assignmentKind === 'quiz'
+      ? 'Graded Quiz Submission'
+      : sub.assignmentKind === 'monthly_exam'
+      ? 'Graded Monthly Exam Submission'
+      : 'Graded Homework Submission',
+    `${sub.studentName} — ${sub.assignment}`,
+    `${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} (${finalizedReport.percentage}%) · ${sub.assignmentKind || 'homework'}`,
     sub.courseId
   );
   savePortalState(state);
@@ -4890,9 +5103,60 @@ app.delete('/api/submissions/:id', requireLeadTeacherAuth, (req: Request, res: R
   return res.json({ success: true });
 });
 
+
 // ============================================================================
 // RCIS Portal Extensions: Video Integration, Quizzes & Essays, Directory (3500), Stats & Resend Outbox
 // ============================================================================
+
+// Custom Classes Management (Create & List Google Classroom-style classes)
+app.get('/api/courses', requirePortalAuth, (_req: Request, res: Response) => {
+  const state = loadPortalState();
+  return res.json({ success: true, courses: state.customCourses || [] });
+});
+
+app.post('/api/courses', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const { name, code = '', board = 'Mr. Haitham Hussien Class', color = '#163252', description = '', icon = 'H' } = req.body || {};
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    return res.status(400).json({ success: false, error: 'Class name is required.' });
+  }
+  const slugBase = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+    .slice(0, 32) || 'class';
+  const id = `cls_${slugBase}_${crypto.randomBytes(2).toString('hex')}`;
+  const newCourse = {
+    id,
+    name: cleanName,
+    code: String(code || cleanName.toUpperCase().slice(0, 12)).trim(),
+    board: String(board || 'Mr. Haitham Hussien Class').trim(),
+    icon: String(icon || 'H').trim().slice(0, 2) || 'H',
+    color: String(color || '#163252').trim(),
+    teacher: 'Mr. Haitham Hussien',
+    description: String(description || `${cleanName} — Mathematics classwork, quizzes, monthly exams, and AI homework marking.`).trim(),
+    videos: [],
+    materials: [],
+    isCustom: true,
+    createdAt: new Date().toISOString(),
+  };
+  const state = loadPortalState();
+  state.customCourses = [newCourse, ...(state.customCourses || [])];
+  savePortalState(state);
+  return res.json({ success: true, course: newCourse, courses: state.customCourses });
+});
+
+app.delete('/api/courses/:courseId', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const courseId = String(req.params.courseId || '');
+  const state = loadPortalState();
+  const prevLen = (state.customCourses || []).length;
+  state.customCourses = (state.customCourses || []).filter((c: any) => c.id !== courseId);
+  if (state.customCourses.length === prevLen) {
+    return res.status(404).json({ success: false, error: 'Custom class not found.' });
+  }
+  savePortalState(state);
+  return res.json({ success: true, courses: state.customCourses });
+});
 
 app.get('/api/courses/:courseId/videos', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
@@ -4930,14 +5194,18 @@ app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request,
     title,
     duration = '15:00',
     youtubeUrl,
+    url,
+    dueDate = '',
     majorFolderId = '',
     subFolderId = '',
     hiddenForStudents = false,
+    sendNotification = true,
   } = req.body || {};
-  if (!title || !youtubeUrl) {
-    return res.status(400).json({ success: false, error: 'title and youtubeUrl are required.' });
+  const rawVideoUrl = youtubeUrl || url;
+  if (!title || !rawVideoUrl) {
+    return res.status(400).json({ success: false, error: 'Video title and URL are required.' });
   }
-  const safeUrl = sanitizeHttpUrl(youtubeUrl);
+  const safeUrl = sanitizeHttpUrl(rawVideoUrl);
   if (!safeUrl) {
     return res.status(400).json({ success: false, error: 'Please provide a valid http(s) YouTube URL.' });
   }
@@ -4946,6 +5214,7 @@ app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request,
   const list = state.customVideos?.[courseId] || [];
   const cleanMajor = String(majorFolderId || '').trim() || undefined;
   const cleanSub = String(subFolderId || '').trim() || undefined;
+  const cleanDue = String(dueDate || '').trim() || undefined;
   const item = {
     id: `yt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     title: String(title).trim(),
@@ -4953,6 +5222,7 @@ app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request,
     thumbnail: '',
     url: safeUrl,
     youtubeUrl: safeUrl,
+    dueDate: cleanDue,
     majorFolderId: cleanMajor,
     subFolderId: cleanSub,
     hiddenForStudents: Boolean(hiddenForStudents),
@@ -4960,9 +5230,25 @@ app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request,
     createdAt: new Date().toISOString(),
   };
   state.customVideos[courseId] = [item, ...list];
+  let notification: PortalNotification | null = null;
+  if (!item.hiddenForStudents && sendNotification !== false) {
+    const dueLabel = cleanDue ? formatFriendlyDeadline(cleanDue) : '';
+    notification = pushPortalNotification(state, {
+      recipientRole: 'all',
+      courseId,
+      targetView: 'course',
+      targetTab: 'materials',
+      targetItemId: item.id,
+      actionLabel: 'Watch Video →',
+      title: `New Video Lesson: ${item.title}`,
+      message: `${dueLabel ? `Due: ${dueLabel} · ` : ''}Video added to course Classwork & Videos.`,
+      type: 'lesson',
+      dueDate: cleanDue,
+    });
+  }
   recordAssistantActivity(state, req, 'Added Video Link', item.title, item.majorFolderId ? `Folder ${item.majorFolderId}` : 'Course video', courseId);
   savePortalState(state);
-  return res.json({ success: true, video: item, videos: state.customVideos[courseId] });
+  return res.json({ success: true, video: item, videos: state.customVideos[courseId], notification });
 });
 
 app.patch('/api/courses/:courseId/videos/:videoId', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -5078,6 +5364,10 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
       isA3 = false,
       teacherOnly = false,
       hiddenForStudents = false,
+      dueDate = '',
+      modelAnswerUrl = '',
+      modelAnswer = '',
+      sendNotification = true,
     } = req.body || {};
 
     if (!title || !String(title).trim()) {
@@ -5124,16 +5414,17 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
       else if (decoded.ext === '.ppt' || decoded.ext === '.pptx') finalType = 'ppt';
       else if (decoded.ext === '.doc' || decoded.ext === '.docx' || decoded.ext === '.txt' || decoded.ext === '.md') finalType = 'doc';
     } else if (url && String(url).trim()) {
-      const safeUrl = sanitizeHttpUrl(url);
+      const safeUrl = sanitizeResourceHref(url);
       if (!safeUrl) {
-        return res.status(400).json({ success: false, error: 'Please provide a valid http(s) URL.' });
+        return res.status(400).json({ success: false, error: 'Please provide a valid http(s) URL or uploaded file path.' });
       }
       finalUrl = safeUrl;
-      finalSize = 'External Link';
+      finalSize = safeUrl.startsWith('/api/') ? 'PDF / Document' : 'External Link';
     } else {
       return res.status(400).json({ success: false, error: 'Upload a PDF/document file or enter an external URL.' });
     }
 
+    const cleanDue = String(dueDate || '').trim() || undefined;
     const item = {
       id: `mat_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       title: String(title).trim(),
@@ -5146,6 +5437,9 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
       isA3: Boolean(isA3),
       teacherOnly: resolvedTeacherOnly,
       hiddenForStudents: resolvedTeacherOnly,
+      dueDate: cleanDue,
+      modelAnswerUrl: sanitizeResourceHref(modelAnswerUrl) || undefined,
+      modelAnswer: String(modelAnswer || '').trim() || undefined,
       storedFileName,
       originalFileName: fileName ? String(fileName) : undefined,
       uploadedAt: new Date().toISOString(),
@@ -5155,6 +5449,22 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
     const state = loadPortalState();
     const list = state.customMaterials?.[courseId] || [];
     state.customMaterials[courseId] = [item, ...list];
+    let notification: PortalNotification | null = null;
+    if (!item.hiddenForStudents && sendNotification !== false) {
+      const dueLabel = cleanDue ? formatFriendlyDeadline(cleanDue) : '';
+      notification = pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId,
+        targetView: 'course',
+        targetTab: 'materials',
+        targetItemId: item.id,
+        actionLabel: 'Open Material →',
+        title: `New Study Sheet: ${item.title}`,
+        message: `${dueLabel ? `Due: ${dueLabel} · ` : ''}Added to course Classwork & Materials.`,
+        type: 'lesson',
+        dueDate: cleanDue,
+      });
+    }
     recordAssistantActivity(state, req, 'Uploaded Course Material', item.title, `${item.category} (${item.majorFolderId})`, courseId);
     savePortalState(state);
 
@@ -5184,7 +5494,7 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
       });
     }
 
-    return res.json({ success: true, material: item, materials: state.customMaterials[courseId] });
+    return res.json({ success: true, material: item, materials: state.customMaterials[courseId], notification });
   } catch (err: any) {
     console.error('Error saving course material:', err);
     return res.status(500).json({ success: false, error: 'Failed to save material.' });
@@ -5309,6 +5619,28 @@ app.put('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Request,
   state.courseFolders = state.courseFolders || {};
   state.courseFolders[courseId] = folders;
   savePortalState(state);
+  return res.json({ success: true, folders });
+});
+
+app.patch('/api/courses/:courseId/folders/reorder', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const { majorFolderId, direction } = req.body || {};
+  if (!majorFolderId || (direction !== 'up' && direction !== 'down')) {
+    return res.status(400).json({ success: false, error: 'majorFolderId and direction (up|down) are required.' });
+  }
+  const state = loadPortalState();
+  const courseId = req.params.courseId;
+  const folders = normalizeCourseFolders(state.courseFolders?.[courseId]);
+  const idx = folders.findIndex((f) => f.id === majorFolderId);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Folder not found.' });
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx >= 0 && targetIdx < folders.length) {
+    const tmp = folders[idx];
+    folders[idx] = folders[targetIdx];
+    folders[targetIdx] = tmp;
+    state.courseFolders = state.courseFolders || {};
+    state.courseFolders[courseId] = folders;
+    savePortalState(state);
+  }
   return res.json({ success: true, folders });
 });
 
@@ -5497,49 +5829,180 @@ app.get('/api/quizzes', requirePortalAuth, (req: Request, res: Response) => {
     quizzes = quizzes.filter((q) => q.courseId === courseId);
   }
   if (actor.role !== 'teacher') {
-    quizzes = quizzes.map((q) => ({
-      ...q,
-      questions: Array.isArray(q.questions)
-        ? q.questions.map(({ correctAnswer, ...rest }: any) => rest)
-        : [],
-    }));
+    quizzes = quizzes
+      .filter((q) => q.status !== 'draft')
+      .map(
+        ({
+          quizModelAnswerUrl: _mu,
+          quizModelAnswerFileName: _mf,
+          quizModelAnswer: _ma,
+          quizModelAnswerExtractedText: _me,
+          ...q
+        }) => ({
+          ...q,
+          questions: Array.isArray(q.questions)
+            ? q.questions.map(({ correctAnswer, ...rest }: any) => rest)
+            : [],
+        })
+      );
   }
   return res.json({ success: true, quizzes });
 });
 
 app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
-  const { courseId, title, kind = 'quiz', gradingSystem = 'edexcel', instructions = '', questions = [] } = req.body || {};
-  if (!courseId || !title || !Array.isArray(questions) || questions.length === 0) {
-    return res.status(400).json({ success: false, error: 'courseId, title, and at least one question are required.' });
+  const {
+    courseId,
+    title,
+    kind = 'quiz',
+    quizFormat,
+    gradingSystem = 'edexcel',
+    instructions = '',
+    questions = [],
+    topicId = '',
+    dueDate = '',
+    status = 'published',
+    quizFileUrl = '',
+    quizFileName = '',
+    quizModelAnswerUrl = '',
+    quizModelAnswerFileName = '',
+    quizModelAnswer = '',
+    maxMarks,
+  } = req.body || {};
+  const cleanQuestions = Array.isArray(questions) ? questions : [];
+  if (!courseId || !title || (cleanQuestions.length === 0 && !String(quizFileUrl || '').trim() && !String(instructions || '').trim())) {
+    return res.status(400).json({
+      success: false,
+      error: 'courseId, title, and either questions (Excel/manual) or a Quiz/Essay PDF/prompt are required.',
+    });
   }
   const state = loadPortalState();
+  const normalizedStatus: 'published' | 'draft' = status === 'draft' ? 'draft' : 'published';
+  const normalizedKind: 'quiz' | 'essay' = kind === 'essay' ? 'essay' : 'quiz';
+  const inferredFormat =
+    quizFormat ||
+    (normalizedKind === 'essay'
+      ? quizFileUrl
+        ? 'essay_pdf'
+        : 'essay'
+      : cleanQuestions.some((q: any) => q?.type === 'mcq')
+      ? 'mcq_excel'
+      : quizFileUrl
+      ? 'mcq_pdf'
+      : 'mcq_excel');
+  const computedMax =
+    Number(maxMarks) > 0
+      ? Number(maxMarks)
+      : cleanQuestions.reduce((sum: number, q: any) => sum + Math.max(0, Number(q?.marks) || 0), 0) || 10;
   const newQuiz = {
-    id: `${kind}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    id: `${normalizedKind}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     courseId: String(courseId),
+    topicId: String(topicId || '').trim() || undefined,
+    status: normalizedStatus,
+    maxMarks: computedMax,
+    dueDate: String(dueDate || '').trim() || undefined,
+    quizFileUrl: sanitizeResourceHref(quizFileUrl) || undefined,
+    quizFileName: String(quizFileName || '').trim() || undefined,
+    quizModelAnswerUrl: sanitizeResourceHref(quizModelAnswerUrl) || undefined,
+    quizModelAnswerFileName: String(quizModelAnswerFileName || '').trim() || undefined,
+    quizModelAnswer: String(quizModelAnswer || '').trim() || undefined,
     title: String(title).trim(),
-    kind: kind === 'essay' ? 'essay' : 'quiz',
+    kind: normalizedKind,
+    quizFormat: inferredFormat,
     gradingSystem: gradingSystem === 'ib' || gradingSystem === 'marks' ? gradingSystem : 'edexcel',
     instructions: String(instructions || 'Answer carefully. Mr. Haitham reviews all responses before releasing grades.'),
-    questions,
+    questions: cleanQuestions,
     createdAt: new Date().toISOString(),
   };
   state.customQuizzes = [newQuiz, ...(state.customQuizzes || [])];
-  const quizNotif = pushPortalNotification(state, {
-    recipientRole: 'all',
-    courseId: newQuiz.courseId,
-    quizId: newQuiz.id,
-    targetView: 'course',
-    targetTab: 'quizzes',
-    targetItemId: newQuiz.id,
-    actionLabel: newQuiz.kind === 'essay' ? 'Open Essay →' : 'Open Quiz →',
-    title: `${newQuiz.kind === 'essay' ? 'New Essay' : 'New Quiz'}: ${newQuiz.title}`,
-    message: `${newQuiz.questions.length} question(s) · ${newQuiz.instructions}`,
-    type: 'quiz',
-    createdAt: newQuiz.createdAt,
-  });
+  const quizNotif =
+    normalizedStatus === 'published'
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: newQuiz.courseId,
+          quizId: newQuiz.id,
+          targetView: 'course',
+          targetTab: 'quizzes',
+          targetItemId: newQuiz.id,
+          actionLabel: newQuiz.kind === 'essay' ? 'Open Essay →' : 'Open Quiz →',
+          title: `${newQuiz.kind === 'essay' ? 'New Essay' : 'New Quiz'}: ${newQuiz.title}`,
+          message: `${newQuiz.questions.length > 0 ? `${newQuiz.questions.length} question(s)` : 'PDF Assessment'} · ${newQuiz.maxMarks} marks${
+            newQuiz.dueDate ? ` · Due: ${formatFriendlyDeadline(newQuiz.dueDate)}` : ''
+          } · ${newQuiz.instructions}`,
+          type: 'quiz',
+          dueDate: newQuiz.dueDate,
+          createdAt: newQuiz.createdAt,
+        })
+      : null;
+  recordAssistantActivity(
+    state,
+    req,
+    normalizedStatus === 'draft' ? 'Saved Quiz Draft' : 'Assigned Quiz',
+    newQuiz.title,
+    `${newQuiz.maxMarks} marks`,
+    newQuiz.courseId
+  );
   savePortalState(state);
+  if (newQuiz.quizModelAnswerUrl) {
+    indexQuizModelAnswerInBackground(newQuiz.id);
+  }
   return res.json({ success: true, quiz: newQuiz, notification: quizNotif });
 });
+
+app.patch('/api/quizzes/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.customQuizzes || []).findIndex((q: any) => q.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Quiz not found.' });
+  const prev = state.customQuizzes[idx];
+  const b = req.body || {};
+  const nextStatus: 'published' | 'draft' =
+    b.status === 'draft' ? 'draft' : b.status === 'published' ? 'published' : prev.status || 'published';
+  const updated = {
+    ...prev,
+    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
+    topicId: b.topicId !== undefined ? String(b.topicId || '').trim() || undefined : prev.topicId,
+    status: nextStatus,
+    dueDate: b.dueDate !== undefined ? String(b.dueDate || '').trim() || undefined : prev.dueDate,
+    instructions: b.instructions !== undefined ? String(b.instructions).trim() : prev.instructions,
+    maxMarks: b.maxMarks !== undefined ? Math.max(0, Number(b.maxMarks) || 0) : prev.maxMarks,
+    quizFileUrl:
+      b.quizFileUrl !== undefined ? sanitizeResourceHref(b.quizFileUrl) || undefined : prev.quizFileUrl,
+    quizFileName:
+      b.quizFileName !== undefined ? String(b.quizFileName || '').trim() || undefined : prev.quizFileName,
+  };
+  state.customQuizzes[idx] = updated;
+  let notification: PortalNotification | null = null;
+  if (prev.status === 'draft' && nextStatus === 'published') {
+    notification = pushPortalNotification(state, {
+      recipientRole: 'all',
+      courseId: updated.courseId,
+      quizId: updated.id,
+      targetView: 'course',
+      targetTab: 'quizzes',
+      targetItemId: updated.id,
+      actionLabel: updated.kind === 'essay' ? 'Open Essay →' : 'Open Quiz →',
+      title: `${updated.kind === 'essay' ? 'New Essay' : 'New Quiz'}: ${updated.title}`,
+      message: `${updated.questions?.length || 1} question(s)${
+        updated.maxMarks ? ` · ${updated.maxMarks} marks` : ''
+      }${updated.dueDate ? ` · Due: ${formatFriendlyDeadline(updated.dueDate)}` : ''}`,
+      type: 'quiz',
+      dueDate: updated.dueDate,
+    });
+  }
+  savePortalState(state);
+  return res.json({ success: true, quiz: updated, notification });
+});
+
+app.delete('/api/quizzes/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const prevLen = (state.customQuizzes || []).length;
+  state.customQuizzes = (state.customQuizzes || []).filter((q: any) => q.id !== req.params.id);
+  if (state.customQuizzes.length === prevLen) {
+    return res.status(404).json({ success: false, error: 'Quiz not found.' });
+  }
+  savePortalState(state);
+  return res.json({ success: true });
+});
+
 
 // Student submits Quiz or Essay -> enters pending queue for Mr. Haitham Approval Gateway (with internal auto-draft prepared for educator)
 app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res: Response) => {
@@ -5572,7 +6035,23 @@ app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res:
       return res.status(400).json({ success: false, error: 'studentId, courseId, and title are required.' });
     }
 
-    const answerSummary = (Array.isArray(questions) ? questions : [])
+    const stateSnapshot = loadPortalState();
+    const serverQuiz = quizId
+      ? (stateSnapshot.customQuizzes || []).find((q: any) => q.id === quizId)
+      : null;
+    const clientQuestions = Array.isArray(questions) ? questions : [];
+    const mergedQuestions = (serverQuiz?.questions?.length ? serverQuiz.questions : clientQuestions).map(
+      (q: any, idx: number) => {
+        const srvMatch =
+          serverQuiz?.questions?.find((sq: any) => sq.id === q.id) || serverQuiz?.questions?.[idx];
+        return {
+          ...q,
+          correctAnswer: srvMatch?.correctAnswer ?? q.correctAnswer ?? serverQuiz?.quizModelAnswer ?? '',
+        };
+      }
+    );
+
+    const answerSummary = mergedQuestions
       .map((q: any, idx: number) => `Q${idx + 1}: ${String(answers?.[q.id] || '').trim() || '(blank)'}`)
       .join('\n');
 
@@ -5584,6 +6063,7 @@ app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res:
       studentName: String(studentName || `Student ${resolvedStudentId}`),
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
+      assignmentId: quizId ? String(quizId) : undefined,
       assignment: String(title),
       assignmentKind: kind === 'essay' ? 'essay' : 'quiz',
       gradingSystem: gradingSystem === 'ib' || gradingSystem === 'marks' ? gradingSystem : 'edexcel',
@@ -5591,7 +6071,7 @@ app.post('/api/assessments/submit', requirePortalAuth, async (req: Request, res:
       fileName: quizId ? `${kind.toUpperCase()} (${quizId})` : kind.toUpperCase(),
       fileMimeType: null,
       pageCount: 1,
-      quizQuestions: Array.isArray(questions) ? questions : [],
+      quizQuestions: mergedQuestions,
       quizAnswers: answers || {},
       status: 'pending',
       submittedAt: new Date().toISOString(),
@@ -6533,15 +7013,19 @@ app.get('/api/stats', requirePortalAuth, (req: Request, res: Response) => {
 // ============================================================================
 
 app.get('/api/assignments', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
   const courseId = req.query.courseId ? String(req.query.courseId) : null;
   let items = state.assignments || [];
   if (courseId) {
     items = items.filter((a) => a.courseId === courseId);
   }
+  if (actor.role !== 'teacher') {
+    items = items.filter((a) => a.status !== 'draft');
+  }
   const safeItems = items.map(({ modelAnswerKeyText, ...rest }) => ({
     ...rest,
-    hasCustomModelKey: Boolean(modelAnswerKeyText && modelAnswerKeyText.trim().length > 20),
+    hasCustomModelKey: Boolean(modelAnswerKeyText && modelAnswerKeyText.trim().length > 10),
   }));
   return res.json({ success: true, assignments: safeItems });
 });
@@ -6556,10 +7040,15 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       instructions = '',
       dueDate = '',
       gradingSystem = 'edexcel',
+      topicId = '',
+      maxMarks = 20,
+      status = 'published',
       sendNotification = true,
       notifyEmails = '',
       modelKeyFileBase64 = null,
       modelAnswerKeyTitle = '',
+      modelAnswerKeyText = '',
+      modelAnswerKeyUrl = '',
       worksheetFileBase64 = null,
       worksheetFileName = '',
       worksheetUrl = '',
@@ -6569,7 +7058,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       return res.status(400).json({ success: false, error: 'Group (courseId) and homework title are required.' });
     }
 
-    let extractedAssignmentKeyText = '';
+    let extractedAssignmentKeyText = String(modelAnswerKeyText || '').trim();
     if (modelKeyFileBase64 && typeof modelKeyFileBase64 === 'string') {
       const keyCheck = validateAndDecodeUploadBase64(
         modelKeyFileBase64,
@@ -6590,6 +7079,22 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
         }
       } catch {
         // fall back to active global key if key PDF extraction fails
+      }
+    } else if (!extractedAssignmentKeyText && modelAnswerKeyUrl && String(modelAnswerKeyUrl).startsWith('/api/course-materials/file/')) {
+      try {
+        const keyFname = path.basename(decodeURIComponent(String(modelAnswerKeyUrl).replace('/api/course-materials/file/', '')));
+        const keyDisk = path.resolve(COURSE_MATERIALS_DIR, keyFname);
+        if (keyDisk.startsWith(path.resolve(COURSE_MATERIALS_DIR) + path.sep) && fs.existsSync(keyDisk)) {
+          const buf = fs.readFileSync(keyDisk);
+          const ext = path.extname(keyFname).toLowerCase();
+          const mime = ext === '.pdf' ? 'application/pdf' : 'text/plain';
+          const extracted = await extractTextFromDocumentBase64(`data:${mime};base64,${buf.toString('base64')}`, mime);
+          if (extracted && extracted.trim().length > 25) {
+            extractedAssignmentKeyText = extracted.trim();
+          }
+        }
+      } catch {
+        // ignore background extraction fallback
       }
     }
 
@@ -6613,9 +7118,9 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       finalWorksheetName = String(worksheetFileName || `${title}${wsDecoded.ext}`);
       finalWorksheetSize = formatFileSizeBytes(wsDecoded.buffer.length);
     } else if (worksheetUrl && String(worksheetUrl).trim()) {
-      const safeWsUrl = sanitizeHttpUrl(worksheetUrl);
+      const safeWsUrl = sanitizeResourceHref(worksheetUrl);
       if (!safeWsUrl) {
-        return res.status(400).json({ success: false, error: 'Worksheet URL must be a valid http(s) URL.' });
+        return res.status(400).json({ success: false, error: 'Worksheet URL must be a valid http(s) URL or uploaded file path.' });
       }
       finalWorksheetUrl = safeWsUrl;
       if (!finalWorksheetName) {
@@ -6623,11 +7128,16 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       }
     }
 
+    const normalizedStatus: 'published' | 'draft' = status === 'draft' ? 'draft' : 'published';
+    const numericMaxMarks = Math.max(0, Number(maxMarks) || 0);
     const state = loadPortalState();
     const assignmentRec: HomeworkAssignmentRecord = {
       id: `hw_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       courseId: String(courseId),
       courseTitle: String(courseTitle || courseId),
+      topicId: String(topicId || '').trim() || undefined,
+      maxMarks: numericMaxMarks,
+      status: normalizedStatus,
       title: String(title).trim(),
       instructions: String(instructions || '').trim(),
       dueDate: String(dueDate || '').trim(),
@@ -6648,7 +7158,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
     let createdNotification: PortalNotification | null = null;
     const emailDeliveries: OutboxEmailRecord[] = [];
 
-    if (sendNotification) {
+    if (sendNotification && normalizedStatus === 'published') {
       const dueStr = assignmentRec.dueDate
         ? new Date(assignmentRec.dueDate).toLocaleString('en-GB')
         : 'No deadline specified';
@@ -6753,6 +7263,875 @@ app.delete('/api/assignments/:id', requireEducatorAuth, (req: Request, res: Resp
     }
   }
   return res.json({ success: true });
+});
+
+app.patch('/api/assignments/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const idx = (state.assignments || []).findIndex((a) => a.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, error: 'Assignment not found.' });
+  const prev = state.assignments[idx];
+  const b = req.body || {};
+  const nextStatus: 'published' | 'draft' =
+    b.status === 'draft' ? 'draft' : b.status === 'published' ? 'published' : prev.status || 'published';
+  const updated: HomeworkAssignmentRecord = {
+    ...prev,
+    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
+    instructions: b.instructions !== undefined ? String(b.instructions).trim() : prev.instructions,
+    dueDate: b.dueDate !== undefined ? String(b.dueDate).trim() : prev.dueDate,
+    topicId: b.topicId !== undefined ? String(b.topicId || '').trim() || undefined : prev.topicId,
+    maxMarks: b.maxMarks !== undefined ? Math.max(0, Number(b.maxMarks) || 0) : prev.maxMarks,
+    gradingSystem:
+      b.gradingSystem === 'ib' || b.gradingSystem === 'marks' || b.gradingSystem === 'edexcel'
+        ? b.gradingSystem
+        : prev.gradingSystem,
+    status: nextStatus,
+    worksheetPdfUrl:
+      b.worksheetPdfUrl !== undefined ? sanitizeResourceHref(b.worksheetPdfUrl) || undefined : prev.worksheetPdfUrl,
+    worksheetPdfName:
+      b.worksheetPdfName !== undefined ? String(b.worksheetPdfName || '').trim() || undefined : prev.worksheetPdfName,
+    modelAnswerKeyText:
+      b.modelAnswerKeyText !== undefined
+        ? String(b.modelAnswerKeyText || '').trim() || undefined
+        : prev.modelAnswerKeyText,
+  };
+  state.assignments[idx] = updated;
+  let notification: PortalNotification | null = null;
+  if (prev.status === 'draft' && nextStatus === 'published') {
+    const dueStr = updated.dueDate ? formatFriendlyDeadline(updated.dueDate) : 'No deadline specified';
+    notification = pushPortalNotification(state, {
+      recipientRole: 'all',
+      courseId: updated.courseId,
+      assignmentId: updated.id,
+      targetView: 'homework-studio',
+      targetItemId: updated.id,
+      actionLabel: 'Open Homework →',
+      title: `New Homework: ${updated.title}`,
+      message: `${updated.courseTitle} · Due: ${dueStr}${
+        updated.maxMarks ? ` · ${updated.maxMarks} marks` : ''
+      }${updated.instructions ? ` — ${updated.instructions}` : ''}`,
+      type: 'homework',
+      dueDate: updated.dueDate || undefined,
+    });
+  }
+  savePortalState(state);
+  return res.json({ success: true, assignment: updated, notification });
+});
+
+function matchSubmissionToWorkItem(
+  sub: any,
+  item: { id: string; title: string; kind: 'homework' | 'quiz' | 'monthly_exam'; lessonId?: string }
+): boolean {
+  if (!sub) return false;
+  if (item.kind === 'monthly_exam') {
+    if (sub.monthlyExamId && sub.monthlyExamId === item.id) return true;
+    if (sub.assignmentId && sub.assignmentId === item.id) return true;
+    if (sub.assignmentKind !== 'monthly_exam') return false;
+    const subTitle = String(sub.assignment || '').trim().toLowerCase();
+    const itemTitle = String(item.title || '').trim().toLowerCase();
+    return Boolean(subTitle && itemTitle && subTitle === itemTitle);
+  }
+  if (item.kind === 'quiz' && sub.assignmentKind !== 'quiz' && sub.assignmentKind !== 'essay') return false;
+  if (item.kind === 'homework' && (sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay' || sub.assignmentKind === 'monthly_exam')) return false;
+  if (item.lessonId && sub.lessonId && sub.lessonId === item.lessonId) return true;
+  const subTitle = String(sub.assignment || '').trim().toLowerCase();
+  const itemTitle = String(item.title || '').trim().toLowerCase();
+  if (subTitle && itemTitle && subTitle === itemTitle) return true;
+  if (sub.assignmentId && sub.assignmentId === item.id) return true;
+  return false;
+}
+
+// Google Classroom quick grading: Save Draft Mark OR Return immediately (works for both submitted & unsubmitted students)
+app.post('/api/assignments/:id/quick-grade', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const itemId = String(req.params.id || '');
+  const hw = (state.assignments || []).find((a) => a.id === itemId);
+  const quiz = !hw ? (state.customQuizzes || []).find((q: any) => q.id === itemId) : null;
+  const mexam = !hw && !quiz ? (state.monthlyExams || []).find((e: any) => e.id === itemId) : null;
+  if (!hw && !quiz && !mexam) {
+    return res.status(404).json({ success: false, error: 'Homework, quiz, or monthly exam item not found.' });
+  }
+  const actor = getEducatorActorFromReq(req);
+  const {
+    studentId,
+    studentName,
+    studentUsername = '',
+    submissionId = null,
+    earnedMarks,
+    maxMarks,
+    teacherNote = '',
+    action = 'return',
+  } = req.body || {};
+
+  const numStudentId = Number(studentId);
+  if (!Number.isFinite(numStudentId) || numStudentId <= 0) {
+    return res.status(400).json({ success: false, error: 'Valid studentId is required.' });
+  }
+
+  const courseId = hw ? hw.courseId : quiz ? quiz.courseId : mexam.courseId;
+  const courseTitle = hw ? hw.courseTitle : courseId;
+  const itemTitle = hw ? hw.title : quiz ? quiz.title : mexam.title;
+  const itemKind: 'homework' | 'quiz' | 'monthly_exam' = hw ? 'homework' : quiz ? 'quiz' : 'monthly_exam';
+  const defaultMax = hw
+    ? Number(hw.maxMarks) || 20
+    : quiz
+    ? Number(quiz.maxMarks) ||
+      (Array.isArray(quiz.questions)
+        ? quiz.questions.reduce((s: number, q: any) => s + (Number(q.marks) || 0), 0)
+        : 10) ||
+      10
+    : Number(mexam.maxMarks) || 50;
+  const totalMarks = Math.max(1, Number(maxMarks) || defaultMax);
+  const safeEarned = Math.max(0, Math.min(totalMarks, Number(earnedMarks) || 0));
+  const pct = Math.round((safeEarned / totalMarks) * 100);
+  const gradingSystem: 'edexcel' | 'ib' | 'marks' =
+    (hw?.gradingSystem || quiz?.gradingSystem) === 'ib'
+      ? 'ib'
+      : (hw?.gradingSystem || quiz?.gradingSystem) === 'marks'
+      ? 'marks'
+      : 'edexcel';
+  const computed = computeGradeForSystem(pct, safeEarned, totalMarks, gradingSystem);
+  const nowIso = new Date().toISOString();
+
+  // Locate existing submission or create a teacher-recorded submission entry
+  let subIdx = submissionId
+    ? (state.submissions || []).findIndex((s) => s.id === submissionId)
+    : -1;
+  if (subIdx === -1) {
+    subIdx = (state.submissions || []).findIndex(
+      (s) =>
+        Number(s.studentId) === numStudentId &&
+        s.courseId === courseId &&
+        matchSubmissionToWorkItem(s, {
+          id: itemId,
+          title: itemTitle,
+          kind: itemKind,
+          lessonId: hw?.lessonId || quiz?.lessonId,
+        })
+    );
+  }
+
+  const enrollment = state.enrollments?.[String(numStudentId)];
+  const dirUser = (state.directoryUsers || []).find((u) => Number(u.id) === numStudentId);
+  const resolvedName =
+    String(studentName || '').trim() ||
+    enrollment?.studentName ||
+    dirUser?.fullName ||
+    `Student #${numStudentId}`;
+  const resolvedUsername =
+    String(studentUsername || '').trim() ||
+    enrollment?.studentUsername ||
+    dirUser?.username ||
+    `student_${numStudentId}`;
+
+  const existingSub = subIdx >= 0 ? state.submissions[subIdx] : null;
+  const baseReport = existingSub?.publishedReport || existingSub?.draftReport;
+  const nextReport: any = {
+    studentName: resolvedName,
+    assignmentTitle: itemTitle,
+    teacherName: actor.fullName,
+    subject: 'IGCSE Mathematics',
+    submissionDate: existingSub?.submittedAt || nowIso,
+    totalMarks,
+    earnedMarks: safeEarned,
+    percentage: pct,
+    grade: computed.grade,
+    gradingSystem,
+    assignmentKind: itemKind,
+    performanceLevel: computed.performanceLevel,
+    generalFeedback:
+      String(teacherNote || '').trim() ||
+      baseReport?.generalFeedback ||
+      `Marked ${safeEarned}/${totalMarks} (${pct}%) by ${actor.fullName}.`,
+    manualTotalOverride: true,
+    questions: Array.isArray(baseReport?.questions) ? baseReport.questions : [],
+    strengths: Array.isArray(baseReport?.strengths) ? baseReport.strengths : [],
+    recommendedNextSteps: Array.isArray(baseReport?.recommendedNextSteps)
+      ? baseReport.recommendedNextSteps
+      : [],
+  };
+
+  let savedSub: any;
+  if (existingSub) {
+    savedSub = {
+      ...existingSub,
+      assignmentId: itemId,
+      teacherNote: String(teacherNote || '').trim() || existingSub.teacherNote || '',
+      draftReport: nextReport,
+      draftStatus: 'ready',
+      draftSavedAt: nowIso,
+      draftSavedBy: actor.fullName,
+      ...(action === 'return'
+        ? {
+            status: 'graded' as const,
+            publishedReport: nextReport,
+            publishedAt: nowIso,
+            reviewedBy: actor.fullName,
+            gradedByUsername: actor.username,
+            gradedByName: actor.fullName,
+            gradedByAssistant: actor.isAssistant,
+          }
+        : {}),
+    };
+    state.submissions[subIdx] = savedSub;
+  } else {
+    savedSub = {
+      id: `sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      studentId: numStudentId,
+      studentUsername: resolvedUsername,
+      studentName: resolvedName,
+      courseId,
+      courseTitle,
+      lessonId: hw?.lessonId || quiz?.lessonId || null,
+      assignmentId: itemId,
+      assignment: itemTitle,
+      assignmentKind: itemKind,
+      gradingSystem,
+      submissionText: '(Recorded directly in Classroom Gradebook)',
+      fileName: null,
+      fileMimeType: null,
+      pageCount: 0,
+      submittedAt: nowIso,
+      status: action === 'return' ? ('graded' as const) : ('pending' as const),
+      draftStatus: 'ready' as const,
+      draftSavedAt: nowIso,
+      draftSavedBy: actor.fullName,
+      draftReport: nextReport,
+      publishedReport: action === 'return' ? nextReport : null,
+      publishedAt: action === 'return' ? nowIso : undefined,
+      reviewedBy: action === 'return' ? actor.fullName : undefined,
+      gradedByUsername: action === 'return' ? actor.username : undefined,
+      gradedByName: action === 'return' ? actor.fullName : undefined,
+      gradedByAssistant: action === 'return' ? actor.isAssistant : undefined,
+      teacherNote: String(teacherNote || '').trim(),
+    };
+    state.submissions = [savedSub, ...(state.submissions || [])];
+  }
+
+  if (action === 'return') {
+    if (itemKind === 'monthly_exam') {
+      syncPublishedMonthlyExamScore(state, savedSub, nextReport);
+    }
+    pushPortalNotification(state, {
+      recipientRole: 'all',
+      courseId,
+      studentId: numStudentId,
+      submissionId: savedSub.id,
+      targetView: 'homework-studio',
+      targetItemId: savedSub.id,
+      actionLabel: 'View Graded Report →',
+      title: `${
+        itemKind === 'quiz' ? 'Quiz Returned' : itemKind === 'monthly_exam' ? 'Monthly Exam Returned' : 'Homework Returned'
+      }: ${itemTitle}`,
+      message: `${actor.fullName} returned your mark: ${safeEarned}/${totalMarks} (${pct}%)${
+        teacherNote ? ` — ${String(teacherNote).trim()}` : ''
+      }`,
+      type: 'report',
+      createdAt: nowIso,
+    });
+    recordAssistantActivity(
+      state,
+      req,
+      itemKind === 'quiz'
+        ? 'Returned Quiz Mark'
+        : itemKind === 'monthly_exam'
+        ? 'Returned Monthly Exam Mark'
+        : 'Returned Homework Mark',
+      `${resolvedName} — ${itemTitle}`,
+      `${safeEarned}/${totalMarks} (${pct}%)`,
+      courseId
+    );
+  } else {
+    recordAssistantActivity(
+      state,
+      req,
+      'Saved Draft Mark',
+      `${resolvedName} — ${itemTitle}`,
+      `${safeEarned}/${totalMarks} (Draft)`,
+      courseId
+    );
+  }
+
+  savePortalState(state);
+  return res.json({ success: true, submission: savedSub, action });
+});
+
+// Google Classroom "Return All": releases all saved draft marks for an assignment/quiz/monthly exam at once
+app.post('/api/assignments/:id/return-all', requireEducatorAuth, (req: Request, res: Response) => {
+  const state = loadPortalState();
+  const itemId = String(req.params.id || '');
+  const hw = (state.assignments || []).find((a) => a.id === itemId);
+  const quiz = !hw ? (state.customQuizzes || []).find((q: any) => q.id === itemId) : null;
+  const mexam = !hw && !quiz ? (state.monthlyExams || []).find((e: any) => e.id === itemId) : null;
+  if (!hw && !quiz && !mexam) {
+    return res.status(404).json({ success: false, error: 'Homework, quiz, or monthly exam item not found.' });
+  }
+  const actor = getEducatorActorFromReq(req);
+  const courseId = hw ? hw.courseId : quiz ? quiz.courseId : mexam.courseId;
+  const itemTitle = hw ? hw.title : quiz ? quiz.title : mexam.title;
+  const itemKind: 'homework' | 'quiz' | 'monthly_exam' = hw ? 'homework' : quiz ? 'quiz' : 'monthly_exam';
+  const nowIso = new Date().toISOString();
+
+  let returnedCount = 0;
+  for (let i = 0; i < (state.submissions || []).length; i++) {
+    const sub = state.submissions[i];
+    if (
+      sub.courseId === courseId &&
+      sub.status !== 'graded' &&
+      sub.draftReport &&
+      matchSubmissionToWorkItem(sub, {
+        id: itemId,
+        title: itemTitle,
+        kind: itemKind,
+        lessonId: hw?.lessonId || quiz?.lessonId,
+      })
+    ) {
+      const rep = sub.draftReport;
+      state.submissions[i] = {
+        ...sub,
+        status: 'graded',
+        publishedReport: rep,
+        publishedAt: nowIso,
+        reviewedBy: actor.fullName,
+        gradedByUsername: actor.username,
+        gradedByName: actor.fullName,
+        gradedByAssistant: actor.isAssistant,
+      };
+      if (itemKind === 'monthly_exam') {
+        syncPublishedMonthlyExamScore(state, state.submissions[i], rep);
+      }
+      pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId,
+        studentId: sub.studentId,
+        submissionId: sub.id,
+        targetView: 'homework-studio',
+        targetItemId: sub.id,
+        actionLabel: 'View Graded Report →',
+        title: `${
+          itemKind === 'quiz' ? 'Quiz Returned' : itemKind === 'monthly_exam' ? 'Monthly Exam Returned' : 'Homework Returned'
+        }: ${itemTitle}`,
+        message: `${actor.fullName} returned your mark: ${rep.earnedMarks}/${rep.totalMarks} (${rep.percentage}%).`,
+        type: 'report',
+        createdAt: nowIso,
+      });
+      returnedCount++;
+    }
+  }
+
+  if (returnedCount > 0) {
+    recordAssistantActivity(
+      state,
+      req,
+      'Returned All Draft Marks',
+      itemTitle,
+      `${returnedCount} student(s) returned`,
+      courseId
+    );
+    savePortalState(state);
+  }
+  return res.json({ success: true, returnedCount });
+});
+
+// Unified Google Classroom Course Overview (Topics + Classwork + Live Counters + Gradebook Grid)
+app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const isTeacher = actor.role === 'teacher';
+  const courseId = String(req.params.courseId || '');
+  const state = loadPortalState();
+
+  const rawFolders = normalizeCourseFolders(state.courseFolders?.[courseId]);
+  const topics = isTeacher ? rawFolders : rawFolders.filter((f) => !f.hiddenForStudents);
+
+  // Build approved roster for this course
+  const rosterMap = new Map<number, { studentId: number; studentName: string; studentUsername: string; grade?: string; email?: string; phone?: string }>();
+  const dirById = new Map<number, DirectorySeatUser>();
+  for (const u of state.directoryUsers || []) {
+    dirById.set(Number(u.id), u);
+  }
+  for (const enr of Object.values(state.enrollments || {})) {
+    if (enr.status === 'approved' && enr.courseId === courseId) {
+      const sid = Number(enr.studentId);
+      const dir = dirById.get(sid);
+      rosterMap.set(sid, {
+        studentId: sid,
+        studentName: enr.studentName || dir?.fullName || `Student #${sid}`,
+        studentUsername: enr.studentUsername || dir?.username || '',
+        grade: enr.grade || dir?.grade || '',
+        email: state.parentEmails?.[String(sid)] || dir?.email || dir?.parentEmail || '',
+        phone: dir?.phone || dir?.parentPhone || '',
+      });
+    }
+  }
+  // Ensure any student who already submitted in this course is also represented
+  const courseSubs = (state.submissions || []).filter((s) => s.courseId === courseId);
+  for (const sub of courseSubs) {
+    const sid = Number(sub.studentId);
+    if (sid > 0 && !rosterMap.has(sid)) {
+      const dir = dirById.get(sid);
+      rosterMap.set(sid, {
+        studentId: sid,
+        studentName: sub.studentName || dir?.fullName || `Student #${sid}`,
+        studentUsername: sub.studentUsername || dir?.username || '',
+        grade: dir?.grade || '',
+        email: state.parentEmails?.[String(sid)] || dir?.email || '',
+        phone: dir?.phone || '',
+      });
+    }
+  }
+  const fullRoster = Array.from(rosterMap.values()).sort((a, b) =>
+    a.studentName.localeCompare(b.studentName)
+  );
+  const visibleRoster = isTeacher
+    ? fullRoster
+    : fullRoster.filter((r) => canAccessStudent(actor, r.studentId));
+
+  const nowMs = Date.now();
+  const parseDueMs = (raw?: string): number | null => {
+    if (!raw || !raw.trim()) return null;
+    const d = new Date(raw.includes('T') ? raw : `${raw}T23:59:59`);
+    return Number.isNaN(d.getTime()) ? null : d.getTime();
+  };
+
+  const buildStudentStatuses = (
+    item: { id: string; title: string; kind: 'homework' | 'quiz' | 'monthly_exam'; maxMarks: number; dueDate?: string; lessonId?: string },
+    targetRoster: typeof fullRoster
+  ) => {
+    const dueMs = parseDueMs(item.dueDate);
+    let turnedIn = 0;
+    let assigned = 0;
+    let missing = 0;
+    let draftGraded = 0;
+    let graded = 0;
+
+    const statuses = targetRoster.map((stu) => {
+      const matchingSubs = courseSubs
+        .filter(
+          (s) =>
+            Number(s.studentId) === stu.studentId &&
+            matchSubmissionToWorkItem(s, item)
+        )
+        .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+      const latest = matchingSubs[0] || null;
+
+      if (!latest) {
+        const isPastDue = dueMs !== null && nowMs > dueMs;
+        if (isPastDue) missing++;
+        else assigned++;
+        return {
+          studentId: stu.studentId,
+          studentName: stu.studentName,
+          studentUsername: stu.studentUsername,
+          state: isPastDue ? ('missing' as const) : ('assigned' as const),
+          submissionId: null,
+          earnedMarks: null,
+          maxMarks: item.maxMarks,
+          percentage: null,
+          grade: null,
+          submittedAt: null,
+          publishedAt: null,
+          draftStatus: null,
+          teacherNote: null,
+          fileName: null,
+          submissionText: null,
+          pageCount: 0,
+        };
+      }
+
+      if (latest.status === 'graded' && latest.publishedReport) {
+        graded++;
+        return {
+          studentId: stu.studentId,
+          studentName: stu.studentName,
+          studentUsername: stu.studentUsername,
+          state: 'returned' as const,
+          submissionId: latest.id,
+          earnedMarks: Number(latest.publishedReport.earnedMarks ?? 0),
+          maxMarks: Number(latest.publishedReport.totalMarks ?? item.maxMarks) || item.maxMarks,
+          percentage: Number(latest.publishedReport.percentage ?? 0),
+          grade: latest.publishedReport.grade || null,
+          submittedAt: latest.submittedAt || null,
+          publishedAt: latest.publishedAt || null,
+          draftStatus: latest.draftStatus || 'ready',
+          teacherNote: latest.teacherNote || latest.publishedReport.generalFeedback || null,
+          fileName: latest.fileName || null,
+          submissionText: latest.submissionText || null,
+          pageCount: latest.pageCount || 0,
+        };
+      }
+
+      if (latest.draftReport && latest.draftSavedBy) {
+        draftGraded++;
+        turnedIn++;
+        return {
+          studentId: stu.studentId,
+          studentName: stu.studentName,
+          studentUsername: stu.studentUsername,
+          state: 'draft_graded' as const,
+          submissionId: latest.id,
+          earnedMarks: Number(latest.draftReport.earnedMarks ?? 0),
+          maxMarks: Number(latest.draftReport.totalMarks ?? item.maxMarks) || item.maxMarks,
+          percentage: Number(latest.draftReport.percentage ?? 0),
+          grade: latest.draftReport.grade || null,
+          submittedAt: latest.submittedAt || null,
+          publishedAt: null,
+          draftStatus: latest.draftStatus || 'ready',
+          teacherNote: latest.teacherNote || latest.draftReport.generalFeedback || null,
+          fileName: latest.fileName || null,
+          submissionText: latest.submissionText || null,
+          pageCount: latest.pageCount || 0,
+        };
+      }
+
+      const subMs = latest.submittedAt ? new Date(latest.submittedAt).getTime() : 0;
+      const isLate = Boolean(dueMs && subMs && subMs > dueMs);
+      turnedIn++;
+      return {
+        studentId: stu.studentId,
+        studentName: stu.studentName,
+        studentUsername: stu.studentUsername,
+        state: isLate ? ('late' as const) : ('turned_in' as const),
+        submissionId: latest.id,
+        earnedMarks: latest.draftReport ? Number(latest.draftReport.earnedMarks ?? 0) : null,
+        maxMarks: Number(latest.draftReport?.totalMarks ?? item.maxMarks) || item.maxMarks,
+        percentage: latest.draftReport ? Number(latest.draftReport.percentage ?? 0) : null,
+        grade: latest.draftReport?.grade || null,
+        submittedAt: latest.submittedAt || null,
+        publishedAt: null,
+        draftStatus: latest.draftStatus || null,
+        teacherNote: latest.teacherNote || null,
+        fileName: latest.fileName || null,
+        submissionText: latest.submissionText || null,
+        pageCount: latest.pageCount || 0,
+      };
+    });
+
+    return {
+      counts: {
+        turnedIn,
+        assigned,
+        missing,
+        draftGraded,
+        graded,
+        totalStudents: targetRoster.length,
+      },
+      statuses,
+    };
+  };
+
+  const items: any[] = [];
+  const gradebookCols: any[] = [];
+  const studentCellsById = new Map<number, Record<string, any>>();
+  for (const r of visibleRoster) studentCellsById.set(r.studentId, {});
+
+  // 1. Homework Assignments
+  const courseAssignments = (state.assignments || []).filter(
+    (a) => a.courseId === courseId && (isTeacher || a.status !== 'draft')
+  );
+  for (const a of courseAssignments) {
+    const maxM = Number(a.maxMarks) > 0 ? Number(a.maxMarks) : 20;
+    const computed = buildStudentStatuses(
+      { id: a.id, title: a.title, kind: 'homework', maxMarks: maxM, dueDate: a.dueDate, lessonId: a.lessonId },
+      visibleRoster
+    );
+    items.push({
+      id: a.id,
+      kind: 'homework',
+      title: a.title,
+      description: a.instructions || '',
+      topicId: a.topicId || undefined,
+      status: a.status === 'draft' ? 'draft' : 'published',
+      maxMarks: maxM,
+      dueDate: a.dueDate || undefined,
+      gradingSystem: a.gradingSystem,
+      resourceUrl: a.worksheetPdfUrl || undefined,
+      resourceName: a.worksheetPdfName || undefined,
+      hasModelKey: Boolean(a.modelAnswerKeyText && a.modelAnswerKeyText.trim().length > 10),
+      lessonId: a.lessonId || undefined,
+      createdAt: a.createdAt,
+      counts: computed.counts,
+      studentStatuses: computed.statuses,
+    });
+
+    if (a.status !== 'draft') {
+      const gradedStatuses = computed.statuses.filter((st) => st.state === 'returned' && st.earnedMarks !== null);
+      const avgMarks = gradedStatuses.length
+        ? Math.round((gradedStatuses.reduce((acc, s) => acc + (s.earnedMarks || 0), 0) / gradedStatuses.length) * 10) / 10
+        : null;
+      const avgPct = gradedStatuses.length
+        ? Math.round(gradedStatuses.reduce((acc, s) => acc + (s.percentage || 0), 0) / gradedStatuses.length)
+        : null;
+      gradebookCols.push({
+        id: a.id,
+        kind: 'homework',
+        title: a.title,
+        topicId: a.topicId || undefined,
+        maxMarks: maxM,
+        dueDate: a.dueDate || undefined,
+        classAvgMarks: avgMarks,
+        classAvgPct: avgPct,
+      });
+      for (const st of computed.statuses) {
+        const map = studentCellsById.get(st.studentId);
+        if (map) {
+          map[a.id] = {
+            state: st.state,
+            earnedMarks: st.state === 'returned' || st.state === 'draft_graded' ? st.earnedMarks : null,
+            maxMarks: st.maxMarks || maxM,
+            percentage: st.state === 'returned' || st.state === 'draft_graded' ? st.percentage : null,
+            grade: st.grade,
+            submissionId: st.submissionId,
+            isDraftMark: st.state === 'draft_graded',
+            teacherNote: st.teacherNote,
+          };
+        }
+      }
+    }
+  }
+
+  // 2. Custom & Lesson Quizzes
+  const courseQuizzes = (state.customQuizzes || []).filter(
+    (q: any) => q.courseId === courseId && (isTeacher || q.status !== 'draft')
+  );
+  for (const q of courseQuizzes) {
+    const maxM =
+      Number(q.maxMarks) > 0
+        ? Number(q.maxMarks)
+        : Array.isArray(q.questions)
+        ? q.questions.reduce((s: number, qu: any) => s + (Number(qu.marks) || 0), 0) || 10
+        : 10;
+    const computed = buildStudentStatuses(
+      { id: q.id, title: q.title, kind: 'quiz', maxMarks: maxM, dueDate: q.dueDate, lessonId: q.lessonId },
+      visibleRoster
+    );
+    items.push({
+      id: q.id,
+      kind: 'quiz',
+      title: q.title,
+      description: q.instructions || '',
+      topicId: q.topicId || undefined,
+      status: q.status === 'draft' ? 'draft' : 'published',
+      maxMarks: maxM,
+      dueDate: q.dueDate || undefined,
+      gradingSystem: q.gradingSystem || 'edexcel',
+      resourceUrl: q.quizFileUrl || undefined,
+      resourceName: q.quizFileName || undefined,
+      lessonId: q.lessonId || undefined,
+      createdAt: q.createdAt,
+      counts: computed.counts,
+      studentStatuses: computed.statuses,
+    });
+
+    if (q.status !== 'draft') {
+      const gradedStatuses = computed.statuses.filter((st) => st.state === 'returned' && st.earnedMarks !== null);
+      const avgMarks = gradedStatuses.length
+        ? Math.round((gradedStatuses.reduce((acc, s) => acc + (s.earnedMarks || 0), 0) / gradedStatuses.length) * 10) / 10
+        : null;
+      const avgPct = gradedStatuses.length
+        ? Math.round(gradedStatuses.reduce((acc, s) => acc + (s.percentage || 0), 0) / gradedStatuses.length)
+        : null;
+      gradebookCols.push({
+        id: q.id,
+        kind: 'quiz',
+        title: q.title,
+        topicId: q.topicId || undefined,
+        maxMarks: maxM,
+        dueDate: q.dueDate || undefined,
+        classAvgMarks: avgMarks,
+        classAvgPct: avgPct,
+      });
+      for (const st of computed.statuses) {
+        const map = studentCellsById.get(st.studentId);
+        if (map) {
+          map[q.id] = {
+            state: st.state,
+            earnedMarks: st.state === 'returned' || st.state === 'draft_graded' ? st.earnedMarks : null,
+            maxMarks: st.maxMarks || maxM,
+            percentage: st.state === 'returned' || st.state === 'draft_graded' ? st.percentage : null,
+            grade: st.grade,
+            submissionId: st.submissionId,
+            isDraftMark: st.state === 'draft_graded',
+            teacherNote: st.teacherNote,
+          };
+        }
+      }
+    }
+  }
+
+  // 3. Monthly Exams (supports both online student answer uploads + OCR drafts AND manual marks)
+  const courseExams = (state.monthlyExams || []).filter((e: any) => e.courseId === courseId);
+  for (const ex of courseExams) {
+    const maxM = Math.max(1, Number(ex.maxMarks) || 50);
+    const scoresArr: any[] = Array.isArray(ex.scores) ? ex.scores : [];
+    const subBased = buildStudentStatuses(
+      { id: ex.id, title: ex.title, kind: 'monthly_exam', maxMarks: maxM, dueDate: ex.dueDate || ex.examDate },
+      visibleRoster
+    );
+    let turnedInCount = 0;
+    let assignedCount = 0;
+    let missingCount = 0;
+    let draftGradedCount = 0;
+    let gradedCount = 0;
+
+    const examStatuses = subBased.statuses.map((st) => {
+      const sc = scoresArr.find((s) => Number(s.studentId) === st.studentId);
+      let finalSt: any = st;
+      if (sc && st.state !== 'returned') {
+        const earned = Number(sc.earnedMarks || 0);
+        const pct = Math.round((earned / maxM) * 100);
+        finalSt = {
+          ...st,
+          state: 'returned' as const,
+          earnedMarks: earned,
+          maxMarks: maxM,
+          percentage: pct,
+          teacherNote: sc.note || st.teacherNote || null,
+        };
+      }
+      if (finalSt.state === 'returned') gradedCount++;
+      else if (finalSt.state === 'draft_graded') {
+        draftGradedCount++;
+        turnedInCount++;
+      } else if (finalSt.state === 'turned_in' || finalSt.state === 'late') {
+        turnedInCount++;
+      } else if (finalSt.state === 'missing') {
+        missingCount++;
+      } else {
+        assignedCount++;
+      }
+      return finalSt;
+    });
+
+    items.push({
+      id: ex.id,
+      kind: 'monthly_exam',
+      title: ex.title,
+      description: ex.examNotes || '',
+      topicId: ex.topicId || undefined,
+      status: 'published',
+      maxMarks: maxM,
+      dueDate: ex.dueDate || ex.examDate || undefined,
+      resourceUrl: ex.examFileUrl || undefined,
+      resourceName: ex.examFileName || undefined,
+      hasModelKey: Boolean(
+        (ex.modelAnswerText && String(ex.modelAnswerText).trim().length > 5) ||
+          (ex.modelAnswerExtractedText && String(ex.modelAnswerExtractedText).trim().length > 5) ||
+          ex.modelAnswerUrl
+      ),
+      createdAt: ex.createdAt,
+      counts: {
+        turnedIn: turnedInCount,
+        assigned: assignedCount,
+        missing: missingCount,
+        draftGraded: draftGradedCount,
+        graded: gradedCount,
+        totalStudents: examStatuses.length,
+      },
+      studentStatuses: examStatuses,
+    });
+    const gradedExams = examStatuses.filter((s) => s.state === 'returned' && s.earnedMarks !== null);
+    const avgMarks = gradedExams.length
+      ? Math.round((gradedExams.reduce((acc, s) => acc + (s.earnedMarks || 0), 0) / gradedExams.length) * 10) / 10
+      : null;
+    const avgPct = gradedExams.length
+      ? Math.round(gradedExams.reduce((acc, s) => acc + (s.percentage || 0), 0) / gradedExams.length)
+      : null;
+    gradebookCols.push({
+      id: ex.id,
+      kind: 'monthly_exam',
+      title: ex.title,
+      topicId: ex.topicId || undefined,
+      maxMarks: maxM,
+      dueDate: ex.dueDate || ex.examDate || undefined,
+      classAvgMarks: avgMarks,
+      classAvgPct: avgPct,
+    });
+    for (const st of examStatuses) {
+      const map = studentCellsById.get(st.studentId);
+      if (map) {
+        map[ex.id] = {
+          state: st.state,
+          earnedMarks: st.state === 'returned' || st.state === 'draft_graded' ? st.earnedMarks : null,
+          maxMarks: st.maxMarks || maxM,
+          percentage: st.state === 'returned' || st.state === 'draft_graded' ? st.percentage : null,
+          grade: st.grade || null,
+          submissionId: st.submissionId || null,
+          isDraftMark: st.state === 'draft_graded',
+          teacherNote: st.teacherNote || null,
+        };
+      }
+    }
+  }
+
+  // 4. Custom Course Materials & Videos
+  const courseMats = (state.customMaterials?.[courseId] || []).filter(
+    (m: any) => isTeacher || (!m.hiddenForStudents && !m.teacherOnly)
+  );
+  for (const m of courseMats) {
+    items.push({
+      id: m.id,
+      kind: 'material',
+      title: m.title,
+      description: m.category === 'resource' ? 'Teacher Resource' : m.category === 'homework' ? 'Worksheet PDF' : 'Study Material',
+      topicId: m.majorFolderId || undefined,
+      status: m.hiddenForStudents || m.teacherOnly ? 'draft' : 'published',
+      hiddenForStudents: Boolean(m.hiddenForStudents || m.teacherOnly),
+      maxMarks: 0,
+      dueDate: m.dueDate || undefined,
+      resourceUrl: m.url || undefined,
+      resourceName: m.title,
+      createdAt: m.createdAt || new Date().toISOString(),
+    });
+  }
+
+  const courseVids = (state.customVideos?.[courseId] || []).filter(
+    (v: any) => isTeacher || !v.hiddenForStudents
+  );
+  for (const v of courseVids) {
+    items.push({
+      id: v.id,
+      kind: 'video',
+      title: v.title,
+      description: v.duration ? `Video Lesson · ${v.duration}` : 'Video Lesson',
+      topicId: v.majorFolderId || undefined,
+      status: v.hiddenForStudents ? 'draft' : 'published',
+      hiddenForStudents: Boolean(v.hiddenForStudents),
+      maxMarks: 0,
+      dueDate: v.dueDate || undefined,
+      resourceUrl: v.url || undefined,
+      resourceName: v.title,
+      createdAt: v.createdAt || new Date().toISOString(),
+    });
+  }
+
+  // Build Gradebook Rows with Overall Student Averages
+  const gradebookRows = visibleRoster.map((stu) => {
+    const cells = studentCellsById.get(stu.studentId) || {};
+    const scoredPcts = Object.values(cells)
+      .filter((c: any) => c.state === 'returned' && typeof c.percentage === 'number')
+      .map((c: any) => c.percentage as number);
+    const overallAvg = scoredPcts.length
+      ? Math.round(scoredPcts.reduce((a, b) => a + b, 0) / scoredPcts.length)
+      : null;
+    return {
+      studentId: stu.studentId,
+      studentName: stu.studentName,
+      studentUsername: stu.studentUsername,
+      overallAvg,
+      cells,
+    };
+  });
+
+  return res.json({
+    success: true,
+    courseId,
+    topics,
+    roster: visibleRoster,
+    items,
+    gradebook: {
+      columns: gradebookCols,
+      rows: gradebookRows,
+    },
+  });
 });
 
 app.get('/api/notifications', requirePortalAuth, (req: Request, res: Response) => {
@@ -6926,6 +8305,7 @@ app.post('/api/lessons', requireLeadTeacherAuth, (req: Request, res: Response) =
     courseTitle: String(b.courseTitle || courseId).trim(),
     deadline: String(b.deadline || '').trim(),
     quizTitle: String(b.quizTitle || '').trim(),
+    quizDueDate: String(b.quizDueDate || '').trim(),
     quizMaxMarks: Math.max(0, Number(b.quizMaxMarks) || 0),
     quizPrompt: String(b.quizPrompt || '').trim(),
     quizFileUrl: sanitizeResourceHref(b.quizFileUrl) || '',
@@ -6934,6 +8314,7 @@ app.post('/api/lessons', requireLeadTeacherAuth, (req: Request, res: Response) =
     quizModelAnswerUrl: sanitizeResourceHref(b.quizModelAnswerUrl) || '',
     quizModelAnswerFileName: String(b.quizModelAnswerFileName || '').trim(),
     homeworkTitle: String(b.homeworkTitle || '').trim(),
+    homeworkDueDate: String(b.homeworkDueDate || '').trim(),
     homeworkMaxMarks: Math.max(0, Number(b.homeworkMaxMarks) || 0),
     homeworkNotes: String(b.homeworkNotes || '').trim(),
     homeworkFileUrl: sanitizeResourceHref(b.homeworkFileUrl) || '',
@@ -6941,8 +8322,11 @@ app.post('/api/lessons', requireLeadTeacherAuth, (req: Request, res: Response) =
     homeworkModelAnswer: String(b.homeworkModelAnswer || '').trim(),
     homeworkModelAnswerUrl: sanitizeResourceHref(b.homeworkModelAnswerUrl) || '',
     homeworkModelAnswerFileName: String(b.homeworkModelAnswerFileName || '').trim(),
+    videoTitle: String(b.videoTitle || '').trim(),
+    videoDueDate: String(b.videoDueDate || '').trim(),
     youtubeUrl: sanitizeHttpUrl(b.youtubeUrl) || '',
     extraSheetsTitle: String(b.extraSheetsTitle || '').trim(),
+    extraSheetsDueDate: String(b.extraSheetsDueDate || '').trim(),
     extraSheetsUrl: sanitizeResourceHref(b.extraSheetsUrl) || '',
     extraSheetsFileName: String(b.extraSheetsFileName || '').trim(),
     extraSheetsModelAnswer: String(b.extraSheetsModelAnswer || '').trim(),
@@ -6981,6 +8365,7 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
     courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
     deadline: b.deadline !== undefined ? String(b.deadline).trim() : prev.deadline,
     quizTitle: b.quizTitle !== undefined ? String(b.quizTitle).trim() : prev.quizTitle,
+    quizDueDate: b.quizDueDate !== undefined ? String(b.quizDueDate).trim() : (prev.quizDueDate || ''),
     quizMaxMarks: b.quizMaxMarks !== undefined ? Math.max(0, Number(b.quizMaxMarks) || 0) : prev.quizMaxMarks,
     quizPrompt: b.quizPrompt !== undefined ? String(b.quizPrompt).trim() : prev.quizPrompt,
     quizFileUrl: b.quizFileUrl !== undefined ? (sanitizeResourceHref(b.quizFileUrl) || '') : (prev.quizFileUrl || ''),
@@ -6990,6 +8375,7 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
     quizModelAnswerFileName: b.quizModelAnswerFileName !== undefined ? String(b.quizModelAnswerFileName).trim() : (prev.quizModelAnswerFileName || ''),
     quizModelAnswerExtractedText: nextQuizKeyUrl === prev.quizModelAnswerUrl ? prev.quizModelAnswerExtractedText : undefined,
     homeworkTitle: b.homeworkTitle !== undefined ? String(b.homeworkTitle).trim() : prev.homeworkTitle,
+    homeworkDueDate: b.homeworkDueDate !== undefined ? String(b.homeworkDueDate).trim() : (prev.homeworkDueDate || ''),
     homeworkMaxMarks: b.homeworkMaxMarks !== undefined ? Math.max(0, Number(b.homeworkMaxMarks) || 0) : prev.homeworkMaxMarks,
     homeworkNotes: b.homeworkNotes !== undefined ? String(b.homeworkNotes).trim() : prev.homeworkNotes,
     homeworkFileUrl: b.homeworkFileUrl !== undefined ? (sanitizeResourceHref(b.homeworkFileUrl) || '') : (prev.homeworkFileUrl || ''),
@@ -6998,8 +8384,11 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
     homeworkModelAnswerUrl: nextHwKeyUrl,
     homeworkModelAnswerFileName: b.homeworkModelAnswerFileName !== undefined ? String(b.homeworkModelAnswerFileName).trim() : (prev.homeworkModelAnswerFileName || ''),
     homeworkModelAnswerExtractedText: nextHwKeyUrl === prev.homeworkModelAnswerUrl ? prev.homeworkModelAnswerExtractedText : undefined,
+    videoTitle: b.videoTitle !== undefined ? String(b.videoTitle).trim() : (prev.videoTitle || ''),
+    videoDueDate: b.videoDueDate !== undefined ? String(b.videoDueDate).trim() : (prev.videoDueDate || ''),
     youtubeUrl: b.youtubeUrl !== undefined ? (sanitizeHttpUrl(b.youtubeUrl) || '') : prev.youtubeUrl,
     extraSheetsTitle: b.extraSheetsTitle !== undefined ? String(b.extraSheetsTitle).trim() : prev.extraSheetsTitle,
+    extraSheetsDueDate: b.extraSheetsDueDate !== undefined ? String(b.extraSheetsDueDate).trim() : (prev.extraSheetsDueDate || ''),
     extraSheetsUrl: b.extraSheetsUrl !== undefined ? (sanitizeResourceHref(b.extraSheetsUrl) || '') : prev.extraSheetsUrl,
     extraSheetsFileName: b.extraSheetsFileName !== undefined ? String(b.extraSheetsFileName).trim() : (prev.extraSheetsFileName || ''),
     extraSheetsModelAnswer: b.extraSheetsModelAnswer !== undefined ? String(b.extraSheetsModelAnswer).trim() : prev.extraSheetsModelAnswer,
@@ -7115,6 +8504,7 @@ app.post('/api/monthly-exams', requireLeadTeacherAuth, (req: Request, res: Respo
     courseId,
     courseTitle: String(b.courseTitle || courseId).trim(),
     examDate: String(b.examDate || new Date().toISOString().slice(0, 10)).trim(),
+    dueDate: String(b.dueDate || '').trim(),
     maxMarks: Math.max(1, Number(b.maxMarks) || 100),
     examNotes: String(b.examNotes || '').trim(),
     examFileUrl: sanitizeResourceHref(b.examFileUrl) || '',
@@ -7127,6 +8517,7 @@ app.post('/api/monthly-exams', requireLeadTeacherAuth, (req: Request, res: Respo
     createdBy: actor.fullName,
   };
   state.monthlyExams = [exam, ...(state.monthlyExams || [])];
+  const examDueLabel = exam.dueDate ? formatFriendlyDeadline(exam.dueDate) : '';
   const examNotification =
     b.sendNotifications !== false
       ? pushPortalNotification(state, {
@@ -7137,15 +8528,18 @@ app.post('/api/monthly-exams', requireLeadTeacherAuth, (req: Request, res: Respo
           targetItemId: exam.id,
           actionLabel: 'Open Monthly Exam →',
           title: `New Monthly Exam: ${exam.title}`,
-          message: `${exam.courseTitle} · Exam Date: ${exam.examDate} · Max ${exam.maxMarks} marks${
-            exam.examNotes ? ` — ${exam.examNotes}` : ''
-          }`,
+          message: `${exam.courseTitle} · Exam Date: ${exam.examDate}${
+            examDueLabel ? ` · Due: ${examDueLabel}` : ''
+          } · Max ${exam.maxMarks} marks${exam.examNotes ? ` — ${exam.examNotes}` : ''}`,
           type: 'monthly_exam',
-          dueDate: exam.examDate || undefined,
+          dueDate: exam.dueDate || exam.examDate || undefined,
         })
       : null;
   recordAssistantActivity(state, req, 'Created Monthly Exam', exam.title, `Max ${exam.maxMarks} marks`, exam.courseId);
   savePortalState(state);
+  if (exam.modelAnswerUrl) {
+    indexMonthlyExamModelAnswerInBackground(exam.id);
+  }
   return res.json({ success: true, exam, exams: state.monthlyExams, notification: examNotification });
 });
 
@@ -7161,6 +8555,7 @@ app.put('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Re
     courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
     courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
     examDate: b.examDate !== undefined ? String(b.examDate).trim() : prev.examDate,
+    dueDate: b.dueDate !== undefined ? String(b.dueDate).trim() : (prev.dueDate || ''),
     maxMarks: b.maxMarks !== undefined ? Math.max(1, Number(b.maxMarks) || prev.maxMarks) : prev.maxMarks,
     examNotes: b.examNotes !== undefined ? String(b.examNotes).trim() : prev.examNotes,
     examFileUrl: b.examFileUrl !== undefined ? (sanitizeResourceHref(b.examFileUrl) || '') : prev.examFileUrl,
@@ -7174,8 +8569,10 @@ app.put('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Re
   const examChanged =
     prev.title !== updated.title ||
     prev.examDate !== updated.examDate ||
+    (prev.dueDate || '') !== (updated.dueDate || '') ||
     prev.examFileUrl !== updated.examFileUrl ||
     prev.examNotes !== updated.examNotes;
+  const updatedDueLabel = updated.dueDate ? formatFriendlyDeadline(updated.dueDate) : '';
   const examNotification =
     examChanged && b.sendNotifications !== false
       ? pushPortalNotification(state, {
@@ -7186,15 +8583,18 @@ app.put('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Re
           targetItemId: updated.id,
           actionLabel: 'Open Monthly Exam →',
           title: `Updated Monthly Exam: ${updated.title}`,
-          message: `${updated.courseTitle} · Exam Date: ${updated.examDate} · Max ${updated.maxMarks} marks${
-            updated.examNotes ? ` — ${updated.examNotes}` : ''
-          }`,
+          message: `${updated.courseTitle} · Exam Date: ${updated.examDate}${
+            updatedDueLabel ? ` · Due: ${updatedDueLabel}` : ''
+          } · Max ${updated.maxMarks} marks${updated.examNotes ? ` — ${updated.examNotes}` : ''}`,
           type: 'monthly_exam',
-          dueDate: updated.examDate || undefined,
+          dueDate: updated.dueDate || updated.examDate || undefined,
         })
       : null;
   recordAssistantActivity(state, req, 'Edited Monthly Exam', updated.title, undefined, updated.courseId);
   savePortalState(state);
+  if (updated.modelAnswerUrl && updated.modelAnswerUrl !== prev.modelAnswerUrl) {
+    indexMonthlyExamModelAnswerInBackground(updated.id);
+  }
   return res.json({ success: true, exam: updated, exams: state.monthlyExams, notification: examNotification });
 });
 

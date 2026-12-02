@@ -34,10 +34,12 @@ import {
   QuestionGrading,
   GradingSystem,
   HomeworkAssignmentRecord,
+  MonthlyExamRecord,
   PortalNotification,
 } from '../types';
 import { COURSES } from '../educato/courses';
 import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
+import { StudentAssignedWorkHub } from './StudentAssignedWorkHub';
 import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
 import { getNotificationMeta } from '../utils/notificationMeta';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
@@ -67,6 +69,10 @@ interface StudentHomeworkPortalProps {
   onOpenNotification?: (notif: PortalNotification) => void;
   onNotificationsUpdated?: () => void;
   onSwitchToModelKey?: () => void;
+  onOpenCourseQuiz?: (quizId: string) => void;
+  onOpenCourseClasswork?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 interface StoredSubmission {
@@ -479,10 +485,18 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   onOpenNotification,
   onNotificationsUpdated,
   onSwitchToModelKey,
+  onOpenCourseQuiz,
+  onOpenCourseClasswork,
+  onBack,
+  backLabel = 'Back',
 }) => {
   const isTeacher = userRole === 'teacher';
   const isParent = userRole === 'parent';
+  const isStudentOnly = !isTeacher && !isParent;
   const effectiveViewerUserId = viewerUserId ?? (isTeacher ? 999 : studentId);
+  const [studentViewStep, setStudentViewStep] = useState<'hub' | 'detail'>(() =>
+    isStudentOnly && !focusAssignmentId && !focusSubmissionId ? 'hub' : 'detail'
+  );
 
   // Common notifications
   const [notice, setNotice] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -493,8 +507,10 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const [teacherMode, setTeacherMode] = useState<'inbox' | 'assign' | 'direct'>('inbox');
   const [activeModelKey, setActiveModelKey] = useState<ModelAnswerKeyData>(PEARSON_EDEXCEL_EXAM_1_KEY);
 
-  // Per-Group Assigned Homework state (Teacher Assigns -> Student Dropdown + Email + In-Site Notification)
+  // Per-Group Assigned Homework & Monthly Exams state (Teacher Assigns -> Student Dropdown + Email + In-Site Notification)
   const [groupAssignments, setGroupAssignments] = useState<HomeworkAssignmentRecord[]>([]);
+  const [groupMonthlyExams, setGroupMonthlyExams] = useState<MonthlyExamRecord[]>([]);
+  const [groupQuizzes, setGroupQuizzes] = useState<any[]>([]);
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>('');
   const [assignGroupId, setAssignGroupId] = useState<string>(courseId || COURSES[0]?.id || 'year-9');
   const [assignTitle, setAssignTitle] = useState<string>('');
@@ -594,20 +610,50 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       const url = isTeacher
         ? apiUrl('/api/assignments')
         : apiUrl(`/api/assignments?courseId=${encodeURIComponent(courseId)}`);
-      const res = await fetch(url, {
-        headers: isTeacher ? educatorAuthHeaders() : portalAuthHeaders(),
-      });
+      const examsUrl = isTeacher
+        ? apiUrl('/api/monthly-exams')
+        : apiUrl(`/api/monthly-exams?courseId=${encodeURIComponent(courseId)}`);
+      const quizzesUrl = isTeacher
+        ? apiUrl('/api/quizzes')
+        : apiUrl(`/api/quizzes?courseId=${encodeURIComponent(courseId)}`);
+      const headers = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
+      const [res, exRes, qRes] = await Promise.all([
+        fetch(url, { headers }),
+        fetch(examsUrl, { headers }).catch(() => null),
+        fetch(quizzesUrl, { headers }).catch(() => null),
+      ]);
+      let list: HomeworkAssignmentRecord[] = [];
+      let examsList: MonthlyExamRecord[] = [];
       if (res.ok) {
         const data = await res.json();
-        const list: HomeworkAssignmentRecord[] = Array.isArray(data?.assignments) ? data.assignments : [];
+        list = Array.isArray(data?.assignments) ? data.assignments : [];
         setGroupAssignments((prev) => {
           const prevSig = prev.map((a) => `${a.id}:${a.title}:${a.dueDate}`).join('|');
           const nextSig = list.map((a) => `${a.id}:${a.title}:${a.dueDate}`).join('|');
           return prevSig === nextSig ? prev : list;
         });
-        if (!isTeacher && list.length > 0 && !selectedAssignmentId) {
+      }
+      if (exRes && exRes.ok) {
+        const exData = await exRes.json();
+        examsList = Array.isArray(exData?.exams) ? exData.exams : [];
+        setGroupMonthlyExams((prev) => {
+          const prevSig = prev.map((e) => `${e.id}:${e.title}:${e.dueDate || ''}`).join('|');
+          const nextSig = examsList.map((e) => `${e.id}:${e.title}:${e.dueDate || ''}`).join('|');
+          return prevSig === nextSig ? prev : examsList;
+        });
+      }
+      if (qRes && qRes.ok) {
+        const qData = await qRes.json();
+        const quizzesList = Array.isArray(qData?.quizzes) ? qData.quizzes : [];
+        setGroupQuizzes(quizzesList);
+      }
+      if (!isTeacher && !selectedAssignmentId) {
+        if (list.length > 0) {
           setSelectedAssignmentId(list[0].id);
           setAssignment(list[0].title);
+        } else if (examsList.length > 0) {
+          setSelectedAssignmentId(examsList[0].id);
+          setAssignment(examsList[0].title);
         }
       }
     } catch {
@@ -684,34 +730,44 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const handleSelectHomeworkFromNotification = async (notif: PortalNotification) => {
     const targetId = notif.assignmentId || notif.targetItemId || '';
     const strippedTitle = notif.title
-      .replace(/^(?:New|Updated)\s+Homework:\s*/i, '')
+      .replace(/^(?:New|Updated)\s+(?:Homework|Monthly Exam):\s*/i, '')
       .trim()
       .toLowerCase();
-    const matched =
+    const matchedHw =
       (targetId ? groupAssignments.find((a) => a.id === targetId || a.lessonId === notif.lessonId) : undefined) ||
       groupAssignments.find((a) => a.title.trim().toLowerCase() === strippedTitle) ||
-      groupAssignments.find((a) => notif.dueDate && a.dueDate === notif.dueDate) ||
-      groupAssignments[0];
+      groupAssignments.find((a) => notif.dueDate && a.dueDate === notif.dueDate);
+    const matchedExam = !matchedHw
+      ? (targetId ? groupMonthlyExams.find((ex) => ex.id === targetId) : undefined) ||
+        groupMonthlyExams.find((ex) => ex.title.trim().toLowerCase() === strippedTitle)
+      : undefined;
+    const matched = matchedHw || matchedExam || groupAssignments[0] || groupMonthlyExams[0];
     if (matched) {
       setSelectedAssignmentId(matched.id);
       setAssignment(matched.title);
-      showToast('info', `Selected homework "${matched.title}" for submission.`);
+      if (isStudentOnly) setStudentViewStep('detail');
+      showToast('info', `Selected "${matched.title}" for submission.`);
     }
     await handleMarkPortalNotificationRead(notif.id);
   };
 
   useEffect(() => {
-    if (!focusAssignmentId || isTeacher || groupAssignments.length === 0) return;
-    const matched = groupAssignments.find(
+    if (!focusAssignmentId || isTeacher || (groupAssignments.length === 0 && groupMonthlyExams.length === 0)) return;
+    const matchedHw = groupAssignments.find(
       (a) => a.id === focusAssignmentId || a.lessonId === focusAssignmentId
     );
+    const matchedExam = !matchedHw
+      ? groupMonthlyExams.find((ex) => ex.id === focusAssignmentId)
+      : undefined;
+    const matched = matchedHw || matchedExam;
     if (matched) {
       setSelectedAssignmentId(matched.id);
       setAssignment(matched.title);
-      showToast('info', `Opened assigned homework: "${matched.title}".`);
+      if (isStudentOnly) setStudentViewStep('detail');
+      showToast('info', `Opened "${matched.title}" for submission.`);
     }
     onClearFocusAssignment?.();
-  }, [focusAssignmentId, groupAssignments, isTeacher, onClearFocusAssignment]);
+  }, [focusAssignmentId, groupAssignments, groupMonthlyExams, isTeacher, isStudentOnly, onClearFocusAssignment]);
 
   const handleCreateGroupAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1105,6 +1161,9 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     setIsSubmittingHomework(true);
     try {
       const selectedHw = groupAssignments.find((a) => a.id === selectedAssignmentId) || null;
+      const selectedExam = !selectedHw
+        ? groupMonthlyExams.find((ex) => ex.id === selectedAssignmentId) || null
+        : null;
       const baseHeaders = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
       const res = await fetch(apiUrl('/api/submissions'), {
         method: 'POST',
@@ -1118,10 +1177,12 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           studentName: studentName.trim() || defaultStudentName || 'Student',
           courseId,
           courseTitle: courseTitle || 'IGCSE Mathematics',
-          assignmentId: selectedHw?.id || null,
-          dueDate: selectedHw?.dueDate || null,
+          assignmentId: selectedHw?.id || selectedExam?.id || null,
+          monthlyExamId: selectedExam?.id || null,
+          assignmentKind: selectedExam ? 'monthly_exam' : 'homework',
+          dueDate: selectedHw?.dueDate || selectedExam?.dueDate || selectedExam?.examDate || null,
           gradingSystem: selectedHw?.gradingSystem || 'edexcel',
-          assignment: assignment.trim() || selectedHw?.title || 'Homework Submission',
+          assignment: assignment.trim() || selectedHw?.title || selectedExam?.title || 'Homework Submission',
           submissionText: customTextWorking.trim(),
           fileName: selectedFile?.name || (customTextWorking.trim() ? 'Typed_Working.txt' : null),
           fileBase64: pageImages.length > 0 ? null : fileBase64,
@@ -1774,6 +1835,15 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center gap-3.5">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold transition shrink-0"
+              >
+                &larr; {backLabel}
+              </button>
+            )}
             <div className="w-14 h-14 rounded-2xl bg-white/10 text-white border border-white/25 flex items-center justify-center shadow-lg backdrop-blur-sm">
               <span className="font-serif text-2xl font-bold">∫x</span>
             </div>
@@ -1789,7 +1859,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white mt-1 math-serif tracking-tight">
                 {isTeacher
                   ? 'Educator Homework Review & Marking Studio'
-                  : `${courseTitle ? `${courseTitle} — ` : ''}Homework & Teacher Reports`}
+                  : `${courseTitle ? `${courseTitle} — ` : ''}Homework`}
               </h1>
               <p className="text-xs text-sky-100 mt-1 max-w-2xl">
                 {isTeacher
@@ -2008,6 +2078,95 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
             );
           })()}
 
+        {isStudentOnly && studentViewStep === 'hub' ? (
+          <div className="space-y-4">
+            <StudentAssignedWorkHub
+              courseId={courseId}
+              courseTitle={courseTitle}
+              assignments={groupAssignments}
+              quizzes={groupQuizzes}
+              monthlyExams={groupMonthlyExams}
+              submissions={submissions}
+              onOpenClasswork={onOpenCourseClasswork}
+              onSelectHomework={(itemId, submissionId) => {
+                setSelectedAssignmentId(itemId);
+                const picked = groupAssignments.find((a) => a.id === itemId);
+                const pickedEx = groupMonthlyExams.find((ex) => ex.id === itemId);
+                if (picked) setAssignment(picked.title);
+                else if (pickedEx) setAssignment(pickedEx.title);
+                if (submissionId) {
+                  setSelectedSubmissionId(submissionId);
+                }
+                setStudentViewStep('detail');
+              }}
+              onSelectQuiz={(quizId) => {
+                if (onOpenCourseQuiz) {
+                  onOpenCourseQuiz(quizId);
+                }
+              }}
+              onViewSubmission={(submissionId) => {
+                setSelectedSubmissionId(submissionId);
+                setStudentViewStep('detail');
+              }}
+              onRefresh={async () => {
+                await Promise.all([loadAssignments(), loadSubmissions()]);
+              }}
+            />
+
+            <div className="bg-white rounded-2xl border border-[#d3dfec] p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div>
+                <p className="text-xs font-bold text-[#163252]">
+                  {submissions.length > 0
+                    ? `You have ${submissions.length} submitted work item(s) & reports.`
+                    : 'Need to submit an unassigned or custom sheet?'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Choose any card above, or open the general submission workspace &amp; reports history.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {submissions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStudentViewStep('detail')}
+                    className="px-3.5 py-2 rounded-xl border border-[#c5d6e8] bg-[#eef4fa] hover:bg-[#dfe9f5] text-[#163252] text-xs font-bold transition"
+                  >
+                    View My Submissions &amp; Reports ({submissions.length}) &rarr;
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAssignmentId('__custom__');
+                    setAssignment(
+                      courseTitle ? `${courseTitle} — Homework Assignment` : 'IGCSE Mathematics Homework'
+                    );
+                    setStudentViewStep('detail');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold transition"
+                >
+                  + Submit Custom Sheet
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {isStudentOnly && (
+              <div className="bg-white border border-[#d3dfec] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setStudentViewStep('hub')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#eef4fa] hover:bg-[#dfe9f5] border border-[#c5d6e8] text-[#163252] text-xs font-bold transition"
+                >
+                  &larr; Back to My Assigned Work &amp; Exams
+                </button>
+                <span className="text-xs font-semibold text-slate-600 truncate">
+                  Active: <strong className="text-[#163252]">{assignment}</strong>
+                </span>
+              </div>
+            )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Submit Homework (Students only; Parents see Approved Reports full width) */}
           {!isParent && (
@@ -2045,7 +2204,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                 </div>
                 <div>
                   <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                    Assigned Homework ({courseTitle || 'Your Group'})
+                    Assigned Homework or Monthly Exam ({courseTitle || 'Your Group'})
                   </label>
                   <select
                     value={selectedAssignmentId}
@@ -2053,23 +2212,39 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                       const val = e.target.value;
                       setSelectedAssignmentId(val);
                       const picked = groupAssignments.find((a) => a.id === val);
+                      const pickedExam = groupMonthlyExams.find((ex) => ex.id === val);
                       if (picked) {
                         setAssignment(picked.title);
+                      } else if (pickedExam) {
+                        setAssignment(pickedExam.title);
                       } else if (val === '__custom__') {
                         setAssignment(courseTitle ? `${courseTitle} — Homework Assignment` : 'IGCSE Mathematics Homework');
                       }
                     }}
                     className="w-full px-3 py-2 rounded-lg border border-[#c5d6e8] bg-white text-xs font-semibold outline-none focus:border-[#163252]"
                   >
-                    {groupAssignments.length === 0 ? (
+                    {groupAssignments.length === 0 && groupMonthlyExams.length === 0 ? (
                       <option value="">General Homework Submission</option>
                     ) : (
                       <>
-                        {groupAssignments.map((hw) => (
-                          <option key={hw.id} value={hw.id}>
-                            {hw.title}{hw.dueDate ? ` (Due ${new Date(hw.dueDate).toLocaleDateString('en-GB')})` : ''}
-                          </option>
-                        ))}
+                        {groupAssignments.length > 0 && (
+                          <optgroup label="Assigned Homework">
+                            {groupAssignments.map((hw) => (
+                              <option key={hw.id} value={hw.id}>
+                                {hw.title}{hw.dueDate ? ` (Due ${new Date(hw.dueDate).toLocaleDateString('en-GB')})` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {groupMonthlyExams.length > 0 && (
+                          <optgroup label="Monthly Exams (OCR Auto-Check)">
+                            {groupMonthlyExams.map((ex) => (
+                              <option key={ex.id} value={ex.id}>
+                                [Monthly Exam] {ex.title}{ex.dueDate ? ` (Due ${new Date(ex.dueDate).toLocaleDateString('en-GB')})` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                         <option value="__custom__">Other / Custom Homework Title...</option>
                       </>
                     )}
@@ -2079,6 +2254,43 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
               {(() => {
                 const activeHw = groupAssignments.find((a) => a.id === selectedAssignmentId);
+                const activeExam = !activeHw ? groupMonthlyExams.find((ex) => ex.id === selectedAssignmentId) : undefined;
+                if (activeExam) {
+                  return (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-[#163252]">Monthly Exam: {activeExam.title} ({activeExam.maxMarks} marks)</span>
+                        {(activeExam.dueDate || activeExam.examDate) && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                            {activeExam.dueDate
+                              ? `Due: ${new Date(activeExam.dueDate).toLocaleString('en-GB')}`
+                              : `Exam Date: ${activeExam.examDate}`}
+                          </span>
+                        )}
+                      </div>
+                      {activeExam.examNotes && (
+                        <p className="text-[11px] text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          <strong>Instructions:</strong> {activeExam.examNotes}
+                        </p>
+                      )}
+                      {activeExam.examFileUrl && sanitizeSafeHref(activeExam.examFileUrl) && (
+                        <div className="pt-1 flex flex-wrap items-center gap-2">
+                          <a
+                            href={
+                              activeExam.examFileUrl.startsWith('/api/')
+                                ? `${apiUrl(activeExam.examFileUrl)}?download=1`
+                                : sanitizeSafeHref(activeExam.examFileUrl) || '#'
+                            }
+                            download={activeExam.examFileName || `${activeExam.title}.pdf`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-bold shadow-2xs transition"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Download Exam Paper ({activeExam.examFileName || 'PDF'})
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
                 if (activeHw) {
                   return (
                     <div className="rounded-xl border border-[#c5d6e8] bg-[#f4f8fc] p-3 text-xs space-y-1">
@@ -2500,6 +2712,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
               renderReportCard(selectedSubmissionDetail.publishedReport, selectedSubmissionDetail.teacherNote)}
           </div>
         </div>
+          </div>
+        )}
         </div>
       )}
 

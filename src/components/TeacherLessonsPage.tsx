@@ -1,18 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Award,
   Bell,
   CalendarClock,
   CheckCircle2,
   ExternalLink,
   FileCheck2,
   FileText,
+  GraduationCap,
   Link as LinkIcon,
   Lock,
   PencilLine,
   PlusCircle,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
   Trash2,
   Video,
@@ -37,7 +40,9 @@ interface LessonFormState {
   name: string;
   courseId: string;
   deadline: string;
+  quizLessonName: string;
   quizTitle: string;
+  quizDueDate: string;
   quizMaxMarks: number;
   quizPrompt: string;
   quizFileUrl: string;
@@ -45,7 +50,9 @@ interface LessonFormState {
   quizModelAnswer: string;
   quizModelAnswerUrl: string;
   quizModelAnswerFileName: string;
+  homeworkLessonName: string;
   homeworkTitle: string;
+  homeworkDueDate: string;
   homeworkMaxMarks: number;
   homeworkNotes: string;
   homeworkFileUrl: string;
@@ -53,20 +60,38 @@ interface LessonFormState {
   homeworkModelAnswer: string;
   homeworkModelAnswerUrl: string;
   homeworkModelAnswerFileName: string;
+  videoLessonName: string;
+  videoTitle: string;
+  videoDueDate: string;
   youtubeUrl: string;
+  extraSheetsLessonName: string;
   extraSheetsTitle: string;
+  extraSheetsDueDate: string;
   extraSheetsUrl: string;
   extraSheetsFileName: string;
   extraSheetsModelAnswer: string;
   extraSheetsModelAnswerUrl: string;
   extraSheetsModelAnswerFileName: string;
+  examLessonName: string;
+  examTitle: string;
+  examDate: string;
+  examDueDate: string;
+  examMaxMarks: number;
+  examNotes: string;
+  examFileUrl: string;
+  examFileName: string;
+  examModelAnswerUrl: string;
+  examModelAnswerFileName: string;
+  examModelAnswerText: string;
 }
 
 const DEFAULT_FORM: LessonFormState = {
   name: '',
-  courseId: COURSES[0]?.id || 'year-6-checkpoint',
+  courseId: '',
   deadline: '',
+  quizLessonName: '',
   quizTitle: '',
+  quizDueDate: '',
   quizMaxMarks: 10,
   quizPrompt: '',
   quizFileUrl: '',
@@ -74,7 +99,9 @@ const DEFAULT_FORM: LessonFormState = {
   quizModelAnswer: '',
   quizModelAnswerUrl: '',
   quizModelAnswerFileName: '',
+  homeworkLessonName: '',
   homeworkTitle: '',
+  homeworkDueDate: '',
   homeworkMaxMarks: 20,
   homeworkNotes: '',
   homeworkFileUrl: '',
@@ -82,13 +109,29 @@ const DEFAULT_FORM: LessonFormState = {
   homeworkModelAnswer: '',
   homeworkModelAnswerUrl: '',
   homeworkModelAnswerFileName: '',
+  videoLessonName: '',
+  videoTitle: '',
+  videoDueDate: '',
   youtubeUrl: '',
+  extraSheetsLessonName: '',
   extraSheetsTitle: '',
+  extraSheetsDueDate: '',
   extraSheetsUrl: '',
   extraSheetsFileName: '',
   extraSheetsModelAnswer: '',
   extraSheetsModelAnswerUrl: '',
   extraSheetsModelAnswerFileName: '',
+  examLessonName: '',
+  examTitle: '',
+  examDate: new Date().toISOString().slice(0, 10),
+  examDueDate: '',
+  examMaxMarks: 50,
+  examNotes: '',
+  examFileUrl: '',
+  examFileName: '',
+  examModelAnswerUrl: '',
+  examModelAnswerFileName: '',
+  examModelAnswerText: '',
 };
 
 function normalizeDeadlineForInput(raw?: string): string {
@@ -126,6 +169,8 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterGroupId, setFilterGroupId] = useState<string>('all');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [directBusy, setDirectBusy] = useState<'quiz' | 'homework' | 'video' | 'extra' | 'exam' | null>(null);
+  const [directSent, setDirectSent] = useState<Partial<Record<'quiz' | 'homework' | 'video' | 'extra' | 'exam', string>>>({});
 
   const showNotice = useCallback((type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
@@ -164,10 +209,13 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
   const populateFormFromLesson = (lesson: TeacherLessonRecord) => {
     setEditingLessonId(lesson.id);
     setForm({
+      ...DEFAULT_FORM,
       name: lesson.name || '',
       courseId: lesson.courseId || COURSES[0]?.id || 'year-6-checkpoint',
       deadline: normalizeDeadlineForInput(lesson.deadline),
+      quizLessonName: lesson.name || '',
       quizTitle: lesson.quizTitle || '',
+      quizDueDate: normalizeDeadlineForInput(lesson.quizDueDate || lesson.deadline),
       quizMaxMarks: Number(lesson.quizMaxMarks) || 0,
       quizPrompt: lesson.quizPrompt || '',
       quizFileUrl: lesson.quizFileUrl || '',
@@ -175,7 +223,9 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       quizModelAnswer: lesson.quizModelAnswer || '',
       quizModelAnswerUrl: lesson.quizModelAnswerUrl || '',
       quizModelAnswerFileName: lesson.quizModelAnswerFileName || '',
+      homeworkLessonName: lesson.name || '',
       homeworkTitle: lesson.homeworkTitle || '',
+      homeworkDueDate: normalizeDeadlineForInput(lesson.homeworkDueDate || lesson.deadline),
       homeworkMaxMarks: Number(lesson.homeworkMaxMarks) || 0,
       homeworkNotes: lesson.homeworkNotes || '',
       homeworkFileUrl: lesson.homeworkFileUrl || '',
@@ -183,8 +233,13 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       homeworkModelAnswer: lesson.homeworkModelAnswer || '',
       homeworkModelAnswerUrl: lesson.homeworkModelAnswerUrl || '',
       homeworkModelAnswerFileName: lesson.homeworkModelAnswerFileName || '',
+      videoLessonName: lesson.name || '',
+      videoTitle: lesson.videoTitle || '',
+      videoDueDate: normalizeDeadlineForInput(lesson.videoDueDate || lesson.deadline),
       youtubeUrl: lesson.youtubeUrl || '',
+      extraSheetsLessonName: lesson.name || '',
       extraSheetsTitle: lesson.extraSheetsTitle || '',
+      extraSheetsDueDate: normalizeDeadlineForInput(lesson.extraSheetsDueDate || lesson.deadline),
       extraSheetsUrl: lesson.extraSheetsUrl || '',
       extraSheetsFileName: lesson.extraSheetsFileName || '',
       extraSheetsModelAnswer: lesson.extraSheetsModelAnswer || '',
@@ -196,12 +251,23 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) {
-      showNotice('err', 'Please enter a lesson name.');
+    if (!form.courseId) {
+      showNotice('err', 'Please choose a class first.');
       return;
     }
-    if (!form.courseId) {
-      showNotice('err', 'Please assign this lesson to a group.');
+    const derivedLessonName =
+      form.homeworkLessonName.trim() ||
+      form.quizLessonName.trim() ||
+      form.videoLessonName.trim() ||
+      form.extraSheetsLessonName.trim() ||
+      form.name.trim() ||
+      form.homeworkTitle.trim() ||
+      form.quizTitle.trim() ||
+      form.videoTitle.trim() ||
+      form.extraSheetsTitle.trim();
+
+    if (!derivedLessonName) {
+      showNotice('err', 'Please enter a Lesson Name or Title inside at least one category card.');
       return;
     }
 
@@ -217,7 +283,7 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
         headers: educatorAuthHeaders(),
         body: JSON.stringify({
           ...form,
-          name: form.name.trim(),
+          name: derivedLessonName,
           courseTitle: selectedCourse?.name || form.courseId,
           quizMaxMarks: Math.max(0, Number(form.quizMaxMarks) || 0),
           homeworkMaxMarks: Math.max(0, Number(form.homeworkMaxMarks) || 0),
@@ -242,8 +308,8 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       showNotice(
         'ok',
         isEditing
-          ? `Lesson "${form.name.trim()}" updated successfully.${notifSuffix}`
-          : `Lesson "${form.name.trim()}" created for ${selectedCourse?.name || form.courseId}.${notifSuffix}`
+          ? `Lesson "${derivedLessonName}" updated successfully.${notifSuffix}`
+          : `Lesson "${derivedLessonName}" saved for ${selectedCourse?.name || form.courseId}.${notifSuffix}`
       );
       await loadLessons();
       if (isEditing) {
@@ -256,6 +322,220 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       showNotice('err', err?.message || 'Failed to save lesson.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDirectSendCategory = async (category: 'quiz' | 'homework' | 'video' | 'extra' | 'exam') => {
+    if (!form.courseId) {
+      showNotice('err', 'Please choose a class first.');
+      return;
+    }
+    const selectedCourse = COURSES.find((c) => c.id === form.courseId);
+    const groupLabel = selectedCourse?.name || form.courseId;
+
+    setDirectBusy(category);
+    try {
+      if (category === 'quiz') {
+        const lName = form.quizLessonName.trim();
+        const qTitle = form.quizTitle.trim();
+        if (!qTitle && !lName && !form.quizFileUrl.trim() && !form.quizPrompt.trim()) {
+          showNotice('err', 'Enter a Lesson Name, Quiz Title, or upload a Quiz PDF first.');
+          return;
+        }
+        const resolvedTitle =
+          lName && qTitle && lName.toLowerCase() !== qTitle.toLowerCase()
+            ? `${lName} — ${qTitle}`
+            : qTitle || lName || 'Quick Check Quiz';
+        const effectiveDue = form.quizDueDate || form.deadline;
+        const marks = Math.max(1, Number(form.quizMaxMarks) || 10);
+        const promptText =
+          form.quizPrompt.trim() ||
+          (form.quizFileName
+            ? `Complete the attached quiz sheet (${form.quizFileName}) and submit your working below.`
+            : `Complete "${resolvedTitle}" and submit your full working below.`);
+        const res = await fetch(apiUrl('/api/quizzes'), {
+          method: 'POST',
+          headers: educatorAuthHeaders(),
+          body: JSON.stringify({
+            courseId: form.courseId,
+            title: resolvedTitle,
+            kind: 'quiz',
+            gradingSystem: 'edexcel',
+            dueDate: effectiveDue,
+            status: 'published',
+            maxMarks: marks,
+            instructions:
+              form.quizPrompt.trim() ||
+              `${lName ? `Lesson: ${lName}. ` : ''}Answer carefully. Mr. Haitham reviews all responses before returning marks.`,
+            quizFileUrl: form.quizFileUrl.trim(),
+            quizFileName: form.quizFileName.trim(),
+            quizModelAnswerUrl: form.quizModelAnswerUrl.trim(),
+            quizModelAnswerFileName: form.quizModelAnswerFileName.trim(),
+            quizModelAnswer: form.quizModelAnswer.trim(),
+            questions: [
+              {
+                id: `q_${Date.now()}`,
+                type: 'short',
+                prompt: promptText,
+                correctAnswer: form.quizModelAnswer.trim() || undefined,
+                marks,
+              },
+            ],
+          }),
+        });
+        const parsed = await safeParseJson<any>(res);
+        if (!parsed.ok) throw new Error(parsed.error || parsed.data?.error || 'Could not send quiz.');
+        setDirectSent((s) => ({ ...s, quiz: `Sent "${resolvedTitle}" to ${groupLabel} ✓` }));
+        showNotice('ok', `Quiz "${resolvedTitle}" sent directly to ${groupLabel} students!`);
+        return;
+      }
+
+      if (category === 'homework') {
+        const lName = form.homeworkLessonName.trim();
+        const hTitle = form.homeworkTitle.trim();
+        if (!hTitle && !lName && !form.homeworkFileUrl.trim() && !form.homeworkNotes.trim()) {
+          showNotice('err', 'Enter a Lesson Name, Homework Title, or upload a Homework PDF first.');
+          return;
+        }
+        const resolvedTitle =
+          lName && hTitle && lName.toLowerCase() !== hTitle.toLowerCase()
+            ? `${lName} — ${hTitle}`
+            : hTitle || lName || 'Homework Assignment';
+        const effectiveDue = form.homeworkDueDate || form.deadline;
+        const marks = Math.max(0, Number(form.homeworkMaxMarks) || 20);
+        const res = await fetch(apiUrl('/api/assignments'), {
+          method: 'POST',
+          headers: educatorAuthHeaders(),
+          body: JSON.stringify({
+            courseId: form.courseId,
+            courseTitle: groupLabel,
+            title: resolvedTitle,
+            instructions: `${lName ? `Lesson: ${lName}. ` : ''}${form.homeworkNotes.trim()}`.trim(),
+            dueDate: effectiveDue,
+            maxMarks: marks,
+            gradingSystem: 'edexcel',
+            status: 'published',
+            sendNotification: true,
+            worksheetUrl: form.homeworkFileUrl.trim(),
+            worksheetFileName: form.homeworkFileName.trim() || `${resolvedTitle}.pdf`,
+            modelAnswerKeyText: form.homeworkModelAnswer.trim(),
+            modelAnswerKeyUrl: form.homeworkModelAnswerUrl.trim(),
+            modelAnswerKeyTitle: form.homeworkModelAnswerFileName.trim() || resolvedTitle,
+          }),
+        });
+        const parsed = await safeParseJson<any>(res);
+        if (!parsed.ok) throw new Error(parsed.error || parsed.data?.error || 'Could not send homework.');
+        setDirectSent((s) => ({ ...s, homework: `Sent "${resolvedTitle}" to ${groupLabel} ✓` }));
+        showNotice('ok', `Homework "${resolvedTitle}" sent directly to ${groupLabel} students!`);
+        return;
+      }
+
+      if (category === 'video') {
+        const rawUrl = form.youtubeUrl.trim();
+        if (!rawUrl) {
+          showNotice('err', 'Paste a YouTube / Video URL first.');
+          return;
+        }
+        const lName = form.videoLessonName.trim();
+        const vTitle = form.videoTitle.trim();
+        const resolvedTitle =
+          lName && vTitle && lName.toLowerCase() !== vTitle.toLowerCase()
+            ? `${lName} — ${vTitle}`
+            : vTitle || lName || 'Recorded Lesson Video';
+        const effectiveDue = form.videoDueDate || form.deadline;
+        const res = await fetch(apiUrl(`/api/courses/${form.courseId}/videos`), {
+          method: 'POST',
+          headers: educatorAuthHeaders(),
+          body: JSON.stringify({
+            title: resolvedTitle,
+            youtubeUrl: rawUrl,
+            dueDate: effectiveDue,
+            hiddenForStudents: false,
+            sendNotification: true,
+          }),
+        });
+        const parsed = await safeParseJson<any>(res);
+        if (!parsed.ok) throw new Error(parsed.error || parsed.data?.error || 'Could not send video.');
+        setDirectSent((s) => ({ ...s, video: `Sent "${resolvedTitle}" to ${groupLabel} ✓` }));
+        showNotice('ok', `Video "${resolvedTitle}" sent directly to ${groupLabel} students!`);
+        return;
+      }
+
+      if (category === 'extra') {
+        const rawUrl = form.extraSheetsUrl.trim();
+        if (!rawUrl) {
+          showNotice('err', 'Upload an Extra Sheet PDF or paste a link first.');
+          return;
+        }
+        const lName = form.extraSheetsLessonName.trim();
+        const sTitle = form.extraSheetsTitle.trim() || form.extraSheetsFileName.trim();
+        const resolvedTitle =
+          lName && sTitle && lName.toLowerCase() !== sTitle.toLowerCase()
+            ? `${lName} — ${sTitle}`
+            : sTitle || lName || 'Extra Practice Sheet';
+        const effectiveDue = form.extraSheetsDueDate || form.deadline;
+        const res = await fetch(apiUrl(`/api/courses/${form.courseId}/materials`), {
+          method: 'POST',
+          headers: educatorAuthHeaders(),
+          body: JSON.stringify({
+            title: resolvedTitle,
+            category: 'explain',
+            url: rawUrl,
+            fileName: form.extraSheetsFileName.trim(),
+            dueDate: effectiveDue,
+            modelAnswerUrl: form.extraSheetsModelAnswerUrl.trim(),
+            modelAnswer: form.extraSheetsModelAnswer.trim(),
+            hiddenForStudents: false,
+            sendNotification: true,
+          }),
+        });
+        const parsed = await safeParseJson<any>(res);
+        if (!parsed.ok) throw new Error(parsed.error || parsed.data?.error || 'Could not send extra sheet.');
+        setDirectSent((s) => ({ ...s, extra: `Sent "${resolvedTitle}" to ${groupLabel} ✓` }));
+        showNotice('ok', `Extra sheet "${resolvedTitle}" sent directly to ${groupLabel} students!`);
+        return;
+      }
+
+      if (category === 'exam') {
+        const lName = form.examLessonName.trim();
+        const eTitle = form.examTitle.trim();
+        if (!eTitle && !lName && !form.examFileUrl.trim()) {
+          showNotice('err', 'Enter a Monthly Exam Title or upload an Exam PDF first.');
+          return;
+        }
+        const resolvedTitle =
+          lName && eTitle && lName.toLowerCase() !== eTitle.toLowerCase()
+            ? `${lName} — ${eTitle}`
+            : eTitle || lName || 'Monthly Exam';
+        const marks = Math.max(1, Number(form.examMaxMarks) || 50);
+        const res = await fetch(apiUrl('/api/monthly-exams'), {
+          method: 'POST',
+          headers: educatorAuthHeaders(),
+          body: JSON.stringify({
+            title: resolvedTitle,
+            courseId: form.courseId,
+            courseTitle: groupLabel,
+            examDate: form.examDate || new Date().toISOString().slice(0, 10),
+            dueDate: form.examDueDate,
+            maxMarks: marks,
+            examNotes: `${lName ? `Scope / Lesson: ${lName}. ` : ''}${form.examNotes.trim()}`.trim(),
+            examFileUrl: form.examFileUrl.trim(),
+            examFileName: form.examFileName.trim(),
+            modelAnswerUrl: form.examModelAnswerUrl.trim(),
+            modelAnswerFileName: form.examModelAnswerFileName.trim(),
+            modelAnswerText: form.examModelAnswerText.trim(),
+            sendNotifications: true,
+          }),
+        });
+        const parsed = await safeParseJson<any>(res);
+        if (!parsed.ok) throw new Error(parsed.error || parsed.data?.error || 'Could not send monthly exam.');
+        setDirectSent((s) => ({ ...s, exam: `Sent "${resolvedTitle}" to ${groupLabel} ✓` }));
+        showNotice('ok', `Monthly Exam "${resolvedTitle}" (${marks} marks) sent directly to ${groupLabel} students!`);
+      }
+    } catch (err: any) {
+      showNotice('err', err?.message || 'Failed to send directly to students.');
+    } finally {
+      setDirectBusy(null);
     }
   };
 
@@ -406,61 +686,91 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
           </div>
 
           <div className="p-6 space-y-6">
-            {/* 1-3: Core Lesson Info */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700 block">
-                  1. Lesson Name <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="e.g., Lesson 4: Quadratic Graphs & Completing the Square"
-                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-xs text-gray-900 focus:outline-none focus:border-[#1B365D] focus:ring-2 focus:ring-[#1B365D]/10"
-                />
-              </div>
+            {/* Step 1 Top Selector: Choose Class ONLY (no top-bar Lesson Name or Deadline) */}
+            <div className="rounded-2xl border border-[#dce6f2] bg-[#f7f9fc] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex-1 space-y-1.5">
+                  <label htmlFor="lesson-builder-class" className="text-xs font-bold uppercase tracking-wider text-[#163252] flex items-center gap-1.5">
+                    <GraduationCap className="w-4 h-4 text-[#1B365D]" />
+                    <span>1. Choose Assigned Class <span className="text-red-500">*</span></span>
+                  </label>
+                  <select
+                    id="lesson-builder-class"
+                    required
+                    value={form.courseId}
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, courseId: e.target.value }));
+                      setDirectSent({});
+                    }}
+                    className="w-full sm:max-w-md px-3.5 py-2.5 rounded-xl border border-[#c5d6e8] text-xs font-semibold text-gray-900 bg-white focus:outline-none focus:border-[#1B365D] focus:ring-2 focus:ring-[#1B365D]/15"
+                  >
+                    <option value="">-- Choose a class from your assigned classes --</option>
+                    {COURSES.map((course) => (
+                      <option key={course.id} value={course.id}>
+                        {course.name} ({course.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700 block">
-                  2. Assign to Specific Group <span className="text-red-500">*</span>
-                </label>
-                <select
-                  required
-                  value={form.courseId}
-                  onChange={(e) => setForm((f) => ({ ...f, courseId: e.target.value }))}
-                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-xs text-gray-900 bg-white focus:outline-none focus:border-[#1B365D] focus:ring-2 focus:ring-[#1B365D]/10"
-                >
-                  {COURSES.map((course) => (
-                    <option key={course.id} value={course.id}>
-                      {course.name} ({course.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
-                  <CalendarClock className="w-3.5 h-3.5 text-[#1B365D]" />
-                  <span>3. Deadline (Date & Time)</span>
-                </label>
-                <input
-                  type="datetime-local"
-                  value={form.deadline}
-                  onChange={(e) => setForm((f) => ({ ...f, deadline: e.target.value }))}
-                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-xs text-gray-900 bg-white focus:outline-none focus:border-[#1B365D] focus:ring-2 focus:ring-[#1B365D]/10"
-                />
+                {form.courseId && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-4">
+                    {[
+                      { id: 'cat-quiz', label: 'Quiz' },
+                      { id: 'cat-homework', label: 'Homework' },
+                      { id: 'cat-video', label: 'Video' },
+                      { id: 'cat-extra', label: 'Extra Sheets' },
+                      { id: 'cat-exam', label: 'Monthly Exam' },
+                    ].map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() =>
+                          document.getElementById(cat.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                        }
+                        className="px-2.5 py-1 rounded-full bg-white border border-[#dce6f2] hover:border-[#163252] text-[11px] font-bold text-[#163252] transition"
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* 4 & 5: Quiz + Homework side by side */}
+            {!form.courseId ? (
+              <div className="rounded-2xl border-2 border-dashed border-[#c5d6e8] bg-[#f9fbfe] p-8 text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-[#163252] text-white flex items-center justify-center mx-auto shadow-xs">
+                  <GraduationCap className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-[#13294B]">Select a Class Above to Open the Unified Workspace</h3>
+                  <p className="text-xs text-slate-500 max-w-lg mx-auto">
+                    Choose your group from the dropdown above (or click a class below) to assign Quizzes, Homework, Lesson Videos, Extra Sheets, and Monthly Exams all in one place.
+                  </p>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  {COURSES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setForm((f) => ({ ...f, courseId: c.id }))}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-[#dce6f2] hover:border-[#163252] hover:bg-[#eef4fa] text-xs font-semibold text-[#13294B] transition"
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <>
+            {/* Quiz + Homework side by side */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* 4. Quiz */}
-              <div className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3.5">
+              {/* QUIZ */}
+              <div id="cat-quiz" className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#e5edf7]">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#163252]">
-                    4. Quiz
+                    Quiz
                   </h3>
                   <div className="flex items-center gap-2">
                     <label className="text-[11px] font-semibold text-gray-600">Mark:</label>
@@ -480,17 +790,43 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 block">
-                    Quiz Title / Topic
-                  </label>
-                  <input
-                    type="text"
-                    value={form.quizTitle}
-                    onChange={(e) => setForm((f) => ({ ...f, quizTitle: e.target.value }))}
-                    placeholder="e.g., Quick Check Quiz — Quadratics"
-                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Lesson Name
+                    </label>
+                    <input
+                      type="text"
+                      value={form.quizLessonName}
+                      onChange={(e) => setForm((f) => ({ ...f, quizLessonName: e.target.value }))}
+                      placeholder="e.g., Lesson 4: Quadratics"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Quiz Title
+                    </label>
+                    <input
+                      type="text"
+                      value={form.quizTitle}
+                      onChange={(e) => setForm((f) => ({ ...f, quizTitle: e.target.value }))}
+                      placeholder="e.g., Quick Check Quiz — Quadratics"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                      <CalendarClock className="w-3.5 h-3.5 text-[#1B365D]" />
+                      <span>Quiz Due Date</span>
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={form.quizDueDate}
+                      onChange={(e) => setForm((f) => ({ ...f, quizDueDate: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
                 </div>
 
                 <FileOrLinkField
@@ -545,13 +881,28 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/40 text-xs focus:outline-none focus:border-amber-400"
                   />
                 </div>
+
+                <div className="pt-2 border-t border-[#e5edf7] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    {directSent.quiz || ''}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={directBusy === 'quiz'}
+                    onClick={() => void handleDirectSendCategory('quiz')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{directBusy === 'quiz' ? 'Sending Quiz...' : 'Submit Quiz to Students →'}</span>
+                  </button>
+                </div>
               </div>
 
-              {/* 5. Homework */}
-              <div className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3.5">
+              {/* HOMEWORK */}
+              <div id="cat-homework" className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#e5edf7]">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#163252]">
-                    5. Homework
+                    Homework
                   </h3>
                   <div className="flex items-center gap-2">
                     <label className="text-[11px] font-semibold text-gray-600">Mark:</label>
@@ -571,17 +922,43 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 block">
-                    Homework Title
-                  </label>
-                  <input
-                    type="text"
-                    value={form.homeworkTitle}
-                    onChange={(e) => setForm((f) => ({ ...f, homeworkTitle: e.target.value }))}
-                    placeholder="e.g., Sheet 4 — Exercises Q1 to Q12"
-                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Lesson Name
+                    </label>
+                    <input
+                      type="text"
+                      value={form.homeworkLessonName}
+                      onChange={(e) => setForm((f) => ({ ...f, homeworkLessonName: e.target.value }))}
+                      placeholder="e.g., Lesson 4: Quadratics"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Homework Title
+                    </label>
+                    <input
+                      type="text"
+                      value={form.homeworkTitle}
+                      onChange={(e) => setForm((f) => ({ ...f, homeworkTitle: e.target.value }))}
+                      placeholder="e.g., Sheet 4 — Exercises Q1 to Q12"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                      <CalendarClock className="w-3.5 h-3.5 text-[#1B365D]" />
+                      <span>Homework Due Date</span>
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={form.homeworkDueDate}
+                      onChange={(e) => setForm((f) => ({ ...f, homeworkDueDate: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
                 </div>
 
                 <FileOrLinkField
@@ -642,58 +1019,154 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/40 text-xs focus:outline-none focus:border-amber-400"
                   />
                 </div>
+
+                <div className="pt-2 border-t border-[#e5edf7] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    {directSent.homework || ''}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={directBusy === 'homework'}
+                    onClick={() => void handleDirectSendCategory('homework')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{directBusy === 'homework' ? 'Sending Homework...' : 'Submit Homework to Students →'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* 6 & 7: YouTube Video Link + Extra Sheets */}
+            {/* YouTube Video Link + Extra Sheets */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* 6. Video Link */}
-              <div className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#163252] flex items-center gap-1.5 pb-2 border-b border-[#e5edf7]">
-                  <Video className="w-3.5 h-3.5 text-red-600" />
-                  <span>6. Lesson Video Link (YouTube)</span>
-                </h3>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 block">
-                    YouTube / Video URL
-                  </label>
-                  <input
-                    type="url"
-                    value={form.youtubeUrl}
-                    onChange={(e) => setForm((f) => ({ ...f, youtubeUrl: e.target.value }))}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
-                  />
+              {/* VIDEO LINK */}
+              <div id="cat-video" className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#163252] flex items-center gap-1.5 pb-2 border-b border-[#e5edf7]">
+                    <Video className="w-3.5 h-3.5 text-red-600" />
+                    <span>Lesson Video Link (YouTube)</span>
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-gray-700 block">
+                        Lesson Name
+                      </label>
+                      <input
+                        type="text"
+                        value={form.videoLessonName}
+                        onChange={(e) => setForm((f) => ({ ...f, videoLessonName: e.target.value }))}
+                        placeholder="e.g., Lesson 4"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-gray-700 block">
+                        Video Title (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.videoTitle}
+                        onChange={(e) => setForm((f) => ({ ...f, videoTitle: e.target.value }))}
+                        placeholder="e.g., Completing Square"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                        <CalendarClock className="w-3.5 h-3.5 text-[#1B365D]" />
+                        <span>Watch Due Date</span>
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={form.videoDueDate}
+                        onChange={(e) => setForm((f) => ({ ...f, videoDueDate: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      YouTube / Video URL
+                    </label>
+                    <input
+                      type="url"
+                      value={form.youtubeUrl}
+                      onChange={(e) => setForm((f) => ({ ...f, youtubeUrl: e.target.value }))}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  {form.youtubeUrl.trim() && (
+                    <a
+                      href={form.youtubeUrl.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#163252] hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Test video link in new tab
+                    </a>
+                  )}
                 </div>
-                {form.youtubeUrl.trim() && (
-                  <a
-                    href={form.youtubeUrl.trim()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#163252] hover:underline"
+
+                <div className="pt-2 border-t border-[#e5edf7] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    {directSent.video || ''}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={directBusy === 'video'}
+                    onClick={() => void handleDirectSendCategory('video')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#163252] hover:bg-[#0f243d] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Test video link in new tab
-                  </a>
-                )}
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{directBusy === 'video' ? 'Sending Video...' : 'Submit Video to Students →'}</span>
+                  </button>
+                </div>
               </div>
 
-              {/* 7. Extra Sheets */}
-              <div className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3">
+              {/* EXTRA SHEETS */}
+              <div id="cat-extra" className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#163252] pb-2 border-b border-[#e5edf7]">
-                  7. Extra Sheets & Model Answer
+                  Extra Sheets &amp; Model Answer
                 </h3>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700 block">
-                    Extra Sheet Title
-                  </label>
-                  <input
-                    type="text"
-                    value={form.extraSheetsTitle}
-                    onChange={(e) => setForm((f) => ({ ...f, extraSheetsTitle: e.target.value }))}
-                    placeholder="e.g., Challenge Practice Pack"
-                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Lesson Name
+                    </label>
+                    <input
+                      type="text"
+                      value={form.extraSheetsLessonName}
+                      onChange={(e) => setForm((f) => ({ ...f, extraSheetsLessonName: e.target.value }))}
+                      placeholder="e.g., Lesson 4"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Extra Sheet Title
+                    </label>
+                    <input
+                      type="text"
+                      value={form.extraSheetsTitle}
+                      onChange={(e) => setForm((f) => ({ ...f, extraSheetsTitle: e.target.value }))}
+                      placeholder="e.g., Challenge Pack"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                      <CalendarClock className="w-3.5 h-3.5 text-[#1B365D]" />
+                      <span>Due Date</span>
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={form.extraSheetsDueDate}
+                      onChange={(e) => setForm((f) => ({ ...f, extraSheetsDueDate: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
                 </div>
 
                 <FileOrLinkField
@@ -741,6 +1214,171 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/40 text-xs focus:outline-none focus:border-amber-400"
                   />
                 </div>
+
+                <div className="pt-2 border-t border-[#e5edf7] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    {directSent.extra || ''}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={directBusy === 'extra'}
+                    onClick={() => void handleDirectSendCategory('extra')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{directBusy === 'extra' ? 'Sending Sheet...' : 'Submit Extra Sheet to Students →'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* MONTHLY EXAM (All in one place) */}
+            <div id="cat-exam" className="rounded-2xl border border-[#dce6f2] bg-[#f9fbfe] p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#e5edf7]">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#163252] flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-amber-600" />
+                  <span>Monthly Exam</span>
+                </h3>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-gray-600">Total Mark:</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={form.examMaxMarks}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        examMaxMarks: Math.max(1, Number(e.target.value) || 50),
+                      }))
+                    }
+                    className="w-20 px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-xs font-bold text-[#163252] text-center focus:outline-none focus:border-[#1B365D]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-gray-700 block">
+                    Lesson / Unit Scope
+                  </label>
+                  <input
+                    type="text"
+                    value={form.examLessonName}
+                    onChange={(e) => setForm((f) => ({ ...f, examLessonName: e.target.value }))}
+                    placeholder="e.g., Units 1–4 Algebra"
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-gray-700 block">
+                    Monthly Exam Title
+                  </label>
+                  <input
+                    type="text"
+                    value={form.examTitle}
+                    onChange={(e) => setForm((f) => ({ ...f, examTitle: e.target.value }))}
+                    placeholder="e.g., December Monthly Exam"
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-gray-700 block">
+                    Exam Date
+                  </label>
+                  <input
+                    type="date"
+                    value={form.examDate}
+                    onChange={(e) => setForm((f) => ({ ...f, examDate: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                    <CalendarClock className="w-3.5 h-3.5 text-[#1B365D]" />
+                    <span>Exam Due Date</span>
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={form.examDueDate}
+                    onChange={(e) => setForm((f) => ({ ...f, examDueDate: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-3">
+                  <FileOrLinkField
+                    label="Exam Paper (PDF / File or Link)"
+                    url={form.examFileUrl}
+                    fileName={form.examFileName}
+                    placeholder="Paste exam paper URL or upload PDF"
+                    onChange={(nextUrl, nextFileName) =>
+                      setForm((f) => ({ ...f, examFileUrl: nextUrl, examFileName: nextFileName }))
+                    }
+                    onError={(msg) => showNotice('err', msg)}
+                  />
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-gray-700 block">
+                      Exam Scope / Instructions (Optional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={form.examNotes}
+                      onChange={(e) => setForm((f) => ({ ...f, examNotes: e.target.value }))}
+                      placeholder="Topics covered, duration, calculator policy..."
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#1B365D]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <FileOrLinkField
+                    label="Exam Model Answer (File or Link)"
+                    url={form.examModelAnswerUrl}
+                    fileName={form.examModelAnswerFileName}
+                    isModelAnswer
+                    placeholder="Paste model answer URL or upload PDF"
+                    onChange={(nextUrl, nextFileName) =>
+                      setForm((f) => ({
+                        ...f,
+                        examModelAnswerUrl: nextUrl,
+                        examModelAnswerFileName: nextFileName,
+                      }))
+                    }
+                    onError={(msg) => showNotice('err', msg)}
+                  />
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-amber-800 block">
+                      Exam Mark Scheme Notes (Optional, Hidden from Students)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={form.examModelAnswerText}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, examModelAnswerText: e.target.value }))
+                      }
+                      placeholder="Question-by-question mark allocation or solutions..."
+                      className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/40 text-xs focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[#e5edf7] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-emerald-700">
+                  {directSent.exam || ''}
+                </span>
+                <button
+                  type="button"
+                  disabled={directBusy === 'exam'}
+                  onClick={() => void handleDirectSendCategory('exam')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{directBusy === 'exam' ? 'Sending Exam...' : 'Submit Monthly Exam to Students →'}</span>
+                </button>
               </div>
             </div>
 
@@ -755,6 +1393,9 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
               const hasMat = Boolean(
                 form.youtubeUrl.trim() || form.extraSheetsUrl.trim() || form.extraSheetsTitle.trim()
               );
+              const hasExam = Boolean(
+                form.examTitle.trim() || form.examFileUrl.trim() || form.examNotes.trim()
+              );
               const targetGroupName =
                 COURSES.find((c) => c.id === form.courseId)?.name || form.courseId;
               return (
@@ -763,14 +1404,14 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                     <Bell className="w-3.5 h-3.5 text-[#1B365D]" />
                     Auto-Notify ({targetGroupName}):
                   </span>
-                  {hasHw && (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                      Homework → Homework Portal
-                    </span>
-                  )}
                   {hasQuiz && (
                     <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
                       Quiz → Course Quizzes
+                    </span>
+                  )}
+                  {hasHw && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                      Homework → Homework Portal
                     </span>
                   )}
                   {hasMat && (
@@ -778,9 +1419,14 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                       Video / Extra Sheet → Course Materials
                     </span>
                   )}
-                  {!hasHw && !hasQuiz && !hasMat && (
+                  {hasExam && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-bold">
+                      Monthly Exam → Exams &amp; Marks
+                    </span>
+                  )}
+                  {!hasHw && !hasQuiz && !hasMat && !hasExam && (
                     <span className="text-slate-500">
-                      Fill Homework, Quiz, or Video/Sheets above to send separate targeted notifications to students.
+                      Submit any individual category directly with its own button, or save multiple lesson sections together below.
                     </span>
                   )}
                 </div>
@@ -819,10 +1465,12 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                     ? 'Saving...'
                     : editingLessonId
                     ? 'Save Lesson Changes'
-                    : 'Create Lesson'}
+                    : 'Save Filled Lesson Sections'}
                 </button>
               </div>
             </div>
+              </>
+            )}
           </div>
         </form>
       )}

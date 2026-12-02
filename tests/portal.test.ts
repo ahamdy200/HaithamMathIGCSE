@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   roundMarksHalf,
   computeGradeForSystem,
@@ -8,8 +11,18 @@ import {
 } from '../src/utils/gradingRules';
 import { sanitizeSafeHref } from '../src/utils/portalAuth';
 
-// Prevent server.ts auto-listen during test import
+// Prevent server.ts auto-listen during test import & isolate test persistence from workspace data/
 process.env.NETLIFY = '1';
+const isolatedTestDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'igcse-portal-test-'));
+process.env.PORTAL_DATA_DIR = isolatedTestDataDir;
+
+test.after(() => {
+  try {
+    fs.rmSync(isolatedTestDataDir, { recursive: true, force: true });
+  } catch {
+    // ignore cleanup error
+  }
+});
 
 const { app } = await import('../server');
 
@@ -667,6 +680,119 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     await req(`/api/revisions/${y7Rev.json.revision.id}`, { method: 'DELETE', headers: edHeaders });
     await req(`/api/past-papers/${y7Pp.json.pastPaper.id}`, { method: 'DELETE', headers: edHeaders });
 
+    // 9c. Google Classroom Overview, Draft Homework -> Assign, Quick-Grade Draft -> Return All & Gradebook
+    const gcDraftRes = await req('/api/assignments', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        title: 'GC Draft Homework',
+        instructions: 'Solve all 4 quadratic equations.',
+        maxMarks: 20,
+        status: 'draft',
+      }),
+    });
+    assert.equal(gcDraftRes.status, 200);
+    const gcHwId = gcDraftRes.json?.assignment?.id;
+    assert.ok(gcHwId);
+    assert.equal(gcDraftRes.json?.notification, null);
+
+    // Draft homework is hidden from student
+    const stuAssignmentsWithDraft = await req('/api/assignments?courseId=year-7', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(
+      (stuAssignmentsWithDraft.json?.assignments || []).some((a: any) => a.id === gcHwId),
+      false
+    );
+
+    // Publish draft -> notifies students & appears in Classroom Overview
+    const gcPubRes = await req(`/api/assignments/${gcHwId}`, {
+      method: 'PATCH',
+      headers: edHeaders,
+      body: JSON.stringify({ status: 'published' }),
+    });
+    assert.equal(gcPubRes.status, 200);
+    assert.equal(gcPubRes.json?.notification?.type, 'homework');
+
+    // Quick-grade as Draft Mark -> Return All -> verify Gradebook reflects returned mark
+    const gcQuickDraft = await req(`/api/assignments/${gcHwId}/quick-grade`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        studentId: regStudentId,
+        studentName: 'Reg Test Student',
+        earnedMarks: 18,
+        maxMarks: 20,
+        teacherNote: 'Excellent method',
+        action: 'save_draft',
+      }),
+    });
+    assert.equal(gcQuickDraft.status, 200);
+
+    const overviewDraft = await req('/api/courses/year-7/classroom-overview', {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(overviewDraft.status, 200);
+    const draftHwOverview = (overviewDraft.json?.items || []).find((i: any) => i.id === gcHwId);
+    assert.ok(draftHwOverview);
+    assert.equal(draftHwOverview.counts?.draftGraded, 1);
+
+    const gcReturnAll = await req(`/api/assignments/${gcHwId}/return-all`, {
+      method: 'POST',
+      headers: edHeaders,
+    });
+    assert.equal(gcReturnAll.status, 200);
+    assert.equal(gcReturnAll.json?.returnedCount, 1);
+
+    const overviewReturned = await req('/api/courses/year-7/classroom-overview', {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    const returnedRow = (overviewReturned.json?.gradebook?.rows || []).find(
+      (r: any) => r.studentId === regStudentId
+    );
+    assert.ok(returnedRow);
+    assert.equal(returnedRow.cells?.[gcHwId]?.earnedMarks, 18);
+    assert.equal(returnedRow.cells?.[gcHwId]?.state, 'returned');
+
+    // Direct video & material send with individual due dates emit notifications cleanly
+    const directVidRes = await req('/api/courses/year-7/videos', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        title: 'Direct Quadratics Video',
+        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        dueDate: '2026-12-25T18:00',
+        hiddenForStudents: false,
+      }),
+    });
+    assert.equal(directVidRes.status, 200);
+    assert.equal(directVidRes.json?.video?.dueDate, '2026-12-25T18:00');
+    assert.equal(directVidRes.json?.notification?.type, 'lesson');
+
+    const directMatRes = await req('/api/courses/year-7/materials', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        title: 'Direct Extra Practice Sheet',
+        url: quizUpload.json.url,
+        dueDate: '2026-12-26T20:00',
+        hiddenForStudents: false,
+      }),
+    });
+    assert.equal(directMatRes.status, 200);
+    assert.equal(directMatRes.json?.material?.dueDate, '2026-12-26T20:00');
+    assert.equal(directMatRes.json?.notification?.type, 'lesson');
+
+    await req(`/api/courses/year-7/videos/${directVidRes.json.video.id}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/courses/year-7/materials/${directMatRes.json.material.id}`, { method: 'DELETE', headers: edHeaders });
+
+    await req(`/api/assignments/${gcHwId}`, { method: 'DELETE', headers: edHeaders });
+
     const activityRes = await req('/api/assistants/activity', { method: 'GET', headers: edHeaders });
     assert.equal(activityRes.status, 200);
     assert.ok(Array.isArray(activityRes.json?.logs));
@@ -1008,6 +1134,156 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     });
     assert.equal(demoDelRes.status, 200);
     assert.ok(!demoDelRes.json?.bookings?.some((b: any) => b.id === demoBookingId));
+
+    // 14. Monthly Exam student inline submission -> Classroom overview -> Quick-grade return & score sync
+    const createExamRes = await req('/api/monthly-exams', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        courseId: 'year-7',
+        title: 'Midterm Algebra Exam',
+        examDate: '2026-12-10',
+        dueDate: '2026-12-12T20:00',
+        maxMarks: 50,
+        modelAnswerText: 'Q1: x = 5 (25 marks). Q2: y = 12 (25 marks).',
+      }),
+    });
+    assert.equal(createExamRes.status, 200);
+    const createdExamId = createExamRes.json?.exam?.id;
+    assert.ok(createdExamId);
+
+    const examSubRes = await req('/api/submissions', {
+      method: 'POST',
+      headers: studentHeaders,
+      body: JSON.stringify({
+        studentId: regStudentId,
+        studentUsername: testUsername,
+        studentName: 'Reg Test Student',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        assignmentId: createdExamId,
+        monthlyExamId: createdExamId,
+        assignment: 'Midterm Algebra Exam',
+        assignmentKind: 'monthly_exam',
+        submissionText: 'Q1: x = 5. Q2: y = 10.',
+      }),
+    });
+    assert.equal(examSubRes.status, 200);
+    const examSubId = examSubRes.json?.submission?.id;
+    assert.ok(examSubId);
+    assert.equal(examSubRes.json?.submission?.assignmentKind, 'monthly_exam');
+    assert.equal(examSubRes.json?.submission?.monthlyExamId, createdExamId);
+
+    const overviewAfterExamUpload = await req('/api/courses/year-7/classroom-overview', {
+      method: 'GET',
+      headers: edHeaders,
+    });
+    assert.equal(overviewAfterExamUpload.status, 200);
+    const examItem = (overviewAfterExamUpload.json?.items || []).find(
+      (it: any) => it.id === createdExamId && it.kind === 'monthly_exam'
+    );
+    assert.ok(examItem, 'Monthly exam should appear in classroom-overview items');
+    assert.ok((examItem.counts?.turnedIn || 0) >= 1, 'Monthly exam should reflect student turn-in');
+
+    const examQuickReturn = await req(`/api/assignments/${createdExamId}/quick-grade`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        studentId: regStudentId,
+        submissionId: examSubId,
+        earnedMarks: 44,
+        maxMarks: 50,
+        teacherNote: 'Great algebra steps.',
+        action: 'return',
+      }),
+    });
+    assert.equal(examQuickReturn.status, 200);
+
+    const studentExamsList = await req('/api/monthly-exams?courseId=year-7', {
+      method: 'GET',
+      headers: studentHeaders,
+    });
+    assert.equal(studentExamsList.status, 200);
+    const updatedExam = (studentExamsList.json?.exams || []).find((e: any) => e.id === createdExamId);
+    assert.ok(updatedExam?.scores?.some((sc: any) => Number(sc.studentId) === regStudentId && Number(sc.earnedMarks) === 44));
+
+    await req(`/api/submissions/${examSubId}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/monthly-exams/${createdExamId}`, { method: 'DELETE', headers: edHeaders });
+
+    // 15. Quizzes 2-option creator: MCQ Excel/Key matching + Essay PDF Homework & Quiz Model Answer
+    const createMcqRes = await req('/api/quizzes', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        courseId: 'year-7',
+        title: 'Linear Algebra MCQ (Excel)',
+        kind: 'quiz',
+        quizFormat: 'mcq_excel',
+        questions: [
+          {
+            id: 'mq1',
+            prompt: 'Solve 2x = 14',
+            type: 'mcq',
+            options: ['x = 5', 'x = 7', 'x = 12', 'x = 28'],
+            correctAnswer: 'B',
+            marks: 2,
+          },
+        ],
+      }),
+    });
+    assert.equal(createMcqRes.status, 200);
+    const createdMcqId = createMcqRes.json?.quiz?.id;
+    assert.ok(createdMcqId);
+
+    // Student submits option text without sending correctAnswer -> server resolves letter 'B' -> 2/2
+    const mcqSubmitRes = await req('/api/assessments/submit', {
+      method: 'POST',
+      headers: studentHeaders,
+      body: JSON.stringify({
+        studentId: regStudentId,
+        studentUsername: testUsername,
+        studentName: 'Reg Test Student',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        quizId: createdMcqId,
+        title: 'Linear Algebra MCQ (Excel)',
+        kind: 'quiz',
+        questions: [{ id: 'mq1', prompt: 'Solve 2x = 14', type: 'mcq', options: ['x = 5', 'x = 7', 'x = 12', 'x = 28'], marks: 2 }],
+        answers: { mq1: 'x = 7' },
+      }),
+    });
+    assert.equal(mcqSubmitRes.status, 200);
+    const mcqSubId = mcqSubmitRes.json?.submission?.id;
+    assert.ok(mcqSubId);
+
+    const mcqTeacherSub = await req(`/api/submissions/${mcqSubId}`, { headers: edHeaders });
+    assert.equal(mcqTeacherSub.status, 200);
+    assert.equal(mcqTeacherSub.json?.submission?.draftReport?.earnedMarks, 2);
+
+    // Essay PDF quiz without inline questions[]
+    const createEssayPdfRes = await req('/api/quizzes', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        courseId: 'year-7',
+        title: 'Geometry Proof Essay PDF',
+        kind: 'essay',
+        quizFormat: 'essay_pdf',
+        quizFileUrl: keyUpload.json.url,
+        quizFileName: 'essay_sheet.pdf',
+        quizModelAnswer: 'Sum of angles in triangle equals 180.',
+        maxMarks: 15,
+        questions: [],
+      }),
+    });
+    assert.equal(createEssayPdfRes.status, 200);
+    const createdEssayId = createEssayPdfRes.json?.quiz?.id;
+    assert.ok(createdEssayId);
+
+    // Cleanup MCQ & Essay quiz test records
+    await req(`/api/submissions/${mcqSubId}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/quizzes/${createdMcqId}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/quizzes/${createdEssayId}`, { method: 'DELETE', headers: edHeaders });
 
     // Cleanup test submission & lesson
     await req(`/api/submissions/${hwSubId}`, { method: 'DELETE', headers: edHeaders });

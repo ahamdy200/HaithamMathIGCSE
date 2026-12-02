@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Folder, FolderOpen, FolderPlus, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload, Trash2, CalendarClock } from 'lucide-react';
+import { Folder, FolderOpen, FolderPlus, Home, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload, Trash2, CalendarClock, ClipboardList, Table2, Users } from 'lucide-react';
 import { Course, CourseVideo, CourseMaterial, DEFAULT_COURSE_QUIZZES } from './courses';
 import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
+import { CourseClassworkView } from '../components/classroom/CourseClassworkView';
+import { ClassroomMarksGrid } from '../components/classroom/ClassroomMarksGrid';
+import { QuizzesEssaysPanel } from '../components/QuizzesEssaysPanel';
 
 const StudentHomeworkPortal = lazy(() =>
   import('../components/StudentHomeworkPortal').then((m) => ({ default: m.StudentHomeworkPortal }))
@@ -10,9 +13,9 @@ const StudentHomeworkPortal = lazy(() =>
 import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
-import type { GradingSystem, QuizDefinition, CourseMajorFolder, TeacherLessonRecord } from '../types';
+import type { QuizDefinition, CourseMajorFolder, TeacherLessonRecord, ClassroomOverviewPayload } from '../types';
 
-type CourseTab = 'materials' | 'quizzes' | 'homework';
+type CourseTab = 'classwork' | 'people' | 'marks' | 'materials' | 'quizzes' | 'homework';
 
 interface CoursePageProps {
   course: Course;
@@ -21,6 +24,7 @@ interface CoursePageProps {
   focusLessonId?: string | null;
   focusNonce?: number;
   onActiveTopicChange?: (topic: string) => void;
+  onBackToDashboard?: () => void;
 }
 
 const DEFAULT_FALLBACK_FOLDERS: CourseMajorFolder[] = [
@@ -71,14 +75,20 @@ export function CoursePage({
   focusLessonId = null,
   focusNonce = 0,
   onActiveTopicChange,
+  onBackToDashboard,
 }: CoursePageProps) {
   const { user } = useAuth();
   const isTeacher = user?.role === 'teacher';
   const isParent = user?.role === 'parent';
   const effectiveStudentId = isParent ? user?.linkedStudentId : user?.id;
-  const [activeTab, setActiveTab] = useState<CourseTab>(initialTab || 'materials');
+  const [activeTab, setActiveTab] = useState<CourseTab>(initialTab || 'classwork');
+  const consumedQuizFocusRef = React.useRef<string>('');
   const [highlightedLessonId, setHighlightedLessonId] = useState<string | null>(null);
   const [highlightedQuizId, setHighlightedQuizId] = useState<string | null>(null);
+  const [classroomOverview, setClassroomOverview] = useState<ClassroomOverviewPayload | null>(null);
+  const [classroomLoading, setClassroomLoading] = useState<boolean>(true);
+  const [courseFocusAssignmentId, setCourseFocusAssignmentId] = useState<string | null>(null);
+  const [courseFocusSubmissionId, setCourseFocusSubmissionId] = useState<string | null>(null);
 
   // Video & Materials Integration state
   const [customVideos, setCustomVideos] = useState<CourseVideo[]>([]);
@@ -141,39 +151,32 @@ export function CoursePage({
   // Quizzes & Essays Engine state
   const [customQuizzes, setCustomQuizzes] = useState<QuizDefinition[]>([]);
   const [selectedQuiz, setSelectedQuiz] = useState<QuizDefinition | null>(null);
-  const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
-  const [quizSubmitting, setQuizSubmitting] = useState(false);
-  const [quizIdemKey, setQuizIdemKey] = useState<string>(
-    () => `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-  );
   const [quizNotice, setQuizNotice] = useState<string | null>(null);
 
-  // Teacher Quiz/Essay Creator state
-  const [newQuizTitle, setNewQuizTitle] = useState('');
-  const [newQuizKind, setNewQuizKind] = useState<'quiz' | 'essay'>('quiz');
-  const [newQuizSystem, setNewQuizSystem] = useState<GradingSystem>('edexcel');
-  const [newQuizPrompt, setNewQuizPrompt] = useState('');
-  const [newQuizExpected, setNewQuizExpected] = useState('');
-  const [newQuizMarks, setNewQuizMarks] = useState(5);
-
   const loadCourseExtensions = useCallback(async () => {
+    setClassroomLoading(true);
     try {
       const roleParam = encodeURIComponent(user?.role || 'student');
       const headers = isTeacher ? educatorAuthHeaders() : portalAuthHeaders();
-      const [vRes, qRes, mRes, fRes, lRes] = await Promise.all([
+      const [vRes, qRes, mRes, fRes, lRes, cRes] = await Promise.all([
         fetch(apiUrl(`/api/courses/${course.id}/videos?role=${roleParam}`), { headers }),
         fetch(apiUrl(`/api/quizzes?courseId=${course.id}`), { headers }),
         fetch(apiUrl(`/api/courses/${course.id}/materials?role=${roleParam}`), { headers }),
         fetch(apiUrl(`/api/courses/${course.id}/folders?role=${roleParam}`), { headers }),
         fetch(apiUrl(`/api/lessons?courseId=${course.id}`), { headers }),
+        fetch(apiUrl(`/api/courses/${course.id}/classroom-overview`), { headers }),
       ]);
-      const [vParsed, qParsed, mParsed, fParsed, lParsed] = await Promise.all([
+      const [vParsed, qParsed, mParsed, fParsed, lParsed, cParsed] = await Promise.all([
         safeParseJson<any>(vRes),
         safeParseJson<any>(qRes),
         safeParseJson<any>(mRes),
         safeParseJson<any>(fRes),
         safeParseJson<any>(lRes),
+        safeParseJson<any>(cRes),
       ]);
+      if (cParsed.ok && cParsed.data?.success) {
+        setClassroomOverview(cParsed.data as ClassroomOverviewPayload);
+      }
       if (vParsed.ok && vParsed.data) {
         setCustomVideos(Array.isArray(vParsed.data.videos) ? vParsed.data.videos : []);
         setDeletedBuiltInVideoIds(
@@ -203,6 +206,8 @@ export function CoursePage({
       }
     } catch {
       setQuizNotice('Could not refresh course content. Please check your connection and try again.');
+    } finally {
+      setClassroomLoading(false);
     }
   }, [course.id, user?.role, isTeacher]);
 
@@ -245,15 +250,17 @@ export function CoursePage({
 
   useEffect(() => {
     if (!focusQuizId) return;
+    const focusKey = `${focusQuizId}:${focusNonce}`;
+    if (consumedQuizFocusRef.current === focusKey) return;
     setHighlightedQuizId(focusQuizId);
     const matched = availableQuizzes.find(
       (q) => q.id === focusQuizId || (q.lessonId && q.lessonId === focusLessonId)
     );
     if (matched) {
+      consumedQuizFocusRef.current = focusKey;
       setActiveTab('quizzes');
       if (!isParent && !isTeacher) {
         setSelectedQuiz(matched);
-        setQuizAnswers({});
         setQuizNotice(null);
       }
     }
@@ -274,87 +281,6 @@ export function CoursePage({
       window.clearTimeout(clearTimer);
     };
   }, [focusLessonId, focusNonce, initialTab, courseLessons]);
-
-  const handleCreateQuizOrEssay = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newQuizTitle.trim() || !newQuizPrompt.trim()) return;
-    try {
-      const res = await fetch(apiUrl('/api/quizzes'), {
-        method: 'POST',
-        headers: educatorAuthHeaders(),
-        body: JSON.stringify({
-          courseId: course.id,
-          title: newQuizTitle.trim(),
-          kind: newQuizKind,
-          gradingSystem: newQuizSystem,
-          questions: [
-            {
-              id: `q_${Date.now()}`,
-              type: 'short',
-              prompt: newQuizPrompt.trim(),
-              correctAnswer: newQuizExpected.trim() || undefined,
-              marks: Number(newQuizMarks) || 5,
-            },
-          ],
-        }),
-      });
-      if (res.ok) {
-        setNewQuizTitle('');
-        setNewQuizPrompt('');
-        setNewQuizExpected('');
-        await loadCourseExtensions();
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        setQuizNotice(errData?.error || 'Could not create quiz/essay.');
-      }
-    } catch {
-      setQuizNotice('Network error creating quiz/essay.');
-    }
-  };
-
-  const handleSubmitAssessment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user || !selectedQuiz || quizSubmitting) return;
-    setQuizSubmitting(true);
-    setQuizNotice(null);
-    try {
-      const res = await fetch(apiUrl('/api/assessments/submit'), {
-        method: 'POST',
-        headers: {
-          ...portalAuthHeaders(),
-          'Idempotency-Key': quizIdemKey,
-        },
-        body: JSON.stringify({
-          studentId: user.id,
-          studentUsername: user.username,
-          studentName: user.fullName,
-          courseId: course.id,
-          courseTitle: course.name,
-          quizId: selectedQuiz.id,
-          title: selectedQuiz.title,
-          kind: selectedQuiz.kind,
-          gradingSystem: selectedQuiz.gradingSystem,
-          questions: selectedQuiz.questions,
-          answers: quizAnswers,
-        }),
-      });
-      if (res.ok) {
-        setQuizIdemKey(`quiz_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-        setQuizNotice(
-          `Your ${selectedQuiz.kind} "${selectedQuiz.title}" has been sent to Mr. Haitham Hussien for review. Your 3-Phase report will appear under Homework & Reports once approved.`
-        );
-        setQuizAnswers({});
-        setSelectedQuiz(null);
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        setQuizNotice(errData?.error || 'Could not submit assessment. Please try again.');
-      }
-    } catch {
-      setQuizNotice('Network error while submitting assessment. Please try again.');
-    } finally {
-      setQuizSubmitting(false);
-    }
-  };
 
   const handleSelectCourseMaterialFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -724,6 +650,21 @@ export function CoursePage({
 
   const tabs: { key: CourseTab; label: string; icon: React.ReactNode }[] = [
     {
+      key: 'classwork',
+      label: 'Classwork',
+      icon: <ClipboardList className="w-4 h-4" />,
+    },
+    {
+      key: 'people',
+      label: 'People',
+      icon: <Users className="w-4 h-4" />,
+    },
+    {
+      key: 'marks',
+      label: isTeacher ? 'Grades' : 'My Grades',
+      icon: <Table2 className="w-4 h-4" />,
+    },
+    {
       key: 'materials',
       label: 'Folders, Videos & PDFs',
       icon: (
@@ -799,6 +740,15 @@ export function CoursePage({
               {course.description}
             </p>
             <div className="pt-1 flex flex-wrap items-center gap-3">
+              {onBackToDashboard && (
+                <button
+                  type="button"
+                  onClick={onBackToDashboard}
+                  className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-bold transition"
+                >
+                  &larr; Back
+                </button>
+              )}
               <button
                 onClick={() => setActiveTab('homework')}
                 className="px-4 py-2 rounded-xl bg-white text-[#163252] hover:bg-sky-50 text-xs font-bold transition shadow-sm"
@@ -823,20 +773,160 @@ export function CoursePage({
         </div>
       </div>
 
-      <div className="flex gap-1 bg-[#e8eff7] p-1 rounded-xl mb-6 border border-[#d3dfec]">
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition ${
-              activeTab === tab.key ? 'bg-[#163252] text-white shadow-sm' : 'text-[#355070] hover:bg-white/70'
-            }`}
-          >
-            {tab.icon}
-            {tab.label}
-          </button>
-        ))}
+      {/* Google Classroom-Style Tab Strip (Home -> Classwork | People | Grades + Studio Tabs) */}
+      <div className="bg-white rounded-2xl border border-[#DCE5F0] px-3 sm:px-5 mb-6 shadow-2xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1 overflow-x-auto">
+          {onBackToDashboard && (
+            <>
+              <button
+                type="button"
+                onClick={onBackToDashboard}
+                className="inline-flex items-center gap-1.5 px-3 py-3 text-xs sm:text-sm font-bold text-[#163252] hover:text-[#0f243d] hover:bg-[#EEF4FA] rounded-lg transition shrink-0"
+              >
+                <Home className="w-4 h-4" />
+                <span>Home</span>
+              </button>
+              <span className="h-5 w-px bg-slate-200 mx-1 shrink-0" />
+            </>
+          )}
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-3.5 text-xs sm:text-sm font-semibold border-b-[3px] transition shrink-0 ${
+                  isActive
+                    ? 'border-[#163252] text-[#163252] font-bold'
+                    : 'border-transparent text-slate-600 hover:text-[#163252] hover:bg-[#FAF9F5]'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {activeTab === 'classwork' && (
+        <CourseClassworkView
+          courseId={course.id}
+          courseTitle={course.name}
+          isTeacher={isTeacher}
+          isParent={isParent}
+          studentPreviewMode={studentPreviewMode}
+          overview={classroomOverview}
+          loading={classroomLoading}
+          onRefresh={loadCourseExtensions}
+          onOpenStudentHomework={(assignmentId) => {
+            setCourseFocusAssignmentId(assignmentId);
+            setActiveTab('homework');
+          }}
+          onOpenStudentQuiz={(quizId) => {
+            const matched = availableQuizzes.find((q) => q.id === quizId);
+            if (matched && !isParent && !isTeacher) {
+              setSelectedQuiz(matched);
+              setQuizNotice(null);
+            }
+            setActiveTab('quizzes');
+          }}
+          onOpenFullAiGrader={(submissionId) => {
+            setCourseFocusSubmissionId(submissionId || null);
+            setActiveTab('homework');
+          }}
+        />
+      )}
+
+      {activeTab === 'people' && (
+        <div className="bg-white rounded-2xl border border-[#DCE5F0] p-6 space-y-6 shadow-2xs">
+          <div className="space-y-3">
+            <h3 className="text-base font-bold text-[#13294B] border-b border-[#163252]/20 pb-2 math-serif">
+              Teachers
+            </h3>
+            <div className="flex items-center justify-between py-2 px-3 rounded-xl bg-[#FAF9F5] border border-[#DCE5F0]">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-full bg-[#163252] text-white flex items-center justify-center font-bold text-xs">
+                  MH
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-[#13294B]">{course.teacher}</p>
+                  <p className="text-[11px] text-slate-500">Lead IGCSE Mathematics Educator</p>
+                </div>
+              </div>
+              <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-[#EEF4FA] text-[#163252] border border-[#DCE5F0]">
+                Class Owner
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between border-b border-[#163252]/20 pb-2">
+              <h3 className="text-base font-bold text-[#13294B] math-serif">
+                Students ({classroomOverview?.roster?.length || 0})
+              </h3>
+              {isTeacher && (
+                <button
+                  type="button"
+                  onClick={onBackToDashboard}
+                  className="text-xs font-bold text-[#163252] hover:underline"
+                >
+                  Approve / Assign Students on Home &rarr;
+                </button>
+              )}
+            </div>
+
+            {classroomLoading && !classroomOverview ? (
+              <p className="text-xs text-slate-500 py-6 text-center">Loading class roster...</p>
+            ) : !classroomOverview?.roster?.length ? (
+              <div className="rounded-xl border border-dashed border-[#DCE5F0] p-8 text-center text-xs text-slate-500">
+                No approved students in {course.name} yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-[#DCE5F0] rounded-xl overflow-hidden">
+                {classroomOverview.roster.map((stu) => (
+                  <div
+                    key={stu.studentId}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-[#FAF9F5] transition"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 h-8 rounded-full bg-[#EEF4FA] border border-[#DCE5F0] text-[#163252] flex items-center justify-center font-bold text-xs shrink-0">
+                        {stu.studentName.slice(0, 2).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-[#13294B] truncate">
+                          {stu.studentName}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          @{stu.studentUsername}
+                          {stu.grade ? ` · ${stu.grade}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    {isTeacher && stu.email && (
+                      <span className="text-[11px] text-slate-500 font-mono">{stu.email}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'marks' && (
+        <ClassroomMarksGrid
+          courseTitle={course.name}
+          isTeacher={isTeacher && !studentPreviewMode}
+          overview={classroomOverview}
+          onRefresh={loadCourseExtensions}
+          onOpenFullAiGrader={(submissionId) => {
+            setCourseFocusSubmissionId(submissionId || null);
+            setActiveTab('homework');
+          }}
+        />
+      )}
 
       {activeTab === 'materials' && (
         <div className="space-y-6">
@@ -2243,229 +2333,24 @@ export function CoursePage({
       )}
 
       {activeTab === 'quizzes' && (
-        <div className="space-y-5">
-          {quizNotice && (
-            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl text-sm">
-              {quizNotice}
-            </div>
-          )}
-
-          {isTeacher && (
-            <form onSubmit={handleCreateQuizOrEssay} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-gray-900">Create New Quiz or Essay Assignment</h3>
-                <span className="text-[11px] text-gray-500">Marked &amp; Reviewed by Mr. Haitham</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  value={newQuizTitle}
-                  onChange={(e) => setNewQuizTitle(e.target.value)}
-                  placeholder="Assessment Title"
-                  className="px-3 py-2 rounded-lg border border-gray-200 text-xs"
-                  required
-                />
-                <select
-                  value={newQuizKind}
-                  onChange={(e) => setNewQuizKind(e.target.value as 'quiz' | 'essay')}
-                  className="px-3 py-2 rounded-lg border border-gray-200 text-xs bg-white"
-                >
-                  <option value="quiz">Interactive Quiz</option>
-                  <option value="essay">Structured Proof / Essay</option>
-                </select>
-                <select
-                  value={newQuizSystem}
-                  onChange={(e) => setNewQuizSystem(e.target.value as GradingSystem)}
-                  className="px-3 py-2 rounded-lg border border-gray-200 text-xs bg-white"
-                >
-                  <option value="edexcel">Grading: Edexcel</option>
-                  <option value="ib">Grading: IB Criteria (1-7)</option>
-                  <option value="marks">Grading: Raw Marks</option>
-                </select>
-              </div>
-              <textarea
-                rows={2}
-                value={newQuizPrompt}
-                onChange={(e) => setNewQuizPrompt(e.target.value)}
-                placeholder="Question prompt or essay task..."
-                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs"
-                required
-              />
-              <div className="flex flex-wrap gap-3 items-center">
-                <input
-                  type="text"
-                  value={newQuizExpected}
-                  onChange={(e) => setNewQuizExpected(e.target.value)}
-                  placeholder="Educator-only expected answer / rubric (hidden from students beforehand)"
-                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-gray-200 text-xs"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={newQuizMarks}
-                  onChange={(e) => setNewQuizMarks(Number(e.target.value))}
-                  className="w-20 px-3 py-2 rounded-lg border border-gray-200 text-xs"
-                />
-                <button type="submit" className="px-4 py-2 rounded-lg bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold">
-                  + Publish to Course
-                </button>
-              </div>
-            </form>
-          )}
-
-          {selectedQuiz && !isParent ? (
-            <form onSubmit={handleSubmitAssessment} className="bg-white rounded-2xl border border-gray-200 p-6 space-y-5 shadow-xs">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3 gap-3">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                      {selectedQuiz.kind} · {selectedQuiz.gradingSystem.toUpperCase()}
-                    </span>
-                    {selectedQuiz.dueDate && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                        Due {new Date(selectedQuiz.dueDate).toLocaleString('en-GB')}
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="text-base font-bold text-gray-900 mt-1">{selectedQuiz.title}</h3>
-                  <p className="text-xs text-gray-500 mt-0.5">{selectedQuiz.instructions}</p>
-                  {selectedQuiz.quizFileUrl && (
-                    <a
-                      href={
-                        selectedQuiz.quizFileUrl.startsWith('/api/')
-                          ? apiUrl(selectedQuiz.quizFileUrl)
-                          : selectedQuiz.quizFileUrl
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 mt-2 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold transition"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      {selectedQuiz.quizFileName || 'Open Attached Quiz Sheet'} &rarr;
-                    </a>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedQuiz(null)}
-                  className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-[#f7f9fc] shrink-0"
-                >
-                  Back to List
-                </button>
-              </div>
-
-              {selectedQuiz.questions.map((q, idx) => (
-                <div key={q.id} className="p-4 rounded-xl bg-[#f7f9fc] border border-gray-200 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold text-gray-900">
-                      Q{idx + 1}. {q.prompt}
-                    </p>
-                    <span className="text-xs font-bold text-gray-500">{q.marks} Marks</span>
-                  </div>
-                  {q.type === 'mcq' && Array.isArray(q.options) ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {q.options.map((opt) => (
-                        <label
-                          key={opt}
-                          className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs cursor-pointer transition ${
-                            quizAnswers[q.id] === opt
-                              ? 'border-[#163252] bg-rose-50 text-[#163252] font-semibold'
-                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-100'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name={`quiz_${q.id}`}
-                            checked={quizAnswers[q.id] === opt}
-                            onChange={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                          />
-                          <span>{opt}</span>
-                        </label>
-                      ))}
-                    </div>
-                  ) : (
-                    <textarea
-                      rows={selectedQuiz.kind === 'essay' ? 5 : 3}
-                      value={quizAnswers[q.id] || ''}
-                      onChange={(e) => setQuizAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                      placeholder="Write your full working and justification clearly..."
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm"
-                      required
-                    />
-                  )}
-                </div>
-              ))}
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="submit"
-                  disabled={quizSubmitting}
-                  className="px-5 py-2.5 rounded-xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold transition shadow-sm disabled:opacity-60"
-                >
-                  {quizSubmitting ? 'Submitting to Mr. Haitham...' : 'Submit for Mr. Haitham Approval'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {availableQuizzes.map((quiz) => (
-                <div
-                  key={quiz.id}
-                  className={`bg-white rounded-xl border p-5 flex flex-col justify-between gap-3 transition ${
-                    highlightedQuizId === quiz.id
-                      ? 'border-[#1B365D] ring-2 ring-[#1B365D]/30 bg-[#eef4fa]/40'
-                      : 'border-gray-200'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        {quiz.kind}
-                      </span>
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-gray-100 text-gray-700">
-                        {quiz.gradingSystem}
-                      </span>
-                      {quiz.dueDate && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                          Due {new Date(quiz.dueDate).toLocaleDateString('en-GB')}
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="font-bold text-gray-900 text-sm">{quiz.title}</h4>
-                    <p className="text-xs text-gray-500 mt-1">{quiz.instructions}</p>
-                    <p className="text-[11px] text-gray-400 mt-2">
-                      {quiz.questions.length} question(s) · {quiz.questions.reduce((s, q) => s + q.marks, 0)} marks
-                    </p>
-                    {quiz.quizFileUrl && (
-                      <a
-                        href={quiz.quizFileUrl.startsWith('/api/') ? apiUrl(quiz.quizFileUrl) : quiz.quizFileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 mt-2 text-xs font-bold text-indigo-700 hover:underline"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        {quiz.quizFileName || 'Open Quiz PDF'} &rarr;
-                      </a>
-                    )}
-                  </div>
-                  {!isParent && !isTeacher && (
-                    <button
-                      onClick={() => {
-                        setSelectedQuiz(quiz);
-                        setQuizAnswers({});
-                        setQuizNotice(null);
-                      }}
-                      className="w-full py-2 rounded-xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold transition"
-                    >
-                      Start {quiz.kind === 'essay' ? 'Essay' : 'Quiz'}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <QuizzesEssaysPanel
+          courseId={course.id}
+          courseTitle={course.name}
+          user={user}
+          isTeacher={isTeacher}
+          isParent={isParent}
+          availableQuizzes={availableQuizzes}
+          selectedQuiz={selectedQuiz}
+          onSelectQuiz={setSelectedQuiz}
+          highlightedQuizId={highlightedQuizId}
+          quizNotice={quizNotice}
+          onSetNotice={setQuizNotice}
+          onRefresh={loadCourseExtensions}
+          onBackToClasswork={() => {
+            setSelectedQuiz(null);
+            setActiveTab('classwork');
+          }}
+        />
       )}
 
       {activeTab === 'homework' && (
@@ -2483,6 +2368,25 @@ export function CoursePage({
               studentId={effectiveStudentId}
               studentUsername={user?.username}
               viewerUserId={user?.id}
+              focusSubmissionId={courseFocusSubmissionId}
+              onClearFocusSubmission={() => setCourseFocusSubmissionId(null)}
+              focusAssignmentId={courseFocusAssignmentId}
+              onClearFocusAssignment={() => setCourseFocusAssignmentId(null)}
+              onBack={() => {
+                setCourseFocusAssignmentId(null);
+                setCourseFocusSubmissionId(null);
+                setActiveTab('classwork');
+              }}
+              onOpenCourseClasswork={() => setActiveTab('classwork')}
+              onOpenCourseQuiz={(quizId) => {
+                const matched = availableQuizzes.find((q) => q.id === quizId);
+                if (matched && !isParent && !isTeacher) {
+                  setSelectedQuiz(matched);
+                  setQuizNotice(null);
+                }
+                setActiveTab('quizzes');
+              }}
+              backLabel="Back to Classwork"
             />
           </Suspense>
         </div>

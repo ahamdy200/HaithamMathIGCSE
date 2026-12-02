@@ -1,5 +1,17 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Bell, Calendar, CheckCircle2, ChevronDown, Users, X, ArrowUpRight, Search, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  FolderOpen,
+  Plus,
+  Search,
+  Trash2,
+  TrendingUp,
+  Users,
+  X,
+} from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { COURSES, Course, CourseEnrollment } from './courses';
 import { STUDENTS } from './students';
@@ -20,6 +32,14 @@ import type {
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { TeacherDashboardWorkspace } from '../components/TeacherDashboardWorkspace';
+import {
+  InlineStudentExamUploader,
+  type InlineExamSubmissionSummary,
+} from '../components/InlineStudentExamUploader';
+import {
+  StudentAssignedWorkHub,
+  buildStudentExamSummary,
+} from '../components/StudentAssignedWorkHub';
 
 interface DashboardProps {
   enrollment: CourseEnrollment | null;
@@ -34,8 +54,12 @@ interface DashboardProps {
     nonce: number;
   } | null;
   onRefreshEnrollment: () => Promise<void>;
+  onCoursesChanged?: () => Promise<void> | void;
   onSelectCourse: (courseId: string) => void;
+  onOpenCourseTab?: (courseId: string, tab: 'classwork' | 'people' | 'marks' | 'materials') => void;
+  onOpenQuiz?: (courseId: string, quizId: string) => void;
   onSelectView: (view: string) => void;
+  onOpenAssignmentInStudio?: (assignmentId: string) => void;
   onHoverTopicChange?: (topic: string) => void;
 }
 
@@ -48,8 +72,12 @@ export function DashboardPage({
   onOpenNotification,
   focusTarget = null,
   onRefreshEnrollment,
+  onCoursesChanged,
   onSelectCourse,
+  onOpenCourseTab,
+  onOpenQuiz,
   onSelectView,
+  onOpenAssignmentInStudio,
   onHoverTopicChange,
 }: DashboardProps) {
   const { user } = useAuth();
@@ -90,6 +118,8 @@ export function DashboardPage({
   const [groupAssignments, setGroupAssignments] = useState<HomeworkAssignmentRecord[]>([]);
   const [studentLessons, setStudentLessons] = useState<TeacherLessonRecord[]>([]);
   const [studentExams, setStudentExams] = useState<MonthlyExamRecord[]>([]);
+  const [studentQuizzes, setStudentQuizzes] = useState<any[]>([]);
+  const [studentSubmissions, setStudentSubmissions] = useState<any[]>([]);
   const [studentRevisions, setStudentRevisions] = useState<RevisionPackRecord[]>([]);
   const [studentPastPapers, setStudentPastPapers] = useState<PastPaperRecord[]>([]);
 
@@ -114,6 +144,14 @@ export function DashboardPage({
   const [courseBoardFilter, setCourseBoardFilter] = useState<'all' | 'edexcel' | 'cambridge' | 'foundation'>('all');
   const [courseSearch, setCourseSearch] = useState<string>('');
   const [showCsvImportModal, setShowCsvImportModal] = useState<boolean>(false);
+  const [showCreateClassModal, setShowCreateClassModal] = useState<boolean>(false);
+  const [newClassName, setNewClassName] = useState<string>('');
+  const [newClassCode, setNewClassCode] = useState<string>('');
+  const [newClassBoard, setNewClassBoard] = useState<string>('IGCSE Mathematics');
+  const [newClassColor, setNewClassColor] = useState<string>('#163252');
+  const [newClassDesc, setNewClassDesc] = useState<string>('');
+  const [creatingClass, setCreatingClass] = useState<boolean>(false);
+  const [createClassError, setCreateClassError] = useState<string | null>(null);
   const [assignPickerOpen, setAssignPickerOpen] = useState<boolean>(false);
   const [parentPickerOpen, setParentPickerOpen] = useState<boolean>(false);
   const [studentPickerQuery, setStudentPickerQuery] = useState<string>('');
@@ -175,6 +213,55 @@ export function DashboardPage({
     }
   }, [isTeacher]);
 
+  const handleCreateCustomClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClassName.trim() || creatingClass) return;
+    setCreatingClass(true);
+    setCreateClassError(null);
+    try {
+      const res = await fetch(apiUrl('/api/courses'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          name: newClassName.trim(),
+          code: newClassCode.trim(),
+          board: newClassBoard.trim() || 'IGCSE Mathematics',
+          color: newClassColor,
+          description: newClassDesc.trim(),
+        }),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok || !parsed.data?.success) {
+        throw new Error(parsed.error || 'Could not create class.');
+      }
+      setNewClassName('');
+      setNewClassCode('');
+      setNewClassBoard('IGCSE Mathematics');
+      setNewClassDesc('');
+      setShowCreateClassModal(false);
+      await onCoursesChanged?.();
+    } catch (err: any) {
+      setCreateClassError(err?.message || 'Could not create class.');
+    } finally {
+      setCreatingClass(false);
+    }
+  };
+
+  const handleDeleteCustomClass = async (courseId: string, courseName: string) => {
+    if (!window.confirm(`Remove custom class "${courseName}"?`)) return;
+    try {
+      const res = await fetch(apiUrl(`/api/courses/${courseId}`), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
+      if (res.ok) {
+        await onCoursesChanged?.();
+      }
+    } catch {
+      // ignore transient errors
+    }
+  };
+
   const handleDismissDemoBooking = async (bookingId: string) => {
     try {
       const res = await fetch(apiUrl(`/api/demo-bookings/${bookingId}`), {
@@ -229,35 +316,41 @@ export function DashboardPage({
     return () => clearInterval(timer);
   }, [loadTeacherData, loadParentData, isTeacher]);
 
-  useEffect(() => {
+  const loadStudentAssignedWork = useCallback(() => {
     if (isTeacher || enrollment?.status !== 'approved' || !enrollment.courseId) return;
     const cid = encodeURIComponent(enrollment.courseId);
     const headers = portalAuthHeaders();
-    const fetchAssignments = () => {
-      Promise.all([
-        fetch(apiUrl(`/api/assignments?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
-        fetch(apiUrl(`/api/lessons?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
-        fetch(apiUrl(`/api/monthly-exams?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
-        fetch(apiUrl(`/api/revisions?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
-        fetch(apiUrl(`/api/past-papers?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
-      ])
-        .then(([aD, lD, eD, rD, pD]) => {
-          if (Array.isArray(aD?.assignments)) setGroupAssignments(aD.assignments);
-          if (Array.isArray(lD?.lessons)) setStudentLessons(lD.lessons);
-          if (Array.isArray(eD?.exams)) setStudentExams(eD.exams);
-          if (Array.isArray(rD?.revisions)) setStudentRevisions(rD.revisions);
-          if (Array.isArray(pD?.pastPapers)) setStudentPastPapers(pD.pastPapers);
-        })
-        .catch(() => {});
-    };
-    fetchAssignments();
+    Promise.all([
+      fetch(apiUrl(`/api/assignments?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(apiUrl(`/api/lessons?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(apiUrl(`/api/monthly-exams?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(apiUrl(`/api/quizzes?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(apiUrl(`/api/submissions?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(apiUrl(`/api/revisions?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(apiUrl(`/api/past-papers?courseId=${cid}`), { headers }).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([aD, lD, eD, qD, sD, rD, pD]) => {
+        if (Array.isArray(aD?.assignments)) setGroupAssignments(aD.assignments);
+        if (Array.isArray(lD?.lessons)) setStudentLessons(lD.lessons);
+        if (Array.isArray(eD?.exams)) setStudentExams(eD.exams);
+        if (Array.isArray(qD?.quizzes)) setStudentQuizzes(qD.quizzes);
+        if (Array.isArray(sD?.submissions)) setStudentSubmissions(sD.submissions);
+        if (Array.isArray(rD?.revisions)) setStudentRevisions(rD.revisions);
+        if (Array.isArray(pD?.pastPapers)) setStudentPastPapers(pD.pastPapers);
+      })
+      .catch(() => {});
+  }, [isTeacher, enrollment?.status, enrollment?.courseId]);
+
+  useEffect(() => {
+    if (isTeacher || enrollment?.status !== 'approved' || !enrollment.courseId) return;
+    loadStudentAssignedWork();
     const timer = setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) {
-        fetchAssignments();
+        loadStudentAssignedWork();
       }
     }, 10000);
     return () => clearInterval(timer);
-  }, [isTeacher, enrollment?.status, enrollment?.courseId]);
+  }, [loadStudentAssignedWork, isTeacher, enrollment?.status, enrollment?.courseId]);
 
   const greeting = () => {
     const h = new Date().getHours();
@@ -755,95 +848,311 @@ export function DashboardPage({
   });
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8">
-      {/* Blue Notebook Hero Banner */}
-      <div className="relative navy-notebook-banner rounded-2xl p-6 sm:p-8 shadow-lg border border-[#2a4d77] overflow-hidden">
-        <div className="pointer-events-none absolute -right-12 -top-8 w-[420px] h-[270px]">
-          <LessonSketchSvg
-            topicText={hoveredCourseTopic || featuredContinueCourse?.name || 'Pythagoras Algebra'}
-            courseId={hoveredCourseId || featuredContinueCourse?.id}
-            variant="watermark"
-            watermarkTone="dark"
-          />
-        </div>
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-          <div className="lg:col-span-7 space-y-4">
-            <div className="flex items-center gap-3 flex-wrap">
-              <img
-                src={`${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`}
-                alt="Mr. Haitham Crest"
-                className="w-12 h-12 rounded-2xl object-cover shadow-lg ring-2 ring-sky-200/30 bg-[#163252] shrink-0"
-              />
-            </div>
-
-            <h1 className="text-3xl sm:text-4xl font-bold math-serif leading-tight tracking-tight text-white">
-              {isTeacher ? (
-                <>
-                  {greeting()}, Mr. Haitham.
-                  <br />
-                  <span className="text-sky-200/90 font-normal">Educator Studio &amp; Marking Hub</span>
-                </>
-              ) : (
-                <>
-                  Math makes sense.
-                  <br />
-                  Just not all at once.
-                </>
-              )}
-            </h1>
-
-            <p className="text-xs sm:text-sm text-sky-100/85 max-w-lg leading-relaxed">
-              {isTeacher
-                ? 'Review student homework, upload Explain PDFs and YouTube lessons across course folders, and send parent reports cleanly.'
-                : `${greeting()}, ${user?.fullName?.split(' ')[0]}! Some topics take a second explanation. Watch a lesson, try it yourself, and take your time.`}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                onClick={() => onSelectView('homework-studio')}
-                className="px-4 py-2.5 rounded-xl bg-white text-[#163252] hover:bg-sky-50 text-xs font-bold transition shadow-sm"
-              >
-                {isTeacher ? 'Homework Checking' : 'Submit Homework & Reports'}
-              </button>
-              {isTeacher ? (
-                <button
-                  onClick={() => {
-                    if (featuredContinueCourse) {
-                      onSelectCourse(featuredContinueCourse.id);
-                      onSelectView('course');
-                    }
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-[#dce6f0] hover:bg-white text-[#163252] text-xs font-bold transition shadow-sm"
-                >
-                  Open Course Folders &amp; Uploads
-                </button>
-              ) : (
-                <button
-                  onClick={() => {
-                    if (studentCourse) {
-                      onSelectCourse(studentCourse.id);
-                      onSelectView('course');
-                    }
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/25 text-xs font-semibold transition"
-                >
-                  Open {studentCourse?.name || 'Course'} &darr;
-                </button>
-              )}
-              <span className="teacher-handwriting text-base text-sky-200/80 ml-1">
-                We&apos;ll get there together.
+    <div className="max-w-6xl mx-auto space-y-6">
+      {/* Slim One-Line Blue Notebook Bar */}
+      <div className="relative navy-notebook-banner rounded-2xl px-5 py-3 shadow-md border border-[#2a4d77] overflow-hidden">
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={`${import.meta.env.BASE_URL}assets/haitham-logo.png?v=2`}
+              alt="Mr. Haitham Crest"
+              className="w-9 h-9 rounded-xl object-cover shadow-sm ring-2 ring-sky-200/30 bg-[#163252] shrink-0"
+            />
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+              <h1 className="text-base sm:text-lg font-bold math-serif text-white truncate">
+                {isTeacher
+                  ? `${greeting()}, Mr. Haitham.`
+                  : `${greeting()}, ${user?.fullName?.split(' ')[0] || 'Student'}.`}
+              </h1>
+              <span className="text-xs text-sky-200/90 truncate">
+                {isTeacher
+                  ? 'Educator Studio & Marking Hub'
+                  : 'Math makes sense — take your time, one step at a time.'}
               </span>
             </div>
           </div>
 
-          {/* Smart Topic-Aware Blueprint Chalkboard Sketch */}
-          <div className="lg:col-span-5">
-            <LessonSketchSvg
-              topicText={hoveredCourseTopic || featuredContinueCourse?.name || 'Pythagoras Algebra'}
-              courseId={hoveredCourseId || featuredContinueCourse?.id}
-              variant="hero"
-            />
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isTeacher && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateClassError(null);
+                  setShowCreateClassModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#13294B] text-xs font-extrabold transition shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create Class</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectView('homework-studio')}
+              className="px-3.5 py-2 rounded-xl bg-white text-[#163252] hover:bg-sky-50 text-xs font-bold transition shadow-sm"
+            >
+              {isTeacher ? 'Homework Checking' : 'Homework & Reports'}
+            </button>
+            {isTeacher ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (featuredContinueCourse) {
+                    onOpenCourseTab
+                      ? onOpenCourseTab(featuredContinueCourse.id, 'materials')
+                      : (() => {
+                          onSelectCourse(featuredContinueCourse.id);
+                          onSelectView('course');
+                        })();
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-semibold transition"
+              >
+                Course Folders
+              </button>
+            ) : (
+              studentCourse && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectCourse(studentCourse.id);
+                    onSelectView('course');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-semibold transition"
+                >
+                  Open {studentCourse.name} &rarr;
+                </button>
+              )
+            )}
           </div>
+        </div>
+      </div>
+
+      {/* Google Classroom-Style Classes Grid (Directly Below One-Line Bar) */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="text-xl font-bold text-[#13294B] math-serif">
+              {isTeacher ? 'Classes' : 'Your Class'}
+            </h2>
+            <span className="text-xs font-semibold text-slate-500">
+              ({visibleCourses.length})
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isTeacher && (
+              <>
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'edexcel', label: 'Edexcel' },
+                      { id: 'cambridge', label: 'Cambridge' },
+                      { id: 'foundation', label: 'Pre-IGCSE' },
+                    ] as const
+                  ).map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setCourseBoardFilter(pill.id)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                        courseBoardFilter === pill.id
+                          ? 'bg-[#163252] text-white border-[#163252]'
+                          : 'bg-white text-[#355070] border-[#E5E7EB] hover:bg-[#eef4fa]'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={courseSearch}
+                    onChange={(e) => setCourseSearch(e.target.value)}
+                    placeholder="Filter classes..."
+                    className="ps-8 pe-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs text-slate-800 w-44 sm:w-56 outline-none focus:border-[#163252]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateClassError(null);
+                    setShowCreateClassModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#163252] hover:bg-[#0f243d] text-white text-xs font-bold shadow-xs transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Class</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className={`grid gap-4 ${isTeacher ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 max-w-2xl'}`}>
+          {filteredDashboardCourses.map((course) => {
+            const visibleMatCount = isTeacher
+              ? course.materials.length
+              : course.materials.filter((m) => !m.teacherOnly).length;
+            const enrolledCount = approvedEnrollments.filter((e) => e.courseId === course.id).length;
+            const accentColor = course.color || '#163252';
+            return (
+              <div
+                key={course.id}
+                onMouseEnter={() => {
+                  const topic = `${course.name} ${course.description}`;
+                  setHoveredCourseTopic(topic);
+                  setHoveredCourseId(course.id);
+                  onHoverTopicChange?.(topic);
+                }}
+                onMouseLeave={() => {
+                  setHoveredCourseTopic('');
+                  setHoveredCourseId('');
+                  onHoverTopicChange?.('');
+                }}
+                className="bg-white rounded-2xl border border-[#DCE5F0] overflow-hidden hover:border-[#163252] hover:shadow-md transition group flex flex-col justify-between shadow-2xs"
+              >
+                {/* Google Classroom-Style Colored Navy Header Band */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectCourse(course.id);
+                    onSelectView('course');
+                  }}
+                  className="w-full text-left relative h-24 p-4 flex flex-col justify-between overflow-hidden"
+                  style={{
+                    background: `linear-gradient(135deg, ${accentColor} 0%, #163252 100%)`,
+                  }}
+                >
+                  <div className="pointer-events-none absolute -right-4 -bottom-6 w-36 h-28 opacity-20">
+                    <LessonSketchSvg
+                      topicText={course.name}
+                      courseId={course.id}
+                      variant="watermark"
+                      watermarkTone="dark"
+                    />
+                  </div>
+                  <div className="relative z-10 pr-10">
+                    <h3 className="font-bold text-white text-base sm:text-lg leading-tight truncate group-hover:underline">
+                      {course.name}
+                    </h3>
+                    <p className="text-[11px] text-sky-100/90 font-medium truncate mt-0.5">
+                      {course.code} &middot; {course.board}
+                    </p>
+                  </div>
+                  <span className="relative z-10 text-[10px] text-sky-100/80 font-medium">
+                    {course.teacher}
+                  </span>
+                  <div
+                    className="absolute right-3 -bottom-5 w-11 h-11 rounded-full bg-[#163252] border-2 border-white text-white flex items-center justify-center font-serif font-extrabold text-sm shadow-md"
+                    aria-hidden="true"
+                  >
+                    {course.icon || 'H'}
+                  </div>
+                </button>
+
+                {/* Clean Card Body */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectCourse(course.id);
+                    onSelectView('course');
+                  }}
+                  className="w-full text-left px-4 pt-6 pb-3 flex-1 flex flex-col justify-between space-y-2"
+                >
+                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                    {course.description}
+                  </p>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                    <span>
+                      {enrolledCount} {enrolledCount === 1 ? 'student' : 'students'}
+                    </span>
+                    <span>
+                      {visibleMatCount} study {visibleMatCount === 1 ? 'file' : 'files'}
+                    </span>
+                  </div>
+                </button>
+
+                {/* Bottom Action Strip (Image 4 Grading Icon + Folder + People + Open) */}
+                <div className="px-3 py-2 border-t border-slate-100 bg-[#fafbfd] flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectCourse(course.id);
+                      onSelectView('course');
+                    }}
+                    className="text-[11px] font-bold text-[#163252] hover:underline px-1.5 py-1 rounded"
+                  >
+                    Open Classwork
+                  </button>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      title={isTeacher ? 'Open Class Grading (Grades)' : 'Open My Grades'}
+                      aria-label={`Open grading for ${course.name}`}
+                      onClick={() => {
+                        if (onOpenCourseTab) {
+                          onOpenCourseTab(course.id, 'marks');
+                        } else {
+                          onSelectCourse(course.id);
+                          onSelectView('course');
+                        }
+                      }}
+                      className="p-2 rounded-full text-slate-600 hover:bg-[#eef4fa] hover:text-[#163252] transition"
+                    >
+                      <TrendingUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title={`Open folders & materials for "${course.name}"`}
+                      aria-label={`Open folders for ${course.name}`}
+                      onClick={() => {
+                        if (onOpenCourseTab) {
+                          onOpenCourseTab(course.id, 'materials');
+                        } else {
+                          onSelectCourse(course.id);
+                          onSelectView('course');
+                        }
+                      }}
+                      className="p-2 rounded-full text-slate-600 hover:bg-[#eef4fa] hover:text-[#163252] transition"
+                    >
+                      <FolderOpen className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title={`People in "${course.name}"`}
+                      aria-label={`People in ${course.name}`}
+                      onClick={() => {
+                        if (onOpenCourseTab) {
+                          onOpenCourseTab(course.id, 'people');
+                        } else {
+                          onSelectCourse(course.id);
+                          onSelectView('course');
+                        }
+                      }}
+                      className="p-2 rounded-full text-slate-600 hover:bg-[#eef4fa] hover:text-[#163252] transition"
+                    >
+                      <Users className="w-4 h-4" />
+                    </button>
+                    {isTeacher && course.isCustom && (
+                      <button
+                        type="button"
+                        title={`Delete custom class "${course.name}"`}
+                        aria-label={`Delete ${course.name}`}
+                        onClick={() => void handleDeleteCustomClass(course.id, course.name)}
+                        className="p-2 rounded-full text-slate-400 hover:bg-red-50 hover:text-red-700 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -852,7 +1161,7 @@ export function DashboardPage({
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white rounded-xl border border-[#E5E7EB] p-4 shadow-2xs">
-              <p className="text-3xl font-bold text-[#13294B] math-serif">{COURSES.length}</p>
+              <p className="text-3xl font-bold text-[#13294B] math-serif">{visibleCourses.length}</p>
               <p className="text-xs text-slate-500 mt-1">Math Classes &amp; Groups</p>
             </div>
             <div
@@ -1594,44 +1903,46 @@ export function DashboardPage({
         );
       })()}
 
-      {/* Student Active Assigned Homework Banner */}
-      {!isTeacher && groupAssignments.length > 0 && (
-        <div className="bg-white rounded-2xl border border-[#d3dfec] p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-[#163252]">
-                Assigned Homework — {enrollment?.courseTitle}
-              </h2>
-              <p className="text-xs text-gray-500">
-                Select an assignment under Homework &amp; Reports to read full instructions and submit before the due date.
-              </p>
-            </div>
-            <button
-              onClick={() => onSelectView('homework-studio')}
-              className="px-3.5 py-2 rounded-xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-bold transition"
-            >
-              Open &amp; Submit &rarr;
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {groupAssignments.map((hw) => (
-              <div key={hw.id} className="rounded-xl border border-[#dce6f0] bg-[#eef4fa]/70 p-3.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-sm text-gray-900">{hw.title}</span>
-                  {hw.dueDate && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                      Due: {new Date(hw.dueDate).toLocaleString('en-GB')}
-                    </span>
-                  )}
-                </div>
-                {hw.instructions && (
-                  <p className="text-xs text-gray-600 leading-relaxed whitespace-pre-wrap">{hw.instructions}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Student Unified Assigned Work & Exams Hub */}
+      {!isTeacher &&
+        (groupAssignments.length > 0 || studentExams.length > 0 || studentQuizzes.length > 0) && (
+          <StudentAssignedWorkHub
+            courseId={enrollment?.courseId || studentCourse?.id || 'year-9'}
+            courseTitle={enrollment?.courseTitle || studentCourse?.name}
+            assignments={groupAssignments}
+            quizzes={studentQuizzes}
+            monthlyExams={studentExams}
+            submissions={studentSubmissions}
+            onOpenClasswork={
+              studentCourse
+                ? () => {
+                    onSelectCourse(studentCourse.id);
+                    onSelectView('course');
+                  }
+                : undefined
+            }
+            onOpenStudioAll={() => onSelectView('homework-studio')}
+            onSelectHomework={(assignmentId) => {
+              if (onOpenAssignmentInStudio) {
+                onOpenAssignmentInStudio(assignmentId);
+              } else {
+                onSelectView('homework-studio');
+              }
+            }}
+            onSelectQuiz={(quizId) => {
+              if (studentCourse) {
+                if (onOpenQuiz) {
+                  onOpenQuiz(studentCourse.id, quizId);
+                } else {
+                  onSelectCourse(studentCourse.id);
+                  onSelectView('course');
+                }
+              }
+            }}
+            onViewSubmission={() => onSelectView('homework-studio')}
+            onRefresh={loadStudentAssignedWork}
+          />
+        )}
 
       {isTeacher && (
         <TeacherDashboardWorkspace
@@ -1738,32 +2049,47 @@ export function DashboardPage({
                   }`}
                 >
                   <h3 className="text-xs font-bold text-[#13294B]">Monthly Exams ({studentExams.length})</h3>
-                  {studentExams.map((ex) => (
-                    <div
-                      key={ex.id}
-                      className={`text-xs text-slate-700 border-t border-slate-100 pt-1.5 space-y-0.5 rounded px-1.5 py-1 ${
-                        highlightedItemId === ex.id ? 'bg-amber-50/80 ring-1 ring-amber-300' : ''
-                      }`}
-                    >
-                      <p className="font-semibold">{ex.title} ({ex.maxMarks}m)</p>
-                      {ex.examDate && <p className="text-[10px] text-slate-500">Date: {ex.examDate}</p>}
-                      {ex.examFileUrl && (
-                        <a
-                          href={ex.examFileUrl.startsWith('/api/') ? apiUrl(ex.examFileUrl) : ex.examFileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[#1B365D] font-semibold hover:underline inline-block"
-                        >
-                          {ex.examFileName || 'Open Exam File'} &rarr;
-                        </a>
-                      )}
-                      {ex.scores?.[0] && (
-                        <p className="text-emerald-700 font-bold">
-                          Your Score: {ex.scores[0].earnedMarks} / {ex.maxMarks}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                  {studentExams.map((ex) => {
+                    const examSummary = buildStudentExamSummary(ex, studentSubmissions);
+                    return (
+                      <div
+                        key={ex.id}
+                        className={`text-xs text-slate-700 border-t border-slate-100 pt-1.5 space-y-0.5 rounded px-1.5 py-1 ${
+                          highlightedItemId === ex.id ? 'bg-amber-50/80 ring-1 ring-amber-300' : ''
+                        }`}
+                      >
+                        <p className="font-semibold">{ex.title} ({ex.maxMarks}m)</p>
+                        {ex.examDate && <p className="text-[10px] text-slate-500">Exam Date: {ex.examDate}</p>}
+                        {ex.dueDate && (
+                          <p className="text-[10px] font-bold text-amber-800">
+                            Due: {new Date(ex.dueDate).toLocaleString('en-GB')}
+                          </p>
+                        )}
+                        {ex.examFileUrl && (
+                          <a
+                            href={ex.examFileUrl.startsWith('/api/') ? apiUrl(ex.examFileUrl) : ex.examFileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#1B365D] font-semibold hover:underline inline-block"
+                          >
+                            {ex.examFileName || 'Open Exam File'} &rarr;
+                          </a>
+                        )}
+                        <InlineStudentExamUploader
+                          examId={ex.id}
+                          examTitle={ex.title}
+                          courseId={ex.courseId || enrollment?.courseId || 'year-9'}
+                          courseTitle={enrollment?.courseTitle}
+                          maxMarks={ex.maxMarks}
+                          dueDate={ex.dueDate || ex.examDate}
+                          existingSubmission={examSummary}
+                          compact
+                          onSubmitted={loadStudentAssignedWork}
+                          onViewGradedReport={() => onSelectView('homework-studio')}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               )}
               {studentRevisions.length > 0 && (
@@ -1859,130 +2185,135 @@ export function DashboardPage({
           </div>
         )}
 
-      {/* Course Grid (Blue Notebook Classes & Syllabi) */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#4c698a] block">
-              02 / YOUR CLASSES
-            </span>
-            <h2 className="text-2xl font-bold text-[#13294B] math-serif mt-0.5">
-              {isTeacher ? 'Your Classes & Syllabi' : 'Your Approved Course'}
-            </h2>
-          </div>
-          <span className="text-xs font-medium text-slate-500">
-            {isTeacher ? `${COURSES.length} active groups this term.` : 'All lessons, materials & homework inside.'}
-          </span>
-        </div>
-
-        {isTeacher && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', label: 'All courses' },
-                  { id: 'edexcel', label: 'Edexcel' },
-                  { id: 'cambridge', label: 'Cambridge' },
-                  { id: 'foundation', label: 'Pre-IGCSE / Y6–Y9' },
-                ] as const
-              ).map((pill) => (
-                <button
-                  key={pill.id}
-                  type="button"
-                  onClick={() => setCourseBoardFilter(pill.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                    courseBoardFilter === pill.id
-                      ? 'bg-[#1B365D] text-white border-[#1B365D]'
-                      : 'bg-white text-[#355070] border-[#E5E7EB] hover:bg-[#eef4fa]'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              ))}
-            </div>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={courseSearch}
-                onChange={(e) => setCourseSearch(e.target.value)}
-                placeholder="Search courses or syllabus..."
-                className="ps-8 pe-3.5 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs text-slate-800 w-64 outline-none focus:border-[#1B365D]"
-              />
-            </div>
-          </div>
-        )}
-
-        <div className={`grid gap-4 ${isTeacher ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 max-w-2xl'}`}>
-          {filteredDashboardCourses.map((course, idx) => {
-            const visibleMatCount = isTeacher
-              ? course.materials.length
-              : course.materials.filter((m) => !m.teacherOnly).length;
-            const numLabel = String(idx + 1).padStart(2, '0');
-            const enrolledCount = approvedEnrollments.filter((e) => e.courseId === course.id).length;
-            return (
+      {/* Create New Class Modal */}
+      {isTeacher && showCreateClassModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create New Class"
+          onClick={() => setShowCreateClassModal(false)}
+        >
+          <div
+            className="bg-white border border-[#DCE5F0] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#13294B] math-serif">
+                  Create New Class
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Add a new class or group to your Classes grid, Sidebar, and Lesson Builder.
+                </p>
+              </div>
               <button
-                key={course.id}
-                onMouseEnter={() => {
-                  const topic = `${course.name} ${course.description}`;
-                  setHoveredCourseTopic(topic);
-                  setHoveredCourseId(course.id);
-                  onHoverTopicChange?.(topic);
-                }}
-                onMouseLeave={() => {
-                  setHoveredCourseTopic('');
-                  setHoveredCourseId('');
-                  onHoverTopicChange?.('');
-                }}
-                onClick={() => {
-                  onSelectCourse(course.id);
-                  onSelectView('course');
-                }}
-                className="bg-white rounded-2xl border border-[#E5E7EB] overflow-hidden text-left hover:border-[#1B365D] hover:shadow-md transition group flex flex-col justify-between shadow-2xs"
+                type="button"
+                onClick={() => setShowCreateClassModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-[#F7F6F2]"
               >
-                <div className="relative w-full">
-                  <span className="absolute top-2 left-2.5 z-10 text-[10px] font-mono font-bold text-[#13294B]/70">
-                    {numLabel}
-                  </span>
-                  <LessonSketchSvg
-                    topicText=""
-                    courseId={course.id}
-                    variant="card"
-                    labelOverride={course.code}
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {createClassError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                {createClassError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateCustomClass} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#13294B] mb-1">
+                  Class Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newClassName}
+                  onChange={(e) => setNewClassName(e.target.value)}
+                  placeholder="e.g., Grade 10 — Additional Maths"
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE5F0] text-xs outline-none focus:border-[#163252]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#13294B] mb-1">
+                    Class Code / Group
+                  </label>
+                  <input
+                    type="text"
+                    value={newClassCode}
+                    onChange={(e) => setNewClassCode(e.target.value)}
+                    placeholder="e.g., 0606 · Group A"
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE5F0] text-xs outline-none focus:border-[#163252]"
                   />
                 </div>
-
-                <div className="p-4 flex-1 flex flex-col justify-between w-full space-y-3">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-[#5b7797]">
-                        {course.board}
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        {enrolledCount} {enrolledCount === 1 ? 'student' : 'students'}
-                      </span>
-                    </div>
-                    <h3 className="font-bold text-[#13294B] math-serif text-base mt-1 group-hover:text-[#1B365D] transition leading-snug">
-                      {course.name}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      {visibleMatCount} study {visibleMatCount === 1 ? 'file' : 'files'}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 w-full text-[11px] text-slate-500">
-                    <span>{course.code}</span>
-                    <span className="inline-flex items-center gap-1 text-[#1B365D] font-bold group-hover:translate-x-0.5 transition-transform">
-                      <span>Open course</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#13294B] mb-1">
+                    Board / Subtitle
+                  </label>
+                  <input
+                    type="text"
+                    value={newClassBoard}
+                    onChange={(e) => setNewClassBoard(e.target.value)}
+                    placeholder="e.g., Cambridge IGCSE"
+                    className="w-full px-3 py-2 rounded-xl border border-[#DCE5F0] text-xs outline-none focus:border-[#163252]"
+                  />
                 </div>
-              </button>
-            );
-          })}
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#13294B] mb-1.5">
+                  Card Header Theme
+                </label>
+                <div className="flex items-center gap-2">
+                  {['#163252', '#1d4ed8', '#0f766e', '#6d28d9', '#b45309'].map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => setNewClassColor(col)}
+                      className={`w-7 h-7 rounded-full border-2 transition ${
+                        newClassColor === col ? 'border-slate-900 scale-110' : 'border-white shadow-xs'
+                      }`}
+                      style={{ backgroundColor: col }}
+                      aria-label={`Select color ${col}`}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#13294B] mb-1">
+                  Description (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newClassDesc}
+                  onChange={(e) => setNewClassDesc(e.target.value)}
+                  placeholder="Topics, schedule, or group notes..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE5F0] text-xs outline-none focus:border-[#163252]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateClassModal(false)}
+                  className="px-4 py-2 rounded-xl border border-[#DCE5F0] text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingClass || !newClassName.trim()}
+                  className="px-4 py-2 rounded-xl bg-[#163252] hover:bg-[#0f243d] disabled:opacity-50 text-white text-xs font-bold transition"
+                >
+                  {creatingClass ? 'Creating...' : 'Create Class'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
-      </div>
+      )}
 
       <TeacherBioCard />
     </div>
