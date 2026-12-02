@@ -157,7 +157,7 @@ export function BookFreeDemoModal({ isOpen, onClose }: BookFreeDemoModalProps) {
   };
 
   const configuredWhatsapp = String(
-    (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || ''
+    (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || '201009970992'
   ).replace(/\D/g, '');
   const whatsappText = confirmed
     ? `Hello Mr. Haitham, I booked a Free 30-Min Live Demo (${confirmed.level}) for ${confirmed.name} on ${confirmed.targetDate} at ${confirmed.timeSlot} (${
