@@ -69,6 +69,14 @@ export interface QuizQuestion {
   marks: number;
 }
 
+export interface ClassroomAttachment {
+  id: string;
+  type: 'file' | 'link';
+  name: string;
+  url: string;
+  size?: string;
+}
+
 export interface QuizDefinition {
   id: string;
   courseId: string;
@@ -86,6 +94,7 @@ export interface QuizDefinition {
   quizModelAnswerUrl?: string;
   quizModelAnswerFileName?: string;
   quizModelAnswer?: string;
+  attachments?: ClassroomAttachment[];
   dueDate?: string;
   questions: QuizQuestion[];
   createdAt: string;
@@ -191,6 +200,7 @@ export interface HomeworkAssignmentRecord {
   worksheetPdfUrl?: string;
   worksheetPdfName?: string;
   worksheetPdfSize?: string;
+  attachments?: ClassroomAttachment[];
   createdAt: string;
   createdBy: string;
 }
@@ -447,6 +457,7 @@ export interface ClassroomClassworkItem {
   gradingSystem?: GradingSystem;
   resourceUrl?: string;
   resourceName?: string;
+  attachments?: ClassroomAttachment[];
   hasModelKey?: boolean;
   lessonId?: string;
   createdAt: string;

@@ -15,6 +15,7 @@ import {
   Folder,
   FolderPlus,
   HelpCircle,
+  Link2,
   Lock,
   Pencil,
   Plus,
@@ -422,18 +423,62 @@ export const CourseClassworkView: React.FC<CourseClassworkViewProps> = ({
                     {item.description}
                   </p>
                 )}
-                {item.resourceUrl && (
-                  <a
-                    href={item.resourceUrl.startsWith('/api/') ? apiUrl(item.resourceUrl) : item.resourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-[#DCE5F0] hover:border-[#1B365D] text-xs font-bold text-[#163252] transition shadow-2xs"
-                  >
-                    {item.kind === 'video' ? <Video className="w-4 h-4 text-rose-600" /> : <FileText className="w-4 h-4 text-[#163252]" />}
-                    <span className="truncate max-w-[260px]">{item.resourceName || 'Open Attached Resource'}</span>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                  </a>
-                )}
+                {(() => {
+                  const combinedAtts: Array<{ id: string; type: 'video' | 'file' | 'link'; name: string; url: string; size?: string }> = [];
+                  const seenUrls = new Set<string>();
+                  if (item.resourceUrl) {
+                    const isFile = item.resourceUrl.startsWith('/api/course-materials/file/');
+                    combinedAtts.push({
+                      id: `primary_${item.id}`,
+                      type: item.kind === 'video' ? 'video' : isFile ? 'file' : 'link',
+                      name: item.resourceName || (item.kind === 'video' ? 'Watch Video' : 'Open Attached Resource'),
+                      url: item.resourceUrl,
+                    });
+                    seenUrls.add(item.resourceUrl);
+                  }
+                  if (Array.isArray(item.attachments)) {
+                    for (const att of item.attachments) {
+                      if (!att?.url || seenUrls.has(att.url)) continue;
+                      seenUrls.add(att.url);
+                      combinedAtts.push({
+                        id: att.id,
+                        type: att.type === 'file' ? 'file' : 'link',
+                        name: att.name,
+                        url: att.url,
+                        size: att.size,
+                      });
+                    }
+                  }
+                  if (combinedAtts.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-2">
+                      {combinedAtts.map((att) => (
+                        <a
+                          key={att.id}
+                          href={att.url.startsWith('/api/') ? apiUrl(att.url) : att.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-[#DCE5F0] hover:border-[#1B365D] text-xs font-bold text-[#163252] transition shadow-2xs"
+                        >
+                          {att.type === 'video' ? (
+                            <Video className="w-4 h-4 text-rose-600 shrink-0" />
+                          ) : att.type === 'link' ? (
+                            <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-[#163252] shrink-0" />
+                          )}
+                          <span className="truncate max-w-[240px]">{att.name}</span>
+                          {att.size && (
+                            <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                              ({att.size})
+                            </span>
+                          )}
+                          <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        </a>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Google Classroom 3-Column Big Counter Block (Teacher) */}
@@ -588,6 +633,38 @@ export const CourseClassworkView: React.FC<CourseClassworkViewProps> = ({
       </div>
     );
   };
+
+  if (createModalState.open) {
+    return (
+      <CreateClassworkModal
+        isOpen={createModalState.open}
+        mode={createModalState.mode}
+        courseId={courseId}
+        courseTitle={courseTitle}
+        topics={topics}
+        defaultTopicId={createModalState.defaultTopicId}
+        editingItem={createModalState.editingItem || null}
+        onClose={() => setCreateModalState((s) => ({ ...s, open: false, editingItem: null }))}
+        onCreated={(msg) => {
+          flashNotice('ok', msg);
+          void onRefresh();
+        }}
+      />
+    );
+  }
+
+  if (reviewItem) {
+    return (
+      <ReviewWorkModal
+        isOpen={Boolean(reviewItem)}
+        item={reviewItem}
+        backLabel="Back to Classwork"
+        onClose={() => setReviewItemId(null)}
+        onUpdated={onRefresh}
+        onOpenFullAiGrader={onOpenFullAiGrader}
+      />
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -941,30 +1018,6 @@ export const CourseClassworkView: React.FC<CourseClassworkViewProps> = ({
           )}
         </div>
       )}
-
-      {/* Modals */}
-      <CreateClassworkModal
-        isOpen={createModalState.open}
-        mode={createModalState.mode}
-        courseId={courseId}
-        courseTitle={courseTitle}
-        topics={topics}
-        defaultTopicId={createModalState.defaultTopicId}
-        editingItem={createModalState.editingItem || null}
-        onClose={() => setCreateModalState((s) => ({ ...s, open: false, editingItem: null }))}
-        onCreated={(msg) => {
-          flashNotice('ok', msg);
-          void onRefresh();
-        }}
-      />
-
-      <ReviewWorkModal
-        isOpen={Boolean(reviewItem)}
-        item={reviewItem}
-        onClose={() => setReviewItemId(null)}
-        onUpdated={onRefresh}
-        onOpenFullAiGrader={onOpenFullAiGrader}
-      />
     </div>
   );
 };

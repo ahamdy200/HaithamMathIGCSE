@@ -236,11 +236,11 @@ export function AppSidebar({
 
   return (
     <>
-      {/* Desktop synchronized flow spacer */}
+      {/* Desktop synchronized flow spacer — always matches live sidebar width so main content shrinks smoothly and never gets overlaid */}
       <div
         aria-hidden="true"
         className={`hidden md:block shrink-0 ${WIDTH_TRANSITION} ${
-          isDesktopCollapsed ? 'md:w-[68px]' : 'md:w-[240px]'
+          isRailOnly ? 'md:w-[68px]' : 'md:w-[240px]'
         }`}
       />
 
@@ -271,16 +271,12 @@ export function AppSidebar({
         onMouseEnter={handleAsidePointerEnterOrMove}
         onMouseMove={handleAsidePointerEnterOrMove}
         onMouseLeave={handleAsideMouseLeave}
-        className={`fixed top-0 left-0 z-50 h-[100dvh] bg-[#163252] text-[#F8FAFC] border-r border-[#2A4D77] flex flex-col w-[240px] ${WIDTH_TRANSITION} ${
+        className={`fixed top-0 left-0 z-50 md:z-30 h-[100dvh] bg-[#163252] text-[#F8FAFC] border-r border-[#2A4D77] flex flex-col w-[240px] ${WIDTH_TRANSITION} ${
           isRailOnly ? 'md:w-[68px]' : 'md:w-[240px]'
         } ${
           isOpenMobile
             ? 'translate-x-0 shadow-2xl'
             : '-translate-x-full md:translate-x-0'
-        } ${
-          isDesktopCollapsed && isHoverPeek && !isOpenMobile
-            ? 'md:shadow-[12px_0_32px_rgba(19,41,75,0.42)]'
-            : ''
         }`}
       >
         {/* Seam-mounted directional toggle button */}

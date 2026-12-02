@@ -2349,6 +2349,14 @@ interface DirectorySeatUser {
   createdAt: string;
 }
 
+interface ClassroomAttachmentRecord {
+  id: string;
+  type: 'file' | 'link';
+  name: string;
+  url: string;
+  size?: string;
+}
+
 interface HomeworkAssignmentRecord {
   id: string;
   courseId: string;
@@ -2366,6 +2374,7 @@ interface HomeworkAssignmentRecord {
   worksheetPdfUrl?: string;
   worksheetPdfName?: string;
   worksheetPdfSize?: string;
+  attachments?: ClassroomAttachmentRecord[];
   createdAt: string;
   createdBy: string;
 }
@@ -2458,6 +2467,9 @@ const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   '.docx',
   '.ppt',
   '.pptx',
+  '.xls',
+  '.xlsx',
+  '.csv',
   '.txt',
   '.md',
 ]);
@@ -2492,6 +2504,46 @@ function sanitizeResourceHref(raw?: unknown): string | null {
   return sanitizeHttpUrl(trimmed);
 }
 
+function sanitizeClassroomAttachments(raw: unknown): ClassroomAttachmentRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClassroomAttachmentRecord[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawUrl = (entry as any).url;
+    const safeUrl = sanitizeResourceHref(rawUrl);
+    if (!safeUrl || seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+    const kind: 'file' | 'link' =
+      (entry as any).type === 'file' || safeUrl.startsWith('/api/course-materials/file/')
+        ? 'file'
+        : 'link';
+    const rawName = String((entry as any).name || '').trim();
+    const fallbackName =
+      kind === 'link'
+        ? (() => {
+            try {
+              const u = new URL(safeUrl);
+              return u.hostname.replace(/^www\./, '') + (u.pathname !== '/' ? u.pathname.slice(0, 32) : '');
+            } catch {
+              return safeUrl.slice(0, 48);
+            }
+          })()
+        : 'Attached File';
+    out.push({
+      id:
+        String((entry as any).id || '').trim() ||
+        `att_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      type: kind,
+      name: (rawName || fallbackName).slice(0, 160),
+      url: safeUrl,
+      size: (entry as any).size ? String((entry as any).size).trim().slice(0, 40) : undefined,
+    });
+    if (out.length >= 15) break;
+  }
+  return out;
+}
+
 function hasValidMagicBytes(buf: Buffer, ext: string): boolean {
   if (buf.length === 0) return false;
   if (ext === '.pdf') {
@@ -2520,10 +2572,10 @@ function hasValidMagicBytes(buf: Buffer, ext: string): boolean {
       buf.subarray(8, 12).toString('ascii') === 'WEBP'
     );
   }
-  if (ext === '.docx' || ext === '.pptx') {
+  if (ext === '.docx' || ext === '.pptx' || ext === '.xlsx') {
     return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
   }
-  if (ext === '.doc' || ext === '.ppt') {
+  if (ext === '.doc' || ext === '.ppt' || ext === '.xls') {
     return (
       buf.length >= 8 &&
       buf[0] === 0xd0 &&
@@ -2532,7 +2584,7 @@ function hasValidMagicBytes(buf: Buffer, ext: string): boolean {
       buf[3] === 0xe0
     );
   }
-  if (ext === '.txt' || ext === '.md') {
+  if (ext === '.txt' || ext === '.md' || ext === '.csv') {
     return !buf.subarray(0, 512).includes(0);
   }
   return false;
@@ -5192,6 +5244,7 @@ app.get('/api/courses/:courseId/videos', requirePortalAuth, (req: Request, res: 
 app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const {
     title,
+    description = '',
     duration = '15:00',
     youtubeUrl,
     url,
@@ -5200,7 +5253,9 @@ app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request,
     subFolderId = '',
     hiddenForStudents = false,
     sendNotification = true,
+    attachments = [],
   } = req.body || {};
+  const cleanAttachments = sanitizeClassroomAttachments(attachments);
   const rawVideoUrl = youtubeUrl || url;
   if (!title || !rawVideoUrl) {
     return res.status(400).json({ success: false, error: 'Video title and URL are required.' });
@@ -5218,10 +5273,12 @@ app.post('/api/courses/:courseId/videos', requireLeadTeacherAuth, (req: Request,
   const item = {
     id: `yt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     title: String(title).trim(),
+    description: String(description || '').trim() || undefined,
     duration: String(duration).trim(),
     thumbnail: '',
     url: safeUrl,
     youtubeUrl: safeUrl,
+    attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
     dueDate: cleanDue,
     majorFolderId: cleanMajor,
     subFolderId: cleanSub,
@@ -5354,6 +5411,7 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
     ensureDataDirs();
     const {
       title,
+      description = '',
       category = 'explain',
       majorFolderId = '',
       subFolderId = '',
@@ -5368,12 +5426,14 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
       modelAnswerUrl = '',
       modelAnswer = '',
       sendNotification = true,
+      attachments = [],
     } = req.body || {};
 
     if (!title || !String(title).trim()) {
       return res.status(400).json({ success: false, error: 'Material title is required.' });
     }
 
+    const cleanAttachments = sanitizeClassroomAttachments(attachments);
     const courseId = req.params.courseId;
     const resolvedCategory: 'explain' | 'homework' | 'resource' =
       category === 'homework' || category === 'resource' ? category : 'explain';
@@ -5420,17 +5480,23 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
       }
       finalUrl = safeUrl;
       finalSize = safeUrl.startsWith('/api/') ? 'PDF / Document' : 'External Link';
+    } else if (cleanAttachments.length > 0) {
+      finalUrl = cleanAttachments[0].url;
+      finalSize = cleanAttachments[0].size || (cleanAttachments[0].type === 'link' ? 'External Link' : 'File');
+      finalType = cleanAttachments[0].type === 'link' ? 'link' : 'pdf';
     } else {
-      return res.status(400).json({ success: false, error: 'Upload a PDF/document file or enter an external URL.' });
+      return res.status(400).json({ success: false, error: 'Upload a file or add a link attachment.' });
     }
 
     const cleanDue = String(dueDate || '').trim() || undefined;
     const item = {
       id: `mat_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       title: String(title).trim(),
+      description: String(description || '').trim() || undefined,
       type: finalType,
       size: finalSize,
       url: finalUrl,
+      attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
       category: resolvedCategory,
       majorFolderId: resolvedMajorFolderId,
       subFolderId: resolvedSubFolderId,
@@ -5866,10 +5932,16 @@ app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
     quizModelAnswerUrl = '',
     quizModelAnswerFileName = '',
     quizModelAnswer = '',
+    attachments = [],
     maxMarks,
   } = req.body || {};
+  const cleanAttachments = sanitizeClassroomAttachments(attachments);
   const cleanQuestions = Array.isArray(questions) ? questions : [];
-  if (!courseId || !title || (cleanQuestions.length === 0 && !String(quizFileUrl || '').trim() && !String(instructions || '').trim())) {
+  const effectiveQuizFileUrl =
+    sanitizeResourceHref(quizFileUrl) || cleanAttachments[0]?.url || undefined;
+  const effectiveQuizFileName =
+    String(quizFileName || '').trim() || cleanAttachments[0]?.name || undefined;
+  if (!courseId || !title || (cleanQuestions.length === 0 && !effectiveQuizFileUrl && !String(instructions || '').trim())) {
     return res.status(400).json({
       success: false,
       error: 'courseId, title, and either questions (Excel/manual) or a Quiz/Essay PDF/prompt are required.',
@@ -5881,12 +5953,12 @@ app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
   const inferredFormat =
     quizFormat ||
     (normalizedKind === 'essay'
-      ? quizFileUrl
+      ? effectiveQuizFileUrl
         ? 'essay_pdf'
         : 'essay'
       : cleanQuestions.some((q: any) => q?.type === 'mcq')
       ? 'mcq_excel'
-      : quizFileUrl
+      : effectiveQuizFileUrl
       ? 'mcq_pdf'
       : 'mcq_excel');
   const computedMax =
@@ -5900,11 +5972,12 @@ app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
     status: normalizedStatus,
     maxMarks: computedMax,
     dueDate: String(dueDate || '').trim() || undefined,
-    quizFileUrl: sanitizeResourceHref(quizFileUrl) || undefined,
-    quizFileName: String(quizFileName || '').trim() || undefined,
+    quizFileUrl: effectiveQuizFileUrl,
+    quizFileName: effectiveQuizFileName,
     quizModelAnswerUrl: sanitizeResourceHref(quizModelAnswerUrl) || undefined,
     quizModelAnswerFileName: String(quizModelAnswerFileName || '').trim() || undefined,
     quizModelAnswer: String(quizModelAnswer || '').trim() || undefined,
+    attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
     title: String(title).trim(),
     kind: normalizedKind,
     quizFormat: inferredFormat,
@@ -5956,6 +6029,8 @@ app.patch('/api/quizzes/:id', requireLeadTeacherAuth, (req: Request, res: Respon
   const b = req.body || {};
   const nextStatus: 'published' | 'draft' =
     b.status === 'draft' ? 'draft' : b.status === 'published' ? 'published' : prev.status || 'published';
+  const nextAttachments =
+    b.attachments !== undefined ? sanitizeClassroomAttachments(b.attachments) : prev.attachments;
   const updated = {
     ...prev,
     title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
@@ -5964,10 +6039,19 @@ app.patch('/api/quizzes/:id', requireLeadTeacherAuth, (req: Request, res: Respon
     dueDate: b.dueDate !== undefined ? String(b.dueDate || '').trim() || undefined : prev.dueDate,
     instructions: b.instructions !== undefined ? String(b.instructions).trim() : prev.instructions,
     maxMarks: b.maxMarks !== undefined ? Math.max(0, Number(b.maxMarks) || 0) : prev.maxMarks,
+    attachments: nextAttachments && nextAttachments.length > 0 ? nextAttachments : undefined,
     quizFileUrl:
-      b.quizFileUrl !== undefined ? sanitizeResourceHref(b.quizFileUrl) || undefined : prev.quizFileUrl,
+      b.quizFileUrl !== undefined
+        ? sanitizeResourceHref(b.quizFileUrl) || undefined
+        : b.attachments !== undefined
+        ? nextAttachments?.[0]?.url || undefined
+        : prev.quizFileUrl,
     quizFileName:
-      b.quizFileName !== undefined ? String(b.quizFileName || '').trim() || undefined : prev.quizFileName,
+      b.quizFileName !== undefined
+        ? String(b.quizFileName || '').trim() || undefined
+        : b.attachments !== undefined
+        ? nextAttachments?.[0]?.name || undefined
+        : prev.quizFileName,
   };
   state.customQuizzes[idx] = updated;
   let notification: PortalNotification | null = null;
@@ -7052,11 +7136,13 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       worksheetFileBase64 = null,
       worksheetFileName = '',
       worksheetUrl = '',
+      attachments = [],
     } = req.body || {};
 
     if (!courseId || !title || !String(title).trim()) {
       return res.status(400).json({ success: false, error: 'Group (courseId) and homework title are required.' });
     }
+    const cleanAttachments = sanitizeClassroomAttachments(attachments);
 
     let extractedAssignmentKeyText = String(modelAnswerKeyText || '').trim();
     if (modelKeyFileBase64 && typeof modelKeyFileBase64 === 'string') {
@@ -7126,6 +7212,10 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       if (!finalWorksheetName) {
         finalWorksheetName = `${String(title).trim()}.pdf`;
       }
+    } else if (cleanAttachments.length > 0) {
+      finalWorksheetUrl = cleanAttachments[0].url;
+      finalWorksheetName = cleanAttachments[0].name;
+      finalWorksheetSize = cleanAttachments[0].size;
     }
 
     const normalizedStatus: 'published' | 'draft' = status === 'draft' ? 'draft' : 'published';
@@ -7149,6 +7239,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       worksheetPdfUrl: finalWorksheetUrl,
       worksheetPdfName: finalWorksheetName,
       worksheetPdfSize: finalWorksheetSize,
+      attachments: cleanAttachments.length > 0 ? cleanAttachments : undefined,
       createdAt: new Date().toISOString(),
       createdBy: 'Mr. Haitham Hussien',
     };
@@ -7273,6 +7364,8 @@ app.patch('/api/assignments/:id', requireLeadTeacherAuth, (req: Request, res: Re
   const b = req.body || {};
   const nextStatus: 'published' | 'draft' =
     b.status === 'draft' ? 'draft' : b.status === 'published' ? 'published' : prev.status || 'published';
+  const nextAttachments =
+    b.attachments !== undefined ? sanitizeClassroomAttachments(b.attachments) : prev.attachments;
   const updated: HomeworkAssignmentRecord = {
     ...prev,
     title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
@@ -7285,10 +7378,19 @@ app.patch('/api/assignments/:id', requireLeadTeacherAuth, (req: Request, res: Re
         ? b.gradingSystem
         : prev.gradingSystem,
     status: nextStatus,
+    attachments: nextAttachments && nextAttachments.length > 0 ? nextAttachments : undefined,
     worksheetPdfUrl:
-      b.worksheetPdfUrl !== undefined ? sanitizeResourceHref(b.worksheetPdfUrl) || undefined : prev.worksheetPdfUrl,
+      b.worksheetPdfUrl !== undefined
+        ? sanitizeResourceHref(b.worksheetPdfUrl) || undefined
+        : b.attachments !== undefined
+        ? nextAttachments?.[0]?.url || undefined
+        : prev.worksheetPdfUrl,
     worksheetPdfName:
-      b.worksheetPdfName !== undefined ? String(b.worksheetPdfName || '').trim() || undefined : prev.worksheetPdfName,
+      b.worksheetPdfName !== undefined
+        ? String(b.worksheetPdfName || '').trim() || undefined
+        : b.attachments !== undefined
+        ? nextAttachments?.[0]?.name || undefined
+        : prev.worksheetPdfName,
     modelAnswerKeyText:
       b.modelAnswerKeyText !== undefined
         ? String(b.modelAnswerKeyText || '').trim() || undefined
@@ -7845,6 +7947,7 @@ app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Re
       gradingSystem: a.gradingSystem,
       resourceUrl: a.worksheetPdfUrl || undefined,
       resourceName: a.worksheetPdfName || undefined,
+      attachments: Array.isArray(a.attachments) && a.attachments.length > 0 ? a.attachments : undefined,
       hasModelKey: Boolean(a.modelAnswerKeyText && a.modelAnswerKeyText.trim().length > 10),
       lessonId: a.lessonId || undefined,
       createdAt: a.createdAt,
@@ -7915,6 +8018,7 @@ app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Re
       gradingSystem: q.gradingSystem || 'edexcel',
       resourceUrl: q.quizFileUrl || undefined,
       resourceName: q.quizFileName || undefined,
+      attachments: Array.isArray(q.attachments) && q.attachments.length > 0 ? q.attachments : undefined,
       lessonId: q.lessonId || undefined,
       createdAt: q.createdAt,
       counts: computed.counts,
@@ -8071,7 +8175,9 @@ app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Re
       id: m.id,
       kind: 'material',
       title: m.title,
-      description: m.category === 'resource' ? 'Teacher Resource' : m.category === 'homework' ? 'Worksheet PDF' : 'Study Material',
+      description:
+        m.description ||
+        (m.category === 'resource' ? 'Teacher Resource' : m.category === 'homework' ? 'Worksheet PDF' : 'Study Material'),
       topicId: m.majorFolderId || undefined,
       status: m.hiddenForStudents || m.teacherOnly ? 'draft' : 'published',
       hiddenForStudents: Boolean(m.hiddenForStudents || m.teacherOnly),
@@ -8079,6 +8185,7 @@ app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Re
       dueDate: m.dueDate || undefined,
       resourceUrl: m.url || undefined,
       resourceName: m.title,
+      attachments: Array.isArray(m.attachments) && m.attachments.length > 0 ? m.attachments : undefined,
       createdAt: m.createdAt || new Date().toISOString(),
     });
   }
@@ -8091,7 +8198,7 @@ app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Re
       id: v.id,
       kind: 'video',
       title: v.title,
-      description: v.duration ? `Video Lesson · ${v.duration}` : 'Video Lesson',
+      description: v.description || (v.duration ? `Video Lesson · ${v.duration}` : 'Video Lesson'),
       topicId: v.majorFolderId || undefined,
       status: v.hiddenForStudents ? 'draft' : 'published',
       hiddenForStudents: Boolean(v.hiddenForStudents),
@@ -8099,6 +8206,7 @@ app.get('/api/courses/:courseId/classroom-overview', requirePortalAuth, (req: Re
       dueDate: v.dueDate || undefined,
       resourceUrl: v.url || undefined,
       resourceName: v.title,
+      attachments: Array.isArray(v.attachments) && v.attachments.length > 0 ? v.attachments : undefined,
       createdAt: v.createdAt || new Date().toISOString(),
     });
   }

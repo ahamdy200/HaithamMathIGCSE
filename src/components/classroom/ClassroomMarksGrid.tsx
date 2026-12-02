@@ -136,6 +136,20 @@ export const ClassroomMarksGrid: React.FC<ClassroomMarksGridProps> = ({
     XLSX.writeFile(wb, `${safeName}_Marks_Gradebook.xlsx`);
   };
 
+  if (reviewTarget) {
+    return (
+      <ReviewWorkModal
+        isOpen
+        item={reviewTarget.item}
+        initialStudentId={reviewTarget.studentId}
+        backLabel="Back to Grades"
+        onClose={() => setReviewTarget(null)}
+        onUpdated={onRefresh}
+        onOpenFullAiGrader={onOpenFullAiGrader}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-[#DCE5F0] p-4 shadow-2xs">
@@ -392,15 +406,6 @@ export const ClassroomMarksGrid: React.FC<ClassroomMarksGridProps> = ({
           </div>
         </div>
       )}
-
-      <ReviewWorkModal
-        isOpen={Boolean(reviewTarget)}
-        item={reviewTarget?.item || null}
-        initialStudentId={reviewTarget?.studentId ?? null}
-        onClose={() => setReviewTarget(null)}
-        onUpdated={onRefresh}
-        onOpenFullAiGrader={onOpenFullAiGrader}
-      />
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -22,6 +23,7 @@ interface ReviewWorkModalProps {
   isOpen: boolean;
   item: ClassroomClassworkItem | null;
   initialStudentId?: number | null;
+  backLabel?: string;
   onClose: () => void;
   onUpdated: () => Promise<void> | void;
   onOpenFullAiGrader?: (submissionId?: string | null) => void;
@@ -42,6 +44,7 @@ export const ReviewWorkModal: React.FC<ReviewWorkModalProps> = ({
   isOpen,
   item,
   initialStudentId = null,
+  backLabel = 'Back to Classwork',
   onClose,
   onUpdated,
   onOpenFullAiGrader,
@@ -199,18 +202,20 @@ export const ReviewWorkModal: React.FC<ReviewWorkModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
+      className="w-full bg-white rounded-2xl border border-[#DCE5F0] shadow-sm overflow-hidden flex flex-col min-h-[70vh]"
       aria-label={`Review Work: ${item.title}`}
-      onClick={onClose}
     >
-      <div
-        className="w-full max-w-6xl bg-white rounded-2xl border border-[#DCE5F0] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Bar */}
-        <div className="bg-[#163252] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      {/* Top Bar */}
+      <div className="bg-[#163252] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-bold transition shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{backLabel}</span>
+          </button>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-bold uppercase tracking-wider">
@@ -230,6 +235,7 @@ export const ReviewWorkModal: React.FC<ReviewWorkModalProps> = ({
             </div>
             <h2 className="text-base font-bold mt-0.5">{item.title}</h2>
           </div>
+        </div>
 
           <div className="flex items-center gap-2 flex-wrap">
             {draftCount > 0 && (
@@ -519,7 +525,6 @@ export const ReviewWorkModal: React.FC<ReviewWorkModalProps> = ({
             )}
           </div>
         </div>
-      </div>
     </div>
   );
 };
