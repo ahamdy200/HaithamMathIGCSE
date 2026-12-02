@@ -134,8 +134,8 @@ export const TeacherRevisionsPage: React.FC = () => {
       showNotice(
         'ok',
         isEditing
-          ? `Updated revision "${form.title.trim()}".`
-          : `Added revision "${form.title.trim()}".`
+          ? `Updated revision "${form.title.trim()}".${data?.notification ? ' Students notified.' : ''}`
+          : `Added revision "${form.title.trim()}".${data?.notification ? ' Students notified.' : ''}`
       );
       setEditingId(null);
       setForm({ ...DEFAULT_FORM, courseId: form.courseId });

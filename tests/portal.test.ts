@@ -416,6 +416,59 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.equal(lessonCreate.status, 200);
     const lessonId = lessonCreate.json?.lesson?.id;
     assert.ok(lessonId);
+    // Lesson with HW + Quiz + Video/Extra Sheets creates 3 separate targeted notifications
+    const createdLessonNotifs = lessonCreate.json?.notificationsCreated || [];
+    assert.equal(createdLessonNotifs.length, 3);
+    const hwNotif = createdLessonNotifs.find((n: any) => n.type === 'homework');
+    const quizNotif = createdLessonNotifs.find((n: any) => n.type === 'quiz');
+    const matNotif = createdLessonNotifs.find((n: any) => n.type === 'lesson');
+    assert.equal(hwNotif?.targetView, 'homework-studio');
+    assert.equal(quizNotif?.targetView, 'course');
+    assert.equal(quizNotif?.targetTab, 'quizzes');
+    assert.equal(matNotif?.targetView, 'course');
+    assert.equal(matNotif?.targetTab, 'materials');
+
+    // Verify HW synced to /api/assignments and Quiz synced to /api/quizzes
+    const syncedHwRes = await req('/api/assignments?courseId=year-7', { method: 'GET', headers: studentHeaders });
+    assert.equal(syncedHwRes.status, 200);
+    assert.ok((syncedHwRes.json?.assignments || []).some((a: any) => a.lessonId === lessonId));
+
+    const syncedQuizRes = await req('/api/quizzes?courseId=year-7', { method: 'GET', headers: studentHeaders });
+    assert.equal(syncedQuizRes.status, 200);
+    assert.ok((syncedQuizRes.json?.quizzes || []).some((q: any) => q.lessonId === lessonId));
+
+    // HW-only lesson should emit ONLY 1 homework notification (no quiz or generic lesson alert)
+    const hwOnlyLesson = await req('/api/lessons', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        name: 'Homework-Only Algebra Lesson',
+        courseId: 'year-7',
+        courseTitle: 'Year 7',
+        homeworkTitle: 'Algebra Sheet 1',
+        homeworkMaxMarks: 20,
+        quizMaxMarks: 10, // default marks with no quiz title/prompt/file must NOT trigger quiz alert
+      }),
+    });
+    assert.equal(hwOnlyLesson.status, 200);
+    assert.equal(hwOnlyLesson.json?.notificationsCreated?.length, 1);
+    assert.equal(hwOnlyLesson.json?.notificationsCreated?.[0]?.type, 'homework');
+    const hwOnlyId = hwOnlyLesson.json?.lesson?.id;
+
+    // Adding ONLY a quiz to that lesson later emits ONLY 1 quiz notification (does not re-notify HW)
+    const addQuizLater = await req(`/api/lessons/${hwOnlyId}`, {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({
+        quizTitle: 'Algebra Mini Quiz',
+        quizPrompt: 'Solve 3x + 5 = 20',
+        quizMaxMarks: 10,
+      }),
+    });
+    assert.equal(addQuizLater.status, 200);
+    assert.equal(addQuizLater.json?.notificationsCreated?.length, 1);
+    assert.equal(addQuizLater.json?.notificationsCreated?.[0]?.type, 'quiz');
+    await req(`/api/lessons/${hwOnlyId}`, { method: 'DELETE', headers: edHeaders });
 
     const lessonsAsStudent = await req('/api/lessons?courseId=year-7', {
       method: 'GET',
@@ -565,6 +618,54 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     assert.equal(ppEdit.status, 200);
     const ppDel = await req(`/api/past-papers/${ppId}`, { method: 'DELETE', headers: edHeaders });
     assert.equal(ppDel.status, 200);
+
+    // 9b. Verify notifications for Monthly Exam, Revision, Past Paper & Student Report reach approved Year 7 student
+    const y7Exam = await req('/api/monthly-exams', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ title: 'Y7 Term Exam', courseId: 'year-7', courseTitle: 'Year 7', maxMarks: 40 }),
+    });
+    assert.equal(y7Exam.status, 200);
+    assert.equal(y7Exam.json?.notification?.type, 'monthly_exam');
+    const y7Rev = await req('/api/revisions', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ title: 'Y7 Revision Pack', courseId: 'year-7', courseTitle: 'Year 7', topic: 'Algebra' }),
+    });
+    assert.equal(y7Rev.status, 200);
+    assert.equal(y7Rev.json?.notification?.type, 'revision');
+    const y7Pp = await req('/api/past-papers', {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ title: 'Y7 Checkpoint Paper', board: 'Cambridge', courseId: 'year-7', courseTitle: 'Year 7' }),
+    });
+    assert.equal(y7Pp.status, 200);
+    assert.equal(y7Pp.json?.notification?.type, 'past_paper');
+
+    const reportNotifyRes = await req(`/api/reports/student/${regStudentId}/notify`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({ studentName: 'Reg Test Student', note: 'Great progress!' }),
+    });
+    assert.equal(reportNotifyRes.status, 200);
+    assert.equal(reportNotifyRes.json?.notification?.type, 'report');
+    assert.equal(reportNotifyRes.json?.notification?.targetView, 'progress');
+
+    // Fetch notifications as student WITHOUT passing courseId -> backend resolves from approved enrollment
+    const stuNotifsRes = await req('/api/notifications', { method: 'GET', headers: studentHeaders });
+    assert.equal(stuNotifsRes.status, 200);
+    const stuNotifTypes = new Set((stuNotifsRes.json?.notifications || []).map((n: any) => n.type));
+    assert.ok(stuNotifTypes.has('homework'));
+    assert.ok(stuNotifTypes.has('quiz'));
+    assert.ok(stuNotifTypes.has('lesson'));
+    assert.ok(stuNotifTypes.has('monthly_exam'));
+    assert.ok(stuNotifTypes.has('revision'));
+    assert.ok(stuNotifTypes.has('past_paper'));
+    assert.ok(stuNotifTypes.has('report'));
+
+    await req(`/api/monthly-exams/${y7Exam.json.exam.id}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/revisions/${y7Rev.json.revision.id}`, { method: 'DELETE', headers: edHeaders });
+    await req(`/api/past-papers/${y7Pp.json.pastPaper.id}`, { method: 'DELETE', headers: edHeaders });
 
     const activityRes = await req('/api/assistants/activity', { method: 'GET', headers: edHeaders });
     assert.equal(activityRes.status, 200);
@@ -762,6 +863,21 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
     const taSummary = taTrackerRes.json?.summaries?.find((s: any) => s.actorUsername === 'assistant');
     assert.ok(taSummary);
     assert.ok(taSummary.homeworkGraded >= 1);
+
+    // Lead teacher receives assistant_activity notification; assistant does not receive self-notifications
+    const teacherNotifs = await req('/api/notifications', { method: 'GET', headers: edHeaders });
+    assert.equal(teacherNotifs.status, 200);
+    assert.ok(
+      (teacherNotifs.json?.notifications || []).some(
+        (n: any) => n.type === 'assistant_activity' && n.targetView === 'assistants-tracker'
+      )
+    );
+    const taNotifs = await req('/api/notifications', { method: 'GET', headers: taHeaders });
+    assert.equal(taNotifs.status, 200);
+    assert.equal(
+      (taNotifs.json?.notifications || []).some((n: any) => n.type === 'assistant_activity'),
+      false
+    );
 
     // Verify email status endpoint (lead teacher allowed, assistant blocked)
     const emailStatusTeacher = await req('/api/email/status', { method: 'GET', headers: edHeaders });

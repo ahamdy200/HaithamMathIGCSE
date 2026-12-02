@@ -72,10 +72,14 @@ export interface QuizQuestion {
 export interface QuizDefinition {
   id: string;
   courseId: string;
+  lessonId?: string;
   title: string;
   kind: 'quiz' | 'essay';
   gradingSystem: GradingSystem;
   instructions: string;
+  quizFileUrl?: string;
+  quizFileName?: string;
+  dueDate?: string;
   questions: QuizQuestion[];
   createdAt: string;
 }
@@ -167,6 +171,7 @@ export interface HomeworkAssignmentRecord {
   id: string;
   courseId: string;
   courseTitle: string;
+  lessonId?: string;
   title: string;
   instructions: string;
   dueDate: string;
@@ -193,15 +198,35 @@ export interface CourseMajorFolder {
   subFolders: CourseSubFolder[];
 }
 
+export type PortalNotificationType =
+  | 'assignment'
+  | 'homework'
+  | 'quiz'
+  | 'lesson'
+  | 'monthly_exam'
+  | 'revision'
+  | 'past_paper'
+  | 'report'
+  | 'submission'
+  | 'assistant_activity';
+
 export interface PortalNotification {
   id: string;
   recipientRole: 'student' | 'parent' | 'teacher' | 'all';
   courseId?: string;
   studentId?: number;
   submissionId?: string;
+  lessonId?: string;
+  assignmentId?: string;
+  quizId?: string;
+  targetView?: 'dashboard' | 'course' | 'homework-studio' | 'progress' | 'assistants-tracker';
+  targetTab?: 'materials' | 'quizzes' | 'homework';
+  targetSection?: 'lessons' | 'monthly-exams' | 'revisions' | 'past-papers';
+  targetItemId?: string;
+  actionLabel?: string;
   title: string;
   message: string;
-  type: 'assignment' | 'report' | 'submission';
+  type: PortalNotificationType;
   dueDate?: string;
   createdAt: string;
   readByUserIds: number[];

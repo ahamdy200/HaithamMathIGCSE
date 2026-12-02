@@ -39,6 +39,7 @@ import {
 import { COURSES } from '../educato/courses';
 import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
 import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
+import { getNotificationMeta } from '../utils/notificationMeta';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
 import { computeGradeForSystem, recalculateReportTotals } from '../utils/gradingRules';
@@ -61,6 +62,9 @@ interface StudentHomeworkPortalProps {
   viewerUserId?: number;
   focusSubmissionId?: string | null;
   onClearFocusSubmission?: () => void;
+  focusAssignmentId?: string | null;
+  onClearFocusAssignment?: () => void;
+  onOpenNotification?: (notif: PortalNotification) => void;
   onNotificationsUpdated?: () => void;
   onSwitchToModelKey?: () => void;
 }
@@ -470,6 +474,9 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   viewerUserId,
   focusSubmissionId = null,
   onClearFocusSubmission,
+  focusAssignmentId = null,
+  onClearFocusAssignment,
+  onOpenNotification,
   onNotificationsUpdated,
   onSwitchToModelKey,
 }) => {
@@ -675,8 +682,13 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   };
 
   const handleSelectHomeworkFromNotification = async (notif: PortalNotification) => {
-    const strippedTitle = notif.title.replace(/^New Homework:\s*/i, '').trim().toLowerCase();
+    const targetId = notif.assignmentId || notif.targetItemId || '';
+    const strippedTitle = notif.title
+      .replace(/^(?:New|Updated)\s+Homework:\s*/i, '')
+      .trim()
+      .toLowerCase();
     const matched =
+      (targetId ? groupAssignments.find((a) => a.id === targetId || a.lessonId === notif.lessonId) : undefined) ||
       groupAssignments.find((a) => a.title.trim().toLowerCase() === strippedTitle) ||
       groupAssignments.find((a) => notif.dueDate && a.dueDate === notif.dueDate) ||
       groupAssignments[0];
@@ -687,6 +699,19 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     }
     await handleMarkPortalNotificationRead(notif.id);
   };
+
+  useEffect(() => {
+    if (!focusAssignmentId || isTeacher || groupAssignments.length === 0) return;
+    const matched = groupAssignments.find(
+      (a) => a.id === focusAssignmentId || a.lessonId === focusAssignmentId
+    );
+    if (matched) {
+      setSelectedAssignmentId(matched.id);
+      setAssignment(matched.title);
+      showToast('info', `Opened assigned homework: "${matched.title}".`);
+    }
+    onClearFocusAssignment?.();
+  }, [focusAssignmentId, groupAssignments, isTeacher, onClearFocusAssignment]);
 
   const handleCreateGroupAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1905,6 +1930,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                   <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
                     {displayedNotifications.map((notif) => {
                       const isUnread = !notif.readByUserIds.includes(effectiveViewerUserId);
+                      const meta = getNotificationMeta(notif);
+                      const isHwNotif = notif.type === 'homework' || notif.type === 'assignment';
                       return (
                         <div
                           key={notif.id}
@@ -1921,6 +1948,11 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                                   New
                                 </span>
                               )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wider ${meta.pillClass}`}
+                              >
+                                {meta.label}
+                              </span>
                               <span className="font-bold text-slate-900">{notif.title}</span>
                             </div>
                             <span className="text-[10px] text-slate-400 shrink-0">
@@ -1939,15 +1971,23 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                               <span />
                             )}
                             <div className="flex items-center gap-2">
-                              {notif.type === 'assignment' && !isParent && (
+                              {isHwNotif && !isParent ? (
                                 <button
                                   type="button"
                                   onClick={() => handleSelectHomeworkFromNotification(notif)}
                                   className="px-2.5 py-1 rounded-lg bg-[#163252] hover:bg-[#0f243d] text-white text-[11px] font-bold transition"
                                 >
-                                  Select Homework &rarr;
+                                  {meta.actionLabel}
                                 </button>
-                              )}
+                              ) : onOpenNotification ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenNotification(notif)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#163252] hover:bg-[#0f243d] text-white text-[11px] font-bold transition"
+                                >
+                                  {meta.actionLabel}
+                                </button>
+                              ) : null}
                               {isUnread && (
                                 <button
                                   type="button"

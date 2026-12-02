@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
   CalendarClock,
   CheckCircle2,
   ExternalLink,
@@ -225,11 +226,24 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
       const parsed = await safeParseJson<any>(res);
       if (!parsed.ok) throw new Error(parsed.error || parsed.data?.error || 'Could not save lesson.');
 
+      const sentLabels = Array.isArray(parsed.data?.notificationsCreated)
+        ? parsed.data.notificationsCreated
+            .map((n: any) =>
+              n.type === 'homework'
+                ? 'Homework'
+                : n.type === 'quiz'
+                ? 'Quiz'
+                : 'Lesson Material'
+            )
+            .filter(Boolean)
+        : [];
+      const notifSuffix =
+        sentLabels.length > 0 ? ` Separate student alerts sent: ${sentLabels.join(' + ')}.` : '';
       showNotice(
         'ok',
         isEditing
-          ? `Lesson "${form.name.trim()}" updated successfully.`
-          : `Lesson "${form.name.trim()}" created and assigned to ${selectedCourse?.name || form.courseId}.`
+          ? `Lesson "${form.name.trim()}" updated successfully.${notifSuffix}`
+          : `Lesson "${form.name.trim()}" created for ${selectedCourse?.name || form.courseId}.${notifSuffix}`
       );
       await loadLessons();
       if (isEditing) {
@@ -729,6 +743,49 @@ export const TeacherLessonsPage: React.FC<TeacherLessonsPageProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Live Auto-Notification Preview */}
+            {(() => {
+              const hasHw = Boolean(
+                form.homeworkTitle.trim() || form.homeworkNotes.trim() || form.homeworkFileUrl.trim()
+              );
+              const hasQuiz = Boolean(
+                form.quizTitle.trim() || form.quizPrompt.trim() || form.quizFileUrl.trim()
+              );
+              const hasMat = Boolean(
+                form.youtubeUrl.trim() || form.extraSheetsUrl.trim() || form.extraSheetsTitle.trim()
+              );
+              const targetGroupName =
+                COURSES.find((c) => c.id === form.courseId)?.name || form.courseId;
+              return (
+                <div className="rounded-xl border border-[#DCE5F0] bg-[#FAF9F5] px-4 py-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#13294B]">
+                    <Bell className="w-3.5 h-3.5 text-[#1B365D]" />
+                    Auto-Notify ({targetGroupName}):
+                  </span>
+                  {hasHw && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                      Homework → Homework Portal
+                    </span>
+                  )}
+                  {hasQuiz && (
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
+                      Quiz → Course Quizzes
+                    </span>
+                  )}
+                  {hasMat && (
+                    <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
+                      Video / Extra Sheet → Course Materials
+                    </span>
+                  )}
+                  {!hasHw && !hasQuiz && !hasMat && (
+                    <span className="text-slate-500">
+                      Fill Homework, Quiz, or Video/Sheets above to send separate targeted notifications to students.
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Submit Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">

@@ -2352,6 +2352,7 @@ interface HomeworkAssignmentRecord {
   id: string;
   courseId: string;
   courseTitle: string;
+  lessonId?: string;
   title: string;
   instructions: string;
   dueDate: string;
@@ -2365,15 +2366,35 @@ interface HomeworkAssignmentRecord {
   createdBy: string;
 }
 
+type PortalNotificationType =
+  | 'assignment'
+  | 'homework'
+  | 'quiz'
+  | 'lesson'
+  | 'monthly_exam'
+  | 'revision'
+  | 'past_paper'
+  | 'report'
+  | 'submission'
+  | 'assistant_activity';
+
 interface PortalNotification {
   id: string;
   recipientRole: 'student' | 'parent' | 'teacher' | 'all';
   courseId?: string;
   studentId?: number;
   submissionId?: string;
+  lessonId?: string;
+  assignmentId?: string;
+  quizId?: string;
+  targetView?: 'dashboard' | 'course' | 'homework-studio' | 'progress' | 'assistants-tracker';
+  targetTab?: 'materials' | 'quizzes' | 'homework';
+  targetSection?: 'lessons' | 'monthly-exams' | 'revisions' | 'past-papers';
+  targetItemId?: string;
+  actionLabel?: string;
   title: string;
   message: string;
-  type: 'assignment' | 'report' | 'submission';
+  type: PortalNotificationType;
   dueDate?: string;
   createdAt: string;
   readByUserIds: number[];
@@ -3086,6 +3107,285 @@ function resumeOrphanedAutoDrafts() {
   }
 }
 
+function pushPortalNotification(
+  state: PortalState,
+  input: Omit<PortalNotification, 'id' | 'createdAt' | 'readByUserIds'> & { createdAt?: string }
+): PortalNotification {
+  const notif: PortalNotification = {
+    id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    ...input,
+    createdAt: input.createdAt || new Date().toISOString(),
+    readByUserIds: [],
+  };
+  state.notifications = [notif, ...(state.notifications || [])].slice(0, 300);
+  return notif;
+}
+
+function formatFriendlyDeadline(raw?: string): string {
+  if (!raw || !raw.trim()) return '';
+  const trimmed = raw.trim();
+  const parsed = new Date(trimmed.includes('T') ? trimmed : `${trimmed}T00:00`);
+  if (Number.isNaN(parsed.getTime())) return trimmed;
+  return parsed.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: trimmed.includes('T') ? '2-digit' : undefined,
+    minute: trimmed.includes('T') ? '2-digit' : undefined,
+  });
+}
+
+function lessonHasHomework(lesson: any): boolean {
+  return Boolean(
+    String(lesson?.homeworkTitle || '').trim() ||
+      String(lesson?.homeworkNotes || '').trim() ||
+      String(lesson?.homeworkFileUrl || '').trim()
+  );
+}
+
+function lessonHasQuiz(lesson: any): boolean {
+  return Boolean(
+    String(lesson?.quizTitle || '').trim() ||
+      String(lesson?.quizPrompt || '').trim() ||
+      String(lesson?.quizFileUrl || '').trim()
+  );
+}
+
+function lessonHasMaterials(lesson: any): boolean {
+  return Boolean(
+    String(lesson?.youtubeUrl || '').trim() ||
+      String(lesson?.extraSheetsUrl || '').trim() ||
+      String(lesson?.extraSheetsTitle || '').trim()
+  );
+}
+
+function syncLessonToPortalResources(state: PortalState, lesson: any) {
+  const hwId = `hw_lesson_${lesson.id}`;
+  const quizId = `quiz_lesson_${lesson.id}`;
+
+  // Sync Homework -> Homework Portal (state.assignments)
+  state.assignments = (state.assignments || []).filter(
+    (a) => a.id !== hwId && a.lessonId !== lesson.id
+  );
+  if (lessonHasHomework(lesson)) {
+    const hwTitle = String(lesson.homeworkTitle || '').trim() || `${lesson.name} — Homework`;
+    const hwRecord: HomeworkAssignmentRecord = {
+      id: hwId,
+      courseId: lesson.courseId,
+      courseTitle: lesson.courseTitle || lesson.courseId,
+      lessonId: lesson.id,
+      title: hwTitle,
+      instructions:
+        String(lesson.homeworkNotes || '').trim() ||
+        `Homework assigned in lesson "${lesson.name}".${
+          Number(lesson.homeworkMaxMarks) > 0 ? ` Total Marks: ${lesson.homeworkMaxMarks}.` : ''
+        }`,
+      dueDate: String(lesson.deadline || '').trim(),
+      gradingSystem: 'edexcel',
+      modelAnswerKeyTitle:
+        lesson.homeworkModelAnswer || lesson.homeworkModelAnswerUrl ? `${hwTitle} — Model Answer` : undefined,
+      modelAnswerKeyText: String(lesson.homeworkModelAnswer || '').trim() || undefined,
+      worksheetPdfUrl: lesson.homeworkFileUrl || undefined,
+      worksheetPdfName: lesson.homeworkFileName || undefined,
+      createdAt: lesson.createdAt || new Date().toISOString(),
+      createdBy: lesson.createdBy || 'Mr. Haitham Hussien',
+    };
+    state.assignments = [hwRecord, ...state.assignments];
+  }
+
+  // Sync Quiz -> Course Quizzes Tab (state.customQuizzes)
+  state.customQuizzes = (state.customQuizzes || []).filter(
+    (q: any) => q.id !== quizId && q.lessonId !== lesson.id
+  );
+  if (lessonHasQuiz(lesson)) {
+    const qTitle = String(lesson.quizTitle || '').trim() || `${lesson.name} — Quiz`;
+    const qMarks = Math.max(1, Number(lesson.quizMaxMarks) || 10);
+    const qPrompt =
+      String(lesson.quizPrompt || '').trim() ||
+      (lesson.quizFileName
+        ? `Complete the attached quiz sheet (${lesson.quizFileName}) for "${lesson.name}" and submit your answers / working below.`
+        : `Complete the quiz for lesson "${lesson.name}" and submit your full working below.`);
+    const quizRecord = {
+      id: quizId,
+      courseId: lesson.courseId,
+      lessonId: lesson.id,
+      title: qTitle,
+      kind: 'quiz',
+      gradingSystem: 'edexcel',
+      instructions:
+        String(lesson.quizPrompt || '').trim() ||
+        `Quiz assigned in lesson "${lesson.name}". Submit your working for Mr. Haitham's review.`,
+      quizFileUrl: lesson.quizFileUrl || undefined,
+      quizFileName: lesson.quizFileName || undefined,
+      dueDate: String(lesson.deadline || '').trim() || undefined,
+      questions: [
+        {
+          id: `lq_${lesson.id}_1`,
+          prompt: qPrompt,
+          type: 'short',
+          correctAnswer: String(lesson.quizModelAnswer || '').trim(),
+          marks: qMarks,
+        },
+      ],
+      createdAt: lesson.createdAt || new Date().toISOString(),
+    };
+    state.customQuizzes = [quizRecord, ...state.customQuizzes];
+  }
+
+  return { hwId, quizId };
+}
+
+function emitLessonComponentNotifications(
+  state: PortalState,
+  lesson: any,
+  prevLesson: any | null,
+  options: { sendNotifications?: boolean; notifyOnUpdate?: boolean } = {}
+): PortalNotification[] {
+  if (options.sendNotifications === false) return [];
+  const created: PortalNotification[] = [];
+  const dueLabel = formatFriendlyDeadline(lesson.deadline);
+  const hwId = `hw_lesson_${lesson.id}`;
+  const quizId = `quiz_lesson_${lesson.id}`;
+
+  const nowHasHw = lessonHasHomework(lesson);
+  const nowHasQuiz = lessonHasQuiz(lesson);
+  const nowHasMat = lessonHasMaterials(lesson);
+
+  const prevHasHw = prevLesson ? lessonHasHomework(prevLesson) : false;
+  const prevHasQuiz = prevLesson ? lessonHasQuiz(prevLesson) : false;
+  const prevHasMat = prevLesson ? lessonHasMaterials(prevLesson) : false;
+
+  const hwChanged =
+    prevLesson &&
+    nowHasHw &&
+    (prevLesson.homeworkTitle !== lesson.homeworkTitle ||
+      prevLesson.homeworkNotes !== lesson.homeworkNotes ||
+      prevLesson.homeworkFileUrl !== lesson.homeworkFileUrl ||
+      prevLesson.homeworkMaxMarks !== lesson.homeworkMaxMarks ||
+      prevLesson.deadline !== lesson.deadline);
+  const quizChanged =
+    prevLesson &&
+    nowHasQuiz &&
+    (prevLesson.quizTitle !== lesson.quizTitle ||
+      prevLesson.quizPrompt !== lesson.quizPrompt ||
+      prevLesson.quizFileUrl !== lesson.quizFileUrl ||
+      prevLesson.quizMaxMarks !== lesson.quizMaxMarks ||
+      prevLesson.deadline !== lesson.deadline);
+  const matChanged =
+    prevLesson &&
+    nowHasMat &&
+    (prevLesson.youtubeUrl !== lesson.youtubeUrl ||
+      prevLesson.extraSheetsUrl !== lesson.extraSheetsUrl ||
+      prevLesson.extraSheetsTitle !== lesson.extraSheetsTitle);
+
+  const shouldNotifyHw = !prevLesson
+    ? nowHasHw
+    : (!prevHasHw && nowHasHw) || (Boolean(hwChanged) && options.notifyOnUpdate !== false);
+  const shouldNotifyQuiz = !prevLesson
+    ? nowHasQuiz
+    : (!prevHasQuiz && nowHasQuiz) || (Boolean(quizChanged) && options.notifyOnUpdate !== false);
+  const shouldNotifyMat = !prevLesson
+    ? nowHasMat
+    : (!prevHasMat && nowHasMat) || (Boolean(matChanged) && options.notifyOnUpdate !== false);
+
+  if (shouldNotifyHw) {
+    const hwLabel = String(lesson.homeworkTitle || '').trim() || lesson.name;
+    const isUpdate = Boolean(prevLesson && prevHasHw);
+    created.push(
+      pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId: lesson.courseId,
+        lessonId: lesson.id,
+        assignmentId: hwId,
+        targetView: 'homework-studio',
+        targetItemId: hwId,
+        actionLabel: 'Open Homework →',
+        title: `${isUpdate ? 'Updated Homework' : 'New Homework'}: ${hwLabel}`,
+        message: `${lesson.courseTitle} · Lesson: ${lesson.name}${
+          Number(lesson.homeworkMaxMarks) > 0 ? ` · ${lesson.homeworkMaxMarks} marks` : ''
+        }${dueLabel ? ` · Due: ${dueLabel}` : ''}${
+          lesson.homeworkNotes ? ` — ${lesson.homeworkNotes}` : ''
+        }`,
+        type: 'homework',
+        dueDate: lesson.deadline || undefined,
+      })
+    );
+  }
+
+  if (shouldNotifyQuiz) {
+    const qLabel = String(lesson.quizTitle || '').trim() || lesson.name;
+    const isUpdate = Boolean(prevLesson && prevHasQuiz);
+    created.push(
+      pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId: lesson.courseId,
+        lessonId: lesson.id,
+        quizId,
+        targetView: 'course',
+        targetTab: 'quizzes',
+        targetItemId: quizId,
+        actionLabel: 'Open Quiz →',
+        title: `${isUpdate ? 'Updated Quiz' : 'New Quiz'}: ${qLabel}`,
+        message: `${lesson.courseTitle} · Lesson: ${lesson.name}${
+          Number(lesson.quizMaxMarks) > 0 ? ` · ${lesson.quizMaxMarks} marks` : ''
+        }${dueLabel ? ` · Due: ${dueLabel}` : ''}${
+          lesson.quizPrompt ? ` — ${lesson.quizPrompt}` : ''
+        }`,
+        type: 'quiz',
+        dueDate: lesson.deadline || undefined,
+      })
+    );
+  }
+
+  if (shouldNotifyMat) {
+    const parts = [
+      lesson.youtubeUrl ? 'Video Lesson' : '',
+      lesson.extraSheetsUrl || lesson.extraSheetsTitle
+        ? lesson.extraSheetsTitle || 'Extra Practice Sheet'
+        : '',
+    ].filter(Boolean);
+    const isUpdate = Boolean(prevLesson && prevHasMat);
+    created.push(
+      pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId: lesson.courseId,
+        lessonId: lesson.id,
+        targetView: 'course',
+        targetTab: 'materials',
+        targetSection: 'lessons',
+        targetItemId: lesson.id,
+        actionLabel: 'Open Lesson →',
+        title: `${isUpdate ? 'Updated Lesson Material' : 'New Lesson Material'}: ${lesson.name}`,
+        message: `${lesson.courseTitle} · ${parts.join(' & ')}${dueLabel ? ` · Due: ${dueLabel}` : ''}`,
+        type: 'lesson',
+        dueDate: lesson.deadline || undefined,
+      })
+    );
+  }
+
+  // Only emit a general "New Lesson" alert if the teacher created a lesson with NO homework, quiz, or materials
+  if (!prevLesson && !nowHasHw && !nowHasQuiz && !nowHasMat) {
+    created.push(
+      pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId: lesson.courseId,
+        lessonId: lesson.id,
+        targetView: 'course',
+        targetTab: 'materials',
+        targetSection: 'lessons',
+        targetItemId: lesson.id,
+        actionLabel: 'Open Lesson →',
+        title: `New Lesson: ${lesson.name}`,
+        message: `${lesson.courseTitle}${dueLabel ? ` · Target Date: ${dueLabel}` : ''}`,
+        type: 'lesson',
+        dueDate: lesson.deadline || undefined,
+      })
+    );
+  }
+
+  return created;
+}
+
 /** Queue an in-portal notification for the educator whenever a student submits homework, quiz, or essay work. */
 function appendTeacherSubmissionNotification(state: PortalState, record: HomeworkSubmissionRecord) {
   const kindLabel =
@@ -3101,20 +3401,20 @@ function appendTeacherSubmissionNotification(state: PortalState, record: Homewor
         : 'typed working'
       : record.assignmentKind;
 
-  const submissionNotification: PortalNotification = {
-    id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  pushPortalNotification(state, {
     recipientRole: 'teacher',
     courseId: record.courseId,
     studentId: record.studentId,
     submissionId: record.id,
+    targetView: 'homework-studio',
+    targetItemId: record.id,
+    actionLabel: 'Review Paper →',
     title: `${kindLabel}: ${record.studentName}`,
-    message: `${record.courseTitle} Â· ${record.assignment} (${workDetail})`,
+    message: `${record.courseTitle} · ${record.assignment} (${workDetail})`,
     type: 'submission',
     dueDate: record.dueDate || undefined,
     createdAt: record.submittedAt,
-    readByUserIds: [],
-  };
-  state.notifications = [submissionNotification, ...(state.notifications || [])].slice(0, 200);
+  });
 }
 
 function resolveParentEmailForStudent(state: PortalState, sub: HomeworkSubmissionRecord): string {
@@ -3688,6 +3988,20 @@ function recordAssistantActivity(
     createdAt: new Date().toISOString(),
   };
   state.assistantLogs = [entry, ...(state.assistantLogs || [])].slice(0, 300);
+
+  if (actor.isAssistant) {
+    pushPortalNotification(state, {
+      recipientRole: 'teacher',
+      courseId: courseId || undefined,
+      targetView: 'assistants-tracker',
+      targetItemId: entry.id,
+      actionLabel: 'Open Assistants Tracker →',
+      title: `Assistant Activity: ${actor.fullName}`,
+      message: `${action} — ${target}${details ? ` (${details})` : ''}`,
+      type: 'assistant_activity',
+      createdAt: entry.createdAt,
+    });
+  }
 }
 
 function getPortalActor(req: Request): PortalActor | null {
@@ -4525,19 +4839,25 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
   );
 
   state.submissions[idx] = updatedSub;
-  state.notifications = state.notifications || [];
-  state.notifications.unshift({
-    id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  const gradedKindLabel =
+    sub.assignmentKind === 'quiz'
+      ? 'Quiz Graded'
+      : sub.assignmentKind === 'essay'
+      ? 'Essay Graded'
+      : 'Homework Graded';
+  pushPortalNotification(state, {
     recipientRole: 'all',
     courseId: sub.courseId,
     studentId: sub.studentId,
-    title: `Homework Graded: ${sub.assignment}`,
-    message: `${actor.fullName} graded & released your ${sub.assignmentKind || 'homework'} (${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} Â· ${finalizedReport.percentage}%).`,
+    submissionId: sub.id,
+    targetView: 'homework-studio',
+    targetItemId: sub.id,
+    actionLabel: 'View Report →',
+    title: `${gradedKindLabel}: ${sub.assignment}`,
+    message: `${actor.fullName} graded & released your ${sub.assignmentKind || 'homework'} (${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} · ${finalizedReport.percentage}%).`,
     type: 'report',
     createdAt: publishedAt,
-    readByUserIds: [],
   });
-  state.notifications = state.notifications.slice(0, 200);
   recordAssistantActivity(
     state,
     req,
@@ -5204,8 +5524,21 @@ app.post('/api/quizzes', requireEducatorAuth, (req: Request, res: Response) => {
     createdAt: new Date().toISOString(),
   };
   state.customQuizzes = [newQuiz, ...(state.customQuizzes || [])];
+  const quizNotif = pushPortalNotification(state, {
+    recipientRole: 'all',
+    courseId: newQuiz.courseId,
+    quizId: newQuiz.id,
+    targetView: 'course',
+    targetTab: 'quizzes',
+    targetItemId: newQuiz.id,
+    actionLabel: newQuiz.kind === 'essay' ? 'Open Essay →' : 'Open Quiz →',
+    title: `${newQuiz.kind === 'essay' ? 'New Essay' : 'New Quiz'}: ${newQuiz.title}`,
+    message: `${newQuiz.questions.length} question(s) · ${newQuiz.instructions}`,
+    type: 'quiz',
+    createdAt: newQuiz.createdAt,
+  });
   savePortalState(state);
-  return res.json({ success: true, quiz: newQuiz });
+  return res.json({ success: true, quiz: newQuiz, notification: quizNotif });
 });
 
 // Student submits Quiz or Essay -> enters pending queue for Mr. Haitham Approval Gateway (with internal auto-draft prepared for educator)
@@ -6319,20 +6652,20 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
       const dueStr = assignmentRec.dueDate
         ? new Date(assignmentRec.dueDate).toLocaleString('en-GB')
         : 'No deadline specified';
-      createdNotification = {
-        id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      createdNotification = pushPortalNotification(state, {
         recipientRole: 'all',
         courseId: assignmentRec.courseId,
+        assignmentId: assignmentRec.id,
+        targetView: 'homework-studio',
+        targetItemId: assignmentRec.id,
+        actionLabel: 'Open Homework →',
         title: `New Homework: ${assignmentRec.title}`,
-        message: `${assignmentRec.courseTitle} Â· Due: ${dueStr}${
-          assignmentRec.instructions ? ` â€” ${assignmentRec.instructions}` : ''
+        message: `${assignmentRec.courseTitle} · Due: ${dueStr}${
+          assignmentRec.instructions ? ` — ${assignmentRec.instructions}` : ''
         }`,
-        type: 'assignment',
+        type: 'homework',
         dueDate: assignmentRec.dueDate || undefined,
-        createdAt: new Date().toISOString(),
-        readByUserIds: [],
-      };
-      state.notifications = [createdNotification, ...(state.notifications || [])].slice(0, 200);
+      });
 
       // Collect recipient emails: explicit notifyEmails + approved group members' parent emails
       const recipientsMap = new Map<string, { studentId: number; studentName: string }>();
@@ -6425,25 +6758,65 @@ app.delete('/api/assignments/:id', requireEducatorAuth, (req: Request, res: Resp
 app.get('/api/notifications', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();
-  const courseId = req.query.courseId ? String(req.query.courseId) : null;
+  const queryCourseId = req.query.courseId ? String(req.query.courseId).trim() : null;
   const requestedStudentId = req.query.studentId ? Number(req.query.studentId) : null;
 
   let items = state.notifications || [];
   if (actor.role === 'teacher') {
-    items = items.filter((n) => n.recipientRole === 'teacher' || n.type === 'submission');
+    const isAssistantActor = actor.userId === 2;
+    items = items.filter((n) => {
+      if (isAssistantActor) {
+        return n.type === 'submission';
+      }
+      return (
+        n.recipientRole === 'teacher' ||
+        n.type === 'submission' ||
+        n.type === 'assistant_activity'
+      );
+    });
   } else {
     const allowedIds = actor.role === 'parent' ? new Set(actor.linkedStudentIds) : new Set([actor.userId]);
     const targetId =
       requestedStudentId !== null && !isNaN(requestedStudentId) && allowedIds.has(requestedStudentId)
         ? requestedStudentId
-        : null;
+        : actor.role === 'student'
+        ? actor.userId
+        : actor.linkedStudentIds[0] ?? null;
+
+    // Resolve approved course IDs for this student (or parent's target child) so notifications never miss due to missing query param
+    const approvedCourseIds = new Set<string>();
+    const idsToInspect = targetId !== null ? [targetId] : Array.from(allowedIds);
+    for (const sid of idsToInspect) {
+      const enr = state.enrollments?.[String(sid)];
+      if (enr && enr.status === 'approved' && enr.courseId) {
+        approvedCourseIds.add(enr.courseId);
+      }
+    }
+    if (queryCourseId && (approvedCourseIds.size === 0 || approvedCourseIds.has(queryCourseId))) {
+      approvedCourseIds.add(queryCourseId);
+    }
+
+    const courseScopedTypes = new Set<PortalNotificationType>([
+      'assignment',
+      'homework',
+      'quiz',
+      'lesson',
+      'monthly_exam',
+      'revision',
+      'past_paper',
+    ]);
+
     items = items.filter((n) => {
+      if (n.recipientRole === 'teacher') return false;
       if (n.type === 'report') {
         if (!n.studentId) return false;
         return targetId !== null ? n.studentId === targetId : allowedIds.has(n.studentId);
       }
-      if (n.type === 'assignment') {
-        return courseId ? n.courseId === courseId : false;
+      if (courseScopedTypes.has(n.type)) {
+        if (n.studentId) {
+          return targetId !== null ? n.studentId === targetId : allowedIds.has(n.studentId);
+        }
+        return Boolean(n.courseId && approvedCourseIds.has(n.courseId));
       }
       return false;
     });
@@ -6579,12 +6952,16 @@ app.post('/api/lessons', requireLeadTeacherAuth, (req: Request, res: Response) =
     createdBy: actor.fullName,
   };
   state.lessons = [lesson, ...(state.lessons || [])];
+  syncLessonToPortalResources(state, lesson);
+  const notificationsCreated = emitLessonComponentNotifications(state, lesson, null, {
+    sendNotifications: b.sendNotifications !== false,
+  });
   recordAssistantActivity(state, req, 'Created Lesson', lesson.name, `Group: ${lesson.courseTitle}`, lesson.courseId);
   savePortalState(state);
   if (lesson.homeworkModelAnswerUrl || lesson.quizModelAnswerUrl) {
     indexLessonModelAnswersInBackground(lesson.id);
   }
-  return res.json({ success: true, lesson, lessons: state.lessons });
+  return res.json({ success: true, lesson, lessons: state.lessons, notificationsCreated });
 });
 
 app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6631,12 +7008,17 @@ app.put('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response
     updatedAt: new Date().toISOString(),
   };
   state.lessons[idx] = updated;
+  syncLessonToPortalResources(state, updated);
+  const notificationsCreated = emitLessonComponentNotifications(state, updated, prev, {
+    sendNotifications: b.sendNotifications !== false,
+    notifyOnUpdate: b.notifyOnUpdate !== false,
+  });
   recordAssistantActivity(state, req, 'Edited Lesson', updated.name, `Group: ${updated.courseTitle}`, updated.courseId);
   savePortalState(state);
   if (updated.homeworkModelAnswerUrl || updated.quizModelAnswerUrl) {
     indexLessonModelAnswersInBackground(updated.id);
   }
-  return res.json({ success: true, lesson: updated, lessons: state.lessons });
+  return res.json({ success: true, lesson: updated, lessons: state.lessons, notificationsCreated });
 });
 
 app.delete('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6645,6 +7027,13 @@ app.delete('/api/lessons/:id', requireLeadTeacherAuth, (req: Request, res: Respo
   const target = (state.lessons || []).find((l: any) => l.id === req.params.id);
   state.lessons = (state.lessons || []).filter((l: any) => l.id !== req.params.id);
   if (state.lessons.length === prevLen) return res.status(404).json({ success: false, error: 'Lesson not found.' });
+  // Remove synced lesson homework assignment & lesson quiz
+  state.assignments = (state.assignments || []).filter(
+    (a) => a.lessonId !== req.params.id && a.id !== `hw_lesson_${req.params.id}`
+  );
+  state.customQuizzes = (state.customQuizzes || []).filter(
+    (q: any) => q.lessonId !== req.params.id && q.id !== `quiz_lesson_${req.params.id}`
+  );
 
   // Clean up exclusively referenced uploaded lesson files on disk
   const lessonUrlFields = [
@@ -6738,9 +7127,26 @@ app.post('/api/monthly-exams', requireLeadTeacherAuth, (req: Request, res: Respo
     createdBy: actor.fullName,
   };
   state.monthlyExams = [exam, ...(state.monthlyExams || [])];
+  const examNotification =
+    b.sendNotifications !== false
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: exam.courseId,
+          targetView: 'dashboard',
+          targetSection: 'monthly-exams',
+          targetItemId: exam.id,
+          actionLabel: 'Open Monthly Exam →',
+          title: `New Monthly Exam: ${exam.title}`,
+          message: `${exam.courseTitle} · Exam Date: ${exam.examDate} · Max ${exam.maxMarks} marks${
+            exam.examNotes ? ` — ${exam.examNotes}` : ''
+          }`,
+          type: 'monthly_exam',
+          dueDate: exam.examDate || undefined,
+        })
+      : null;
   recordAssistantActivity(state, req, 'Created Monthly Exam', exam.title, `Max ${exam.maxMarks} marks`, exam.courseId);
   savePortalState(state);
-  return res.json({ success: true, exam, exams: state.monthlyExams });
+  return res.json({ success: true, exam, exams: state.monthlyExams, notification: examNotification });
 });
 
 app.put('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6765,9 +7171,31 @@ app.put('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Re
     updatedAt: new Date().toISOString(),
   };
   state.monthlyExams[idx] = updated;
+  const examChanged =
+    prev.title !== updated.title ||
+    prev.examDate !== updated.examDate ||
+    prev.examFileUrl !== updated.examFileUrl ||
+    prev.examNotes !== updated.examNotes;
+  const examNotification =
+    examChanged && b.sendNotifications !== false
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: updated.courseId,
+          targetView: 'dashboard',
+          targetSection: 'monthly-exams',
+          targetItemId: updated.id,
+          actionLabel: 'Open Monthly Exam →',
+          title: `Updated Monthly Exam: ${updated.title}`,
+          message: `${updated.courseTitle} · Exam Date: ${updated.examDate} · Max ${updated.maxMarks} marks${
+            updated.examNotes ? ` — ${updated.examNotes}` : ''
+          }`,
+          type: 'monthly_exam',
+          dueDate: updated.examDate || undefined,
+        })
+      : null;
   recordAssistantActivity(state, req, 'Edited Monthly Exam', updated.title, undefined, updated.courseId);
   savePortalState(state);
-  return res.json({ success: true, exam: updated, exams: state.monthlyExams });
+  return res.json({ success: true, exam: updated, exams: state.monthlyExams, notification: examNotification });
 });
 
 app.post('/api/monthly-exams/:id/scores', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6793,16 +7221,31 @@ app.post('/api/monthly-exams/:id/scores', requireLeadTeacherAuth, (req: Request,
   if (sIdx >= 0) scores[sIdx] = entry;
   else scores.push(entry);
   state.monthlyExams[idx] = { ...exam, scores };
+  const scorePct = exam.maxMarks > 0 ? Math.round((clamped / Number(exam.maxMarks)) * 100) : 0;
+  const scoreNotification = pushPortalNotification(state, {
+    recipientRole: 'all',
+    courseId: exam.courseId,
+    studentId: entry.studentId,
+    targetView: 'dashboard',
+    targetSection: 'monthly-exams',
+    targetItemId: exam.id,
+    actionLabel: 'View Exam Score →',
+    title: `Monthly Exam Result: ${exam.title}`,
+    message: `${entry.studentName} scored ${clamped}/${exam.maxMarks} (${scorePct}%)${
+      entry.note ? ` — ${entry.note}` : ''
+    }`,
+    type: 'report',
+  });
   recordAssistantActivity(
     state,
     req,
     'Recorded Monthly Exam Mark',
-    `${entry.studentName} â€” ${exam.title}`,
+    `${entry.studentName} — ${exam.title}`,
     `${clamped}/${exam.maxMarks}`,
     exam.courseId
   );
   savePortalState(state);
-  return res.json({ success: true, exam: state.monthlyExams[idx], exams: state.monthlyExams });
+  return res.json({ success: true, exam: state.monthlyExams[idx], exams: state.monthlyExams, notification: scoreNotification });
 });
 
 app.delete('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6866,9 +7309,25 @@ app.post('/api/revisions', requireLeadTeacherAuth, (req: Request, res: Response)
     createdBy: actor.fullName,
   };
   state.revisions = [rec, ...(state.revisions || [])];
+  const revNotification =
+    !rec.hiddenForStudents && b.sendNotifications !== false
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: rec.courseId,
+          targetView: 'dashboard',
+          targetSection: 'revisions',
+          targetItemId: rec.id,
+          actionLabel: 'Open Revision →',
+          title: `New Revision Pack: ${rec.title}`,
+          message: `${rec.courseTitle}${rec.topic ? ` · Topic: ${rec.topic}` : ''}${
+            rec.notes ? ` — ${rec.notes}` : ''
+          }`,
+          type: 'revision',
+        })
+      : null;
   recordAssistantActivity(state, req, 'Added Revision', rec.title, rec.courseTitle, rec.courseId);
   savePortalState(state);
-  return res.json({ success: true, revision: rec, revisions: state.revisions });
+  return res.json({ success: true, revision: rec, revisions: state.revisions, notification: revNotification });
 });
 
 app.put('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6894,9 +7353,26 @@ app.put('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Respon
     updatedAt: new Date().toISOString(),
   };
   state.revisions[idx] = updated;
+  const becameVisible = Boolean(prev.hiddenForStudents && !updated.hiddenForStudents);
+  const revNotification =
+    becameVisible && b.sendNotifications !== false
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: updated.courseId,
+          targetView: 'dashboard',
+          targetSection: 'revisions',
+          targetItemId: updated.id,
+          actionLabel: 'Open Revision →',
+          title: `New Revision Pack: ${updated.title}`,
+          message: `${updated.courseTitle}${updated.topic ? ` · Topic: ${updated.topic}` : ''}${
+            updated.notes ? ` — ${updated.notes}` : ''
+          }`,
+          type: 'revision',
+        })
+      : null;
   recordAssistantActivity(state, req, 'Edited Revision', updated.title, undefined, updated.courseId);
   savePortalState(state);
-  return res.json({ success: true, revision: updated, revisions: state.revisions });
+  return res.json({ success: true, revision: updated, revisions: state.revisions, notification: revNotification });
 });
 
 app.delete('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6950,9 +7426,25 @@ app.post('/api/past-papers', requireLeadTeacherAuth, (req: Request, res: Respons
     createdBy: actor.fullName,
   };
   state.pastPapers = [paper, ...(state.pastPapers || [])];
+  const paperNotification =
+    !paper.hiddenForStudents && b.sendNotifications !== false
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: paper.courseId,
+          targetView: 'dashboard',
+          targetSection: 'past-papers',
+          targetItemId: paper.id,
+          actionLabel: 'Open Past Paper →',
+          title: `New Past Paper: ${paper.title}`,
+          message: `${paper.courseTitle} · ${paper.board}${paper.paperCode ? ` ${paper.paperCode}` : ''}${
+            paper.sessionYear ? ` (${paper.sessionYear})` : ''
+          }`,
+          type: 'past_paper',
+        })
+      : null;
   recordAssistantActivity(state, req, 'Added Past Paper', paper.title, `${paper.board} ${paper.paperCode}`.trim(), paper.courseId);
   savePortalState(state);
-  return res.json({ success: true, pastPaper: paper, pastPapers: state.pastPapers });
+  return res.json({ success: true, pastPaper: paper, pastPapers: state.pastPapers, notification: paperNotification });
 });
 
 app.put('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -6978,9 +7470,26 @@ app.put('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Resp
     updatedAt: new Date().toISOString(),
   };
   state.pastPapers[idx] = updated;
+  const paperBecameVisible = Boolean(prev.hiddenForStudents && !updated.hiddenForStudents);
+  const paperNotification =
+    paperBecameVisible && b.sendNotifications !== false
+      ? pushPortalNotification(state, {
+          recipientRole: 'all',
+          courseId: updated.courseId,
+          targetView: 'dashboard',
+          targetSection: 'past-papers',
+          targetItemId: updated.id,
+          actionLabel: 'Open Past Paper →',
+          title: `New Past Paper: ${updated.title}`,
+          message: `${updated.courseTitle} · ${updated.board}${updated.paperCode ? ` ${updated.paperCode}` : ''}${
+            updated.sessionYear ? ` (${updated.sessionYear})` : ''
+          }`,
+          type: 'past_paper',
+        })
+      : null;
   recordAssistantActivity(state, req, 'Edited Past Paper', updated.title, undefined, updated.courseId);
   savePortalState(state);
-  return res.json({ success: true, pastPaper: updated, pastPapers: state.pastPapers });
+  return res.json({ success: true, pastPaper: updated, pastPapers: state.pastPapers, notification: paperNotification });
 });
 
 app.delete('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
@@ -7086,6 +7595,73 @@ app.get('/api/reports/student/:studentId', requireLeadTeacherAuth, (req: Request
       overallAvg: avgOf(allScored),
     },
   });
+});
+
+// Publish consolidated Student Performance Report notification to Student & linked Parent
+app.post('/api/reports/student/:studentId/notify', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const studentId = Number(req.params.studentId);
+  if (!Number.isFinite(studentId) || studentId <= 0) {
+    return res.status(400).json({ success: false, error: 'Invalid studentId.' });
+  }
+  const state = loadPortalState();
+  const dirUser = (state.directoryUsers || []).find((u) => Number(u.id) === studentId);
+  const enrollment = state.enrollments?.[String(studentId)] || null;
+  const studentSubs = (state.submissions || []).filter((s: any) => Number(s.studentId) === studentId);
+  const studentName =
+    String(req.body?.studentName || '').trim() ||
+    dirUser?.fullName ||
+    enrollment?.studentName ||
+    studentSubs[0]?.studentName ||
+    `Student #${studentId}`;
+  const courseId = enrollment?.courseId || studentSubs[0]?.courseId || undefined;
+  const customNote = String(req.body?.note || '').trim().slice(0, 400);
+
+  const hwGraded = studentSubs.filter((s: any) => s.assignmentKind !== 'quiz' && s.status === 'graded');
+  const quizGraded = studentSubs.filter((s: any) => s.assignmentKind === 'quiz' && s.status === 'graded');
+  const pctOfSub = (s: any) => {
+    const rep = s.publishedReport || s.draftReport;
+    const max = Number(rep?.totalMarks ?? 0);
+    return max > 0 ? Math.round((Number(rep?.earnedMarks ?? 0) / max) * 100) : null;
+  };
+  const avgNums = (arr: Array<number | null>) => {
+    const valid = arr.filter((v): v is number => v !== null);
+    return valid.length ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : null;
+  };
+  const examPcts: number[] = [];
+  for (const ex of state.monthlyExams || []) {
+    const sc = Array.isArray(ex.scores) ? ex.scores.find((s: any) => Number(s.studentId) === studentId) : null;
+    if (sc && Number(ex.maxMarks) > 0) {
+      examPcts.push(Math.round((Number(sc.earnedMarks || 0) / Number(ex.maxMarks)) * 100));
+    }
+  }
+  const hwAvg = avgNums(hwGraded.map(pctOfSub));
+  const quizAvg = avgNums(quizGraded.map(pctOfSub));
+  const examAvg = avgNums(examPcts);
+  const overallAvg = avgNums([...hwGraded.map(pctOfSub), ...quizGraded.map(pctOfSub), ...examPcts]);
+
+  const summaryParts = [
+    overallAvg !== null ? `Overall: ${overallAvg}%` : '',
+    hwAvg !== null ? `Homework: ${hwAvg}%` : '',
+    quizAvg !== null ? `Quizzes: ${quizAvg}%` : '',
+    examAvg !== null ? `Monthly Exams: ${examAvg}%` : '',
+  ].filter(Boolean);
+
+  const notification = pushPortalNotification(state, {
+    recipientRole: 'all',
+    courseId,
+    studentId,
+    targetView: 'progress',
+    targetItemId: String(studentId),
+    actionLabel: 'View Progress Report →',
+    title: `Performance Report Published — ${studentName}`,
+    message: `${summaryParts.length ? summaryParts.join(' · ') : 'Your latest performance report is ready.'}${
+      customNote ? ` — ${customNote}` : ''
+    }`,
+    type: 'report',
+  });
+  recordAssistantActivity(state, req, 'Sent Student Report Notification', studentName, summaryParts.join(' · ') || 'Progress Report', courseId);
+  savePortalState(state);
+  return res.json({ success: true, notification });
 });
 
 // Assistants Activity Tracker + Workload Summaries

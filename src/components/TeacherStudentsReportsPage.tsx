@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
+  Bell,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   ClipboardCheck,
   Download,
   FileSpreadsheet,
@@ -74,6 +76,8 @@ export const TeacherStudentsReportsPage: React.FC = () => {
   const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);
   const [report, setReport] = useState<StudentReportPayload | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
+  const [notifyingStudent, setNotifyingStudent] = useState(false);
+  const [notifySuccessMsg, setNotifySuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadRoster = useCallback(async () => {
@@ -304,6 +308,31 @@ export const TeacherStudentsReportsPage: React.FC = () => {
     XLSX.writeFile(wb, `${safeName}_Math_Report.xlsx`);
   };
 
+  const handleNotifyStudentReport = async () => {
+    if (!report) return;
+    setNotifyingStudent(true);
+    setErrorMsg('');
+    setNotifySuccessMsg('');
+    try {
+      const res = await fetch(apiUrl(`/api/reports/student/${report.student.id}/notify`), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({ studentName: report.student.fullName }),
+      });
+      const parsed = await safeParseJson<any>(res);
+      if (!parsed.ok || !parsed.data?.success) {
+        throw new Error(parsed.error || parsed.data?.error || 'Could not send report notification.');
+      }
+      setNotifySuccessMsg(
+        `Sent performance report notification to ${report.student.fullName} & linked parent.`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to send report notification.');
+    } finally {
+      setNotifyingStudent(false);
+    }
+  };
+
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       {/* Header Banner */}
@@ -324,16 +353,34 @@ export const TeacherStudentsReportsPage: React.FC = () => {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportXlsx}
-          disabled={!report || reportLoading}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition disabled:opacity-50 self-start sm:self-auto"
-        >
-          <Download className="w-4 h-4" />
-          Export to Excel (.xlsx)
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleNotifyStudentReport}
+            disabled={!report || reportLoading || notifyingStudent}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#163252] hover:bg-[#0f243d] text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
+          >
+            <Bell className="w-4 h-4" />
+            {notifyingStudent ? 'Notifying...' : 'Notify Student & Parent'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportXlsx}
+            disabled={!report || reportLoading}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            Export to Excel (.xlsx)
+          </button>
+        </div>
       </div>
+
+      {notifySuccessMsg && (
+        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notifySuccessMsg}</span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">

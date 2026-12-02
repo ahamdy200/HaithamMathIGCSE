@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   BookOpen,
   CalendarClock,
   Download,
@@ -289,7 +290,19 @@ export const TeacherDashboardWorkspace: React.FC<TeacherDashboardWorkspaceProps>
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Failed to save lesson.');
-      showNotice('ok', editingLessonId ? `Updated lesson "${lessonName}".` : `Created lesson "${lessonName}".`);
+      const sentLabels = Array.isArray(data?.notificationsCreated)
+        ? data.notificationsCreated
+            .map((n: any) =>
+              n.type === 'homework' ? 'Homework' : n.type === 'quiz' ? 'Quiz' : 'Lesson Material'
+            )
+            .filter(Boolean)
+        : [];
+      const notifSuffix =
+        sentLabels.length > 0 ? ` Separate student alerts sent: ${sentLabels.join(' + ')}.` : '';
+      showNotice(
+        'ok',
+        `${editingLessonId ? `Updated lesson "${lessonName}".` : `Created lesson "${lessonName}".`}${notifSuffix}`
+      );
       resetLessonForm();
       await loadWorkspaceData();
       onRefreshParentDashboard?.();
@@ -872,6 +885,42 @@ export const TeacherDashboardWorkspace: React.FC<TeacherDashboardWorkspaceProps>
                 </div>
               </div>
 
+              {/* Auto-Notification Preview */}
+              {(() => {
+                const hasHw = Boolean(lessonHwTitle.trim() || lessonHwNotes.trim());
+                const hasQuiz = Boolean(lessonQuizTitle.trim() || lessonQuizPrompt.trim());
+                const hasMat = Boolean(lessonYoutubeUrl.trim() || lessonExtraUrl.trim() || lessonExtraTitle.trim());
+                const targetGroupName = COURSES.find((c) => c.id === lessonGroupId)?.name || lessonGroupId;
+                return (
+                  <div className="rounded-xl border border-[#DCE5F0] bg-white px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#13294B]">
+                      <Bell className="w-3.5 h-3.5 text-[#1B365D]" />
+                      Auto-Notify ({targetGroupName}):
+                    </span>
+                    {hasHw && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                        Homework → Homework Portal
+                      </span>
+                    )}
+                    {hasQuiz && (
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
+                        Quiz → Course Quizzes
+                      </span>
+                    )}
+                    {hasMat && (
+                      <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
+                        Video / Extra Sheet → Course Materials
+                      </span>
+                    )}
+                    {!hasHw && !hasQuiz && !hasMat && (
+                      <span className="text-slate-500">
+                        Only the sections you fill above will send separate notifications to students.
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex justify-end">
                 <button
                   type="submit"
@@ -1161,14 +1210,41 @@ export const TeacherDashboardWorkspace: React.FC<TeacherDashboardWorkspaceProps>
                   ))}
                 </select>
               </div>
-              <button
-                type="button"
-                onClick={handleExportStudentExcel}
-                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Excel Sheet (.xls)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {reportStudentId !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const target = allStudents.find((s) => String(s.id) === reportStudentId);
+                      if (!target) return;
+                      try {
+                        const res = await fetch(apiUrl(`/api/reports/student/${target.id}/notify`), {
+                          method: 'POST',
+                          headers: educatorAuthHeaders(),
+                          body: JSON.stringify({ studentName: target.fullName }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data?.error || 'Could not send notification.');
+                        showNotice('ok', `Sent performance report notification to ${target.fullName} & parent.`);
+                      } catch (err: any) {
+                        showNotice('err', err?.message || 'Failed to notify student.');
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#163252] hover:bg-[#0f243d] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition"
+                  >
+                    <Bell className="w-4 h-4" />
+                    <span>Notify Student &amp; Parent</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleExportStudentExcel}
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Excel Sheet (.xls)</span>
+                </button>
+              </div>
             </div>
 
             {combinedReportRows.length === 0 ? (

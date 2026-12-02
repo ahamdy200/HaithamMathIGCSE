@@ -10,6 +10,7 @@ import { verifyEducatorSessionServer, educatorAuthHeaders } from '../utils/educa
 import { portalAuthHeaders } from '../utils/portalAuth';
 import { readStored, writeStored } from '../utils/safeStorage';
 import { apiUrl, safeParseJson } from '../utils/apiBase';
+import { getNotificationMeta } from '../utils/notificationMeta';
 import type { PortalNotification } from '../types';
 
 const loadCoursePage = () => import('./CoursePage');
@@ -119,6 +120,18 @@ export function Layout() {
     };
   }, [showNotificationsMenu]);
   const [focusSubmissionId, setFocusSubmissionId] = useState<string | null>(null);
+  const [focusAssignmentId, setFocusAssignmentId] = useState<string | null>(null);
+  const [courseFocusTarget, setCourseFocusTarget] = useState<{
+    tab?: 'materials' | 'quizzes' | 'homework';
+    quizId?: string | null;
+    lessonId?: string | null;
+    nonce: number;
+  } | null>(null);
+  const [dashboardFocusTarget, setDashboardFocusTarget] = useState<{
+    section: 'lessons' | 'monthly-exams' | 'revisions' | 'past-papers';
+    itemId?: string | null;
+    nonce: number;
+  } | null>(null);
   const [activeLessonTopic, setActiveLessonTopic] = useState<string>('');
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
   const [selectedChildId, setSelectedChildId] = useState<number | undefined>(undefined);
@@ -300,6 +313,103 @@ export function Layout() {
     setMobileMenuOpen(false);
   };
 
+  const handleOpenNotification = (notif: PortalNotification) => {
+    const isUnread = user ? !notif.readByUserIds.includes(user.id) : false;
+    if (isUnread) {
+      void handleMarkNotificationRead(notif.id);
+    }
+    setShowNotificationsMenu(false);
+
+    if (notif.type === 'assistant_activity') {
+      if (isLeadTeacher) {
+        handleSelectView('assistants-tracker');
+      }
+      return;
+    }
+
+    if (notif.type === 'submission') {
+      if (notif.submissionId) setFocusSubmissionId(notif.submissionId);
+      handleSelectView(isAssistant ? 'pending-homework' : 'homework-studio');
+      return;
+    }
+
+    if (notif.type === 'homework' || notif.type === 'assignment') {
+      const targetHwId = notif.assignmentId || notif.targetItemId || null;
+      if (targetHwId) setFocusAssignmentId(targetHwId);
+      if (isLeadTeacher || isApprovedStudent || isParent) {
+        handleSelectView('homework-studio');
+      }
+      return;
+    }
+
+    if (notif.type === 'quiz') {
+      const targetCourse = notif.courseId || enrollment?.courseId || visibleCourses[0]?.id || null;
+      if (targetCourse) setActiveCourseId(targetCourse);
+      setCourseFocusTarget({
+        tab: 'quizzes',
+        quizId: notif.quizId || notif.targetItemId || null,
+        lessonId: notif.lessonId || null,
+        nonce: Date.now(),
+      });
+      if (isLeadTeacher || isApprovedStudent || isParent) {
+        handleSelectView('course');
+      }
+      return;
+    }
+
+    if (notif.type === 'lesson') {
+      const targetCourse = notif.courseId || enrollment?.courseId || visibleCourses[0]?.id || null;
+      if (targetCourse) setActiveCourseId(targetCourse);
+      setCourseFocusTarget({
+        tab: 'materials',
+        lessonId: notif.lessonId || notif.targetItemId || null,
+        nonce: Date.now(),
+      });
+      if (isLeadTeacher || isApprovedStudent || isParent) {
+        handleSelectView('course');
+      }
+      return;
+    }
+
+    if (notif.type === 'monthly_exam' || notif.type === 'revision' || notif.type === 'past_paper') {
+      const section =
+        notif.targetSection ||
+        (notif.type === 'monthly_exam'
+          ? 'monthly-exams'
+          : notif.type === 'revision'
+          ? 'revisions'
+          : 'past-papers');
+      setDashboardFocusTarget({
+        section,
+        itemId: notif.targetItemId || null,
+        nonce: Date.now(),
+      });
+      handleSelectView('dashboard');
+      return;
+    }
+
+    // Default: 'report' (progress summary, monthly exam score, or graded submission)
+    if (notif.targetView === 'progress') {
+      handleSelectView('progress');
+      return;
+    }
+    if (notif.targetSection === 'monthly-exams') {
+      setDashboardFocusTarget({
+        section: 'monthly-exams',
+        itemId: notif.targetItemId || null,
+        nonce: Date.now(),
+      });
+      handleSelectView('dashboard');
+      return;
+    }
+    if (notif.submissionId) {
+      setFocusSubmissionId(notif.submissionId);
+    }
+    if (isLeadTeacher || isApprovedStudent || isParent) {
+      handleSelectView('homework-studio');
+    }
+  };
+
   return (
     <div className="min-h-screen min-h-[100dvh] flex flex-row relative overflow-x-hidden bg-[#F7F6F2]">
       <Sidebar
@@ -417,15 +527,23 @@ export function Layout() {
                   {notifications.length === 0 ? (
                     <div className="p-6 text-center text-xs text-gray-400">No notifications yet.</div>
                   ) : (
-                    notifications.slice(0, 12).map((n) => {
+                    notifications.slice(0, 15).map((n) => {
                       const isUnread = user ? !n.readByUserIds.includes(user.id) : false;
+                      const meta = getNotificationMeta(n);
                       return (
                         <div
                           key={n.id}
-                          className={`p-3.5 text-xs space-y-1 ${isUnread ? 'bg-[#eef4fa]/70' : 'bg-white'}`}
+                          className={`p-3.5 text-xs space-y-1.5 ${isUnread ? 'bg-[#eef4fa]/70' : 'bg-white'}`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-gray-900">{n.title}</span>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wider ${meta.pillClass}`}
+                              >
+                                {meta.label}
+                              </span>
+                              <span className="font-bold text-gray-900">{n.title}</span>
+                            </div>
                             {isUnread && (
                               <button
                                 type="button"
@@ -441,25 +559,10 @@ export function Layout() {
                             <span>{new Date(n.createdAt).toLocaleString('en-GB')}</span>
                             <button
                               type="button"
-                              onClick={() => {
-                                if (isUnread) {
-                                  void handleMarkNotificationRead(n.id);
-                                }
-                                if (n.submissionId) {
-                                  setFocusSubmissionId(n.submissionId);
-                                }
-                                setShowNotificationsMenu(false);
-                                if (isTeacher || isApprovedStudent || isParent) {
-                                  handleSelectView('homework-studio');
-                                }
-                              }}
+                              onClick={() => handleOpenNotification(n)}
                               className="text-[#163252] font-semibold hover:underline"
                             >
-                              {n.type === 'submission'
-                                ? 'Review Paper →'
-                                : n.type === 'assignment'
-                                ? 'Open Homework →'
-                                : 'View Report →'}
+                              {meta.actionLabel}
                             </button>
                           </div>
                         </div>
@@ -502,6 +605,8 @@ export function Layout() {
                     visibleCourses={visibleCourses}
                     notifications={notifications}
                     onMarkNotificationRead={handleMarkNotificationRead}
+                    onOpenNotification={handleOpenNotification}
+                    focusTarget={dashboardFocusTarget}
                     onRefreshEnrollment={refreshEnrollment}
                     onSelectCourse={setActiveCourseId}
                     onSelectView={handleSelectView}
@@ -511,6 +616,10 @@ export function Layout() {
                 {activeView === 'course' && activeCourse && (
                   <CoursePage
                     course={activeCourse}
+                    initialTab={courseFocusTarget?.tab}
+                    focusQuizId={courseFocusTarget?.quizId}
+                    focusLessonId={courseFocusTarget?.lessonId}
+                    focusNonce={courseFocusTarget?.nonce}
                     onActiveTopicChange={setActiveLessonTopic}
                   />
                 )}
@@ -540,6 +649,9 @@ export function Layout() {
                     viewerUserId={user?.id}
                     focusSubmissionId={focusSubmissionId}
                     onClearFocusSubmission={() => setFocusSubmissionId(null)}
+                    focusAssignmentId={focusAssignmentId}
+                    onClearFocusAssignment={() => setFocusAssignmentId(null)}
+                    onOpenNotification={handleOpenNotification}
                     onNotificationsUpdated={loadNotifications}
                   />
                 )}

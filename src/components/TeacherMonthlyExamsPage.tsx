@@ -188,8 +188,8 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
       showNotice(
         'ok',
         isEditing
-          ? `Updated monthly exam "${form.title.trim()}".`
-          : `Created monthly exam "${form.title.trim()}" (${form.maxMarks} marks).`
+          ? `Updated monthly exam "${form.title.trim()}".${data?.notification ? ' Students notified.' : ''}`
+          : `Created monthly exam "${form.title.trim()}" (${form.maxMarks} marks) & notified students.`
       );
       await loadData();
       if (isEditing) {
@@ -248,7 +248,7 @@ export const TeacherMonthlyExamsPage: React.FC<TeacherMonthlyExamsPageProps> = (
       if (!res.ok) throw new Error(data?.error || 'Failed to record score.');
       showNotice(
         'ok',
-        `Saved ${scoreMarks}/${exam.maxMarks} for ${student.fullName} on "${exam.title}".`
+        `Saved ${scoreMarks}/${exam.maxMarks} for ${student.fullName} on "${exam.title}" & notified student/parent.`
       );
       setScoreNote('');
       await loadData();

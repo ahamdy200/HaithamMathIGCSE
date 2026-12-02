@@ -134,8 +134,8 @@ export const TeacherPastPapersPage: React.FC = () => {
       showNotice(
         'ok',
         isEditing
-          ? `Updated past paper "${form.title.trim()}".`
-          : `Added past paper "${form.title.trim()}".`
+          ? `Updated past paper "${form.title.trim()}".${data?.notification ? ' Students notified.' : ''}`
+          : `Added past paper "${form.title.trim()}".${data?.notification ? ' Students notified.' : ''}`
       );
       setEditingId(null);
       setForm({ ...DEFAULT_FORM, courseId: form.courseId, board: form.board });

@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { COURSES, Course, CourseEnrollment } from './courses';
 import { STUDENTS } from './students';
 import { apiUrl, safeParseJson } from '../utils/apiBase';
+import { getNotificationMeta } from '../utils/notificationMeta';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
 import { swrFetch } from '../utils/swrCache';
@@ -26,6 +27,12 @@ interface DashboardProps {
   visibleCourses: Course[];
   notifications?: PortalNotification[];
   onMarkNotificationRead?: (notifId: string) => Promise<void>;
+  onOpenNotification?: (notif: PortalNotification) => void;
+  focusTarget?: {
+    section: 'lessons' | 'monthly-exams' | 'revisions' | 'past-papers';
+    itemId?: string | null;
+    nonce: number;
+  } | null;
   onRefreshEnrollment: () => Promise<void>;
   onSelectCourse: (courseId: string) => void;
   onSelectView: (view: string) => void;
@@ -38,6 +45,8 @@ export function DashboardPage({
   visibleCourses,
   notifications = [],
   onMarkNotificationRead,
+  onOpenNotification,
+  focusTarget = null,
   onRefreshEnrollment,
   onSelectCourse,
   onSelectView,
@@ -46,6 +55,29 @@ export function DashboardPage({
   const { user } = useAuth();
   const isTeacher = user?.role === 'teacher';
   const isParent = user?.role === 'parent';
+
+  const [highlightedSection, setHighlightedSection] = useState<string | null>(null);
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    setHighlightedSection(focusTarget.section);
+    setHighlightedItemId(focusTarget.itemId || null);
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`student-${focusTarget.section}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedSection(null);
+      setHighlightedItemId(null);
+    }, 5000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusTarget]);
 
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
@@ -871,13 +903,13 @@ export function DashboardPage({
                     </span>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h2 className="text-sm font-bold text-[#13294B]">New Student Homework Submissions</h2>
+                        <h2 className="text-sm font-bold text-[#13294B]">Portal Alerts &amp; Activity</h2>
                         <span className="px-2 py-0.5 rounded-full bg-[#1B365D] text-white text-[10px] font-bold">
                           {unreadTeacherNotifs.length} Unread
                         </span>
                       </div>
                       <p className="text-xs text-slate-500">
-                        Students recently submitted homework for your review in the Inbox.
+                        Recent student submissions and assistant activity across your classes.
                       </p>
                     </div>
                   </div>
@@ -890,39 +922,51 @@ export function DashboardPage({
                   </button>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {unreadTeacherNotifs.slice(0, 4).map((notif) => (
-                    <div
-                      key={notif.id}
-                      className="rounded-xl border border-[#c5d6e8] bg-white p-3 text-xs space-y-1.5 shadow-2xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="font-bold text-gray-900">{notif.title}</span>
-                        {onMarkNotificationRead && (
+                  {unreadTeacherNotifs.slice(0, 6).map((notif) => {
+                    const meta = getNotificationMeta(notif);
+                    return (
+                      <div
+                        key={notif.id}
+                        className="rounded-xl border border-[#c5d6e8] bg-white p-3 text-xs space-y-1.5 shadow-2xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wider ${meta.pillClass}`}>
+                              {meta.label}
+                            </span>
+                            <span className="font-bold text-gray-900">{notif.title}</span>
+                          </div>
+                          {onMarkNotificationRead && (
+                            <button
+                              type="button"
+                              onClick={() => onMarkNotificationRead(notif.id)}
+                              className="text-[10px] font-semibold text-[#163252] hover:underline shrink-0"
+                            >
+                              Mark read
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-gray-600 leading-relaxed">{notif.message}</p>
+                        <div className="flex items-center justify-between pt-0.5 text-[10px] text-gray-400">
+                          <span>{new Date(notif.createdAt).toLocaleString('en-GB')}</span>
                           <button
                             type="button"
-                            onClick={() => onMarkNotificationRead(notif.id)}
-                            className="text-[10px] font-semibold text-[#163252] hover:underline shrink-0"
+                            onClick={() => {
+                              if (onOpenNotification) {
+                                onOpenNotification(notif);
+                              } else {
+                                onMarkNotificationRead?.(notif.id);
+                                onSelectView(notif.type === 'assistant_activity' ? 'assistants-tracker' : 'homework-studio');
+                              }
+                            }}
+                            className="text-[#163252] font-semibold hover:underline"
                           >
-                            Mark read
+                            {meta.actionLabel}
                           </button>
-                        )}
+                        </div>
                       </div>
-                      <p className="text-[11px] text-gray-600 leading-relaxed">{notif.message}</p>
-                      <div className="flex items-center justify-between pt-0.5 text-[10px] text-gray-400">
-                        <span>{new Date(notif.createdAt).toLocaleString('en-GB')}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onMarkNotificationRead?.(notif.id);
-                            onSelectView('homework-studio');
-                          }}
-                          className="text-[#163252] font-semibold hover:underline"
-                        >
-                          Review Paper &rarr;
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -1487,7 +1531,7 @@ export function DashboardPage({
                     </span>
                   </div>
                   <p className="text-xs text-gray-500">
-                    New homework updates or marked reports sent by Mr. Haitham Hussien.
+                    New homework, quizzes, exams, revisions, past papers &amp; reports assigned by Mr. Haitham Hussien.
                   </p>
                 </div>
               </div>
@@ -1500,39 +1544,51 @@ export function DashboardPage({
               </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {unreadNotifs.slice(0, 4).map((notif) => (
-                <div
-                  key={notif.id}
-                  className="rounded-xl border border-[#c5d6e8] bg-white p-3 text-xs space-y-1.5 shadow-2xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-bold text-gray-900">{notif.title}</span>
-                    {onMarkNotificationRead && (
+              {unreadNotifs.slice(0, 6).map((notif) => {
+                const meta = getNotificationMeta(notif);
+                return (
+                  <div
+                    key={notif.id}
+                    className="rounded-xl border border-[#c5d6e8] bg-white p-3 text-xs space-y-1.5 shadow-2xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wider ${meta.pillClass}`}>
+                          {meta.label}
+                        </span>
+                        <span className="font-bold text-gray-900">{notif.title}</span>
+                      </div>
+                      {onMarkNotificationRead && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkNotificationRead(notif.id)}
+                          className="text-[10px] font-semibold text-[#163252] hover:underline shrink-0"
+                        >
+                          Mark read
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-gray-600 leading-relaxed">{notif.message}</p>
+                    <div className="flex items-center justify-between pt-0.5 text-[10px] text-gray-400">
+                      <span>{new Date(notif.createdAt).toLocaleString('en-GB')}</span>
                       <button
                         type="button"
-                        onClick={() => onMarkNotificationRead(notif.id)}
-                        className="text-[10px] font-semibold text-[#163252] hover:underline shrink-0"
+                        onClick={() => {
+                          if (onOpenNotification) {
+                            onOpenNotification(notif);
+                          } else {
+                            onMarkNotificationRead?.(notif.id);
+                            onSelectView('homework-studio');
+                          }
+                        }}
+                        className="text-[#163252] font-semibold hover:underline"
                       >
-                        Mark read
+                        {meta.actionLabel}
                       </button>
-                    )}
+                    </div>
                   </div>
-                  <p className="text-[11px] text-gray-600 leading-relaxed">{notif.message}</p>
-                  <div className="flex items-center justify-between pt-0.5 text-[10px] text-gray-400">
-                    <span>{new Date(notif.createdAt).toLocaleString('en-GB')}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onMarkNotificationRead?.(notif.id);
-                        onSelectView('homework-studio');
-                      }}
-                      className="text-[#163252] font-semibold hover:underline"
-                    >
-                      {notif.type === 'assignment' ? 'Submit Homework →' : 'View Report →'}
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         );
@@ -1595,11 +1651,23 @@ export function DashboardPage({
               Class Lessons, Monthly Exams, Revisions &amp; Past Papers
             </h2>
             {studentLessons.length > 0 && (
-              <div className="space-y-2">
+              <div
+                id="student-lessons"
+                className={`space-y-2 rounded-xl transition ${
+                  highlightedSection === 'lessons' ? 'ring-2 ring-[#1B365D] bg-[#eef4fa]/40 p-2' : ''
+                }`}
+              >
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Lessons ({studentLessons.length})</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {studentLessons.map((l) => (
-                    <div key={l.id} className="rounded-xl border border-[#DCE5F0] bg-[#FAF9F5] p-3.5 space-y-1.5">
+                    <div
+                      key={l.id}
+                      className={`rounded-xl border p-3.5 space-y-1.5 transition ${
+                        highlightedItemId === l.id
+                          ? 'border-[#1B365D] bg-[#eef4fa] ring-2 ring-[#1B365D]/30'
+                          : 'border-[#DCE5F0] bg-[#FAF9F5]'
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-sm text-[#13294B]">{l.name}</span>
                         {l.deadline && (
@@ -1609,8 +1677,12 @@ export function DashboardPage({
                         )}
                       </div>
                       <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
-                        {l.quizMaxMarks > 0 && <span>Quiz: {l.quizTitle || 'Quiz'} ({l.quizMaxMarks} marks)</span>}
-                        {l.homeworkMaxMarks > 0 && <span>HW: {l.homeworkTitle || 'Homework'} ({l.homeworkMaxMarks} marks)</span>}
+                        {(l.quizTitle || l.quizFileUrl || l.quizPrompt) && (
+                          <span>Quiz: {l.quizTitle || 'Quiz'}{l.quizMaxMarks > 0 ? ` (${l.quizMaxMarks} marks)` : ''}</span>
+                        )}
+                        {(l.homeworkTitle || l.homeworkFileUrl || l.homeworkNotes) && (
+                          <span>HW: {l.homeworkTitle || 'Homework'}{l.homeworkMaxMarks > 0 ? ` (${l.homeworkMaxMarks} marks)` : ''}</span>
+                        )}
                       </div>
                       {l.homeworkNotes && <p className="text-xs text-slate-600">{l.homeworkNotes}</p>}
                       <div className="flex flex-wrap gap-2.5 pt-1">
@@ -1657,11 +1729,34 @@ export function DashboardPage({
             )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {studentExams.length > 0 && (
-                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                <div
+                  id="student-monthly-exams"
+                  className={`rounded-xl border p-3 space-y-1.5 transition ${
+                    highlightedSection === 'monthly-exams'
+                      ? 'border-[#1B365D] bg-[#eef4fa]/70 ring-2 ring-[#1B365D]/30'
+                      : 'border-slate-200'
+                  }`}
+                >
                   <h3 className="text-xs font-bold text-[#13294B]">Monthly Exams ({studentExams.length})</h3>
                   {studentExams.map((ex) => (
-                    <div key={ex.id} className="text-xs text-slate-700 border-t border-slate-100 pt-1">
+                    <div
+                      key={ex.id}
+                      className={`text-xs text-slate-700 border-t border-slate-100 pt-1.5 space-y-0.5 rounded px-1.5 py-1 ${
+                        highlightedItemId === ex.id ? 'bg-amber-50/80 ring-1 ring-amber-300' : ''
+                      }`}
+                    >
                       <p className="font-semibold">{ex.title} ({ex.maxMarks}m)</p>
+                      {ex.examDate && <p className="text-[10px] text-slate-500">Date: {ex.examDate}</p>}
+                      {ex.examFileUrl && (
+                        <a
+                          href={ex.examFileUrl.startsWith('/api/') ? apiUrl(ex.examFileUrl) : ex.examFileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1B365D] font-semibold hover:underline inline-block"
+                        >
+                          {ex.examFileName || 'Open Exam File'} &rarr;
+                        </a>
+                      )}
                       {ex.scores?.[0] && (
                         <p className="text-emerald-700 font-bold">
                           Your Score: {ex.scores[0].earnedMarks} / {ex.maxMarks}
@@ -1672,34 +1767,86 @@ export function DashboardPage({
                 </div>
               )}
               {studentRevisions.length > 0 && (
-                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                <div
+                  id="student-revisions"
+                  className={`rounded-xl border p-3 space-y-1.5 transition ${
+                    highlightedSection === 'revisions'
+                      ? 'border-[#1B365D] bg-[#eef4fa]/70 ring-2 ring-[#1B365D]/30'
+                      : 'border-slate-200'
+                  }`}
+                >
                   <h3 className="text-xs font-bold text-[#13294B]">Revisions ({studentRevisions.length})</h3>
                   {studentRevisions.map((r) => (
-                    <div key={r.id} className="text-xs text-slate-700 border-t border-slate-100 pt-1">
+                    <div
+                      key={r.id}
+                      className={`text-xs text-slate-700 border-t border-slate-100 pt-1.5 space-y-0.5 rounded px-1.5 py-1 ${
+                        highlightedItemId === r.id ? 'bg-purple-50/80 ring-1 ring-purple-300' : ''
+                      }`}
+                    >
                       <p className="font-semibold">{r.title}</p>
-                      {r.resourceUrl && (
-                        <a href={r.resourceUrl} target="_blank" rel="noopener noreferrer" className="text-[#1B365D] font-semibold hover:underline">
-                          Open Sheet &rarr;
-                        </a>
-                      )}
+                      {r.topic && <p className="text-[10px] text-slate-500">{r.topic}</p>}
+                      <div className="flex flex-wrap gap-2">
+                        {r.resourceUrl && (
+                          <a
+                            href={r.resourceUrl.startsWith('/api/') ? apiUrl(r.resourceUrl) : r.resourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#1B365D] font-semibold hover:underline"
+                          >
+                            {r.fileName || 'Open Sheet'} &rarr;
+                          </a>
+                        )}
+                        {r.videoUrl && (
+                          <a
+                            href={r.videoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-red-700 font-semibold hover:underline"
+                          >
+                            Watch Video &rarr;
+                          </a>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
               {studentPastPapers.length > 0 && (
-                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                <div
+                  id="student-past-papers"
+                  className={`rounded-xl border p-3 space-y-1.5 transition ${
+                    highlightedSection === 'past-papers'
+                      ? 'border-[#1B365D] bg-[#eef4fa]/70 ring-2 ring-[#1B365D]/30'
+                      : 'border-slate-200'
+                  }`}
+                >
                   <h3 className="text-xs font-bold text-[#13294B]">Past Papers ({studentPastPapers.length})</h3>
                   {studentPastPapers.map((p) => (
-                    <div key={p.id} className="text-xs text-slate-700 border-t border-slate-100 pt-1">
+                    <div
+                      key={p.id}
+                      className={`text-xs text-slate-700 border-t border-slate-100 pt-1.5 space-y-0.5 rounded px-1.5 py-1 ${
+                        highlightedItemId === p.id ? 'bg-sky-50/80 ring-1 ring-sky-300' : ''
+                      }`}
+                    >
                       <p className="font-semibold">{p.title} ({p.board})</p>
                       <div className="flex gap-2">
                         {p.questionPaperUrl && (
-                          <a href={p.questionPaperUrl} target="_blank" rel="noopener noreferrer" className="text-[#1B365D] font-semibold hover:underline">
+                          <a
+                            href={p.questionPaperUrl.startsWith('/api/') ? apiUrl(p.questionPaperUrl) : p.questionPaperUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#1B365D] font-semibold hover:underline"
+                          >
                             Paper &rarr;
                           </a>
                         )}
                         {p.markSchemeUrl && (
-                          <a href={p.markSchemeUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-700 font-semibold hover:underline">
+                          <a
+                            href={p.markSchemeUrl.startsWith('/api/') ? apiUrl(p.markSchemeUrl) : p.markSchemeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-emerald-700 font-semibold hover:underline"
+                          >
                             Mark Scheme &rarr;
                           </a>
                         )}
