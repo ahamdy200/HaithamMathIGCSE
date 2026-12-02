@@ -307,6 +307,7 @@ export function Layout() {
       const st = ev.state;
       if (st && typeof st.portalView === 'string') {
         isPoppingHistoryRef.current = true;
+        navStateRef.current = { view: st.portalView, courseId: st.portalCourseId ?? null };
         setActiveCourseId(st.portalCourseId ?? null);
         setActiveView(st.portalView);
         setNavHistory((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
@@ -318,6 +319,7 @@ export function Layout() {
         if (prev.length === 0) return prev;
         const last = prev[prev.length - 1];
         isPoppingHistoryRef.current = true;
+        navStateRef.current = { view: last.view, courseId: last.courseId };
         setActiveCourseId(last.courseId);
         setActiveView(last.view);
         return prev.slice(0, -1);
@@ -327,7 +329,10 @@ export function Layout() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const commitNavigation = (nextView: string, nextCourseId: string | null = activeCourseId) => {
+  const commitNavigation = (
+    nextView: string,
+    nextCourseId: string | null = navStateRef.current.courseId
+  ) => {
     const curr = navStateRef.current;
     if (curr.view === nextView && curr.courseId === nextCourseId) {
       setMobileMenuOpen(false);
@@ -354,18 +359,20 @@ export function Layout() {
     if (navHistory.length > 0) {
       const prevEntry = navHistory[navHistory.length - 1];
       setNavHistory((prev) => prev.slice(0, -1));
+      navStateRef.current = { view: prevEntry.view, courseId: prevEntry.courseId };
       setActiveCourseId(prevEntry.courseId);
       setActiveView(prevEntry.view);
       setMobileMenuOpen(false);
       return;
     }
+    navStateRef.current = { view: 'dashboard', courseId: navStateRef.current.courseId };
     setActiveView('dashboard');
     setMobileMenuOpen(false);
   };
 
   const handleSelectView = (view: string, overrideCourseId?: string | null) => {
     if (isAssistant) {
-      commitNavigation('pending-homework', overrideCourseId ?? activeCourseId);
+      commitNavigation('pending-homework', overrideCourseId ?? navStateRef.current.courseId);
       return;
     }
     if (!isTeacher) {
@@ -404,7 +411,13 @@ export function Layout() {
     if (view !== 'course') {
       setActiveLessonTopic('');
     }
-    commitNavigation(view, overrideCourseId !== undefined ? overrideCourseId : activeCourseId);
+    const nextCid =
+      overrideCourseId !== undefined ? overrideCourseId : navStateRef.current.courseId;
+    const ensuredCid =
+      view === 'course' && !nextCid
+        ? activeCourseId || visibleCourses[0]?.id || null
+        : nextCid;
+    commitNavigation(view, ensuredCid);
   };
 
   const handleOpenNotification = (notif: PortalNotification) => {
@@ -438,7 +451,6 @@ export function Layout() {
 
     if (notif.type === 'quiz') {
       const targetCourse = notif.courseId || enrollment?.courseId || visibleCourses[0]?.id || null;
-      if (targetCourse) setActiveCourseId(targetCourse);
       setCourseFocusTarget({
         tab: 'quizzes',
         quizId: notif.quizId || notif.targetItemId || null,
@@ -446,21 +458,20 @@ export function Layout() {
         nonce: Date.now(),
       });
       if (isLeadTeacher || isApprovedStudent || isParent) {
-        handleSelectView('course');
+        handleSelectView('course', targetCourse);
       }
       return;
     }
 
     if (notif.type === 'lesson') {
       const targetCourse = notif.courseId || enrollment?.courseId || visibleCourses[0]?.id || null;
-      if (targetCourse) setActiveCourseId(targetCourse);
       setCourseFocusTarget({
         tab: 'materials',
         lessonId: notif.lessonId || notif.targetItemId || null,
         nonce: Date.now(),
       });
       if (isLeadTeacher || isApprovedStudent || isParent) {
-        handleSelectView('course');
+        handleSelectView('course', targetCourse);
       }
       return;
     }
@@ -732,9 +743,9 @@ export function Layout() {
                     onHoverTopicChange={setActiveLessonTopic}
                   />
                 )}
-                {activeView === 'course' && activeCourse && (
+                {activeView === 'course' && (activeCourse || visibleCourses[0]) && (
                   <CoursePage
-                    course={activeCourse}
+                    course={(activeCourse || visibleCourses[0])!}
                     initialTab={courseFocusTarget?.tab}
                     focusQuizId={courseFocusTarget?.quizId}
                     focusLessonId={courseFocusTarget?.lessonId}
