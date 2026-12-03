@@ -3436,11 +3436,31 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                       {(selectedSubmissionDetail.draftStatus === 'queued' ||
                         selectedSubmissionDetail.draftStatus === 'generating') &&
                         !editableReport && (
-                          <div className="flex items-center gap-2.5 bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-xl text-xs font-medium">
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                            <span>
-                              Mr. Haitham&apos;s draft marking sheet is being prepared — this panel updates automatically once ready.
-                            </span>
+                          <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-3 rounded-xl text-xs space-y-2.5">
+                            <div className="flex items-center gap-2.5 font-medium">
+                              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                              <span>
+                                Mr. Haitham&apos;s draft marking sheet is being prepared — this panel updates automatically once ready.
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={handleGenerateSubmissionDraft}
+                                disabled={isGeneratingDraft}
+                                className="px-3 py-1.5 rounded-lg bg-[#163252] hover:bg-[#0f243d] text-white text-[11px] font-bold transition disabled:opacity-50"
+                              >
+                                {isGeneratingDraft ? 'Running AI Check...' : 'Force Retry AI Correction'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCreateManualDraft}
+                                disabled={isGeneratingDraft}
+                                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100/60 text-amber-950 text-[11px] font-bold transition disabled:opacity-50"
+                              >
+                                Open Manual Correction Sheet Now
+                              </button>
+                            </div>
                           </div>
                         )}
 

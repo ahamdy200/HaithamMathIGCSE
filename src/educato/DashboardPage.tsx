@@ -30,6 +30,7 @@ import type {
   TeacherLessonRecord,
 } from '../types';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
+import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { TeacherDashboardWorkspace } from '../components/TeacherDashboardWorkspace';
 import {
@@ -1035,7 +1036,7 @@ export function DashboardPage({
                       watermarkTone="dark"
                     />
                   </div>
-                  <div className="relative z-10 pr-10">
+                  <div className="relative z-10 pr-14">
                     <h3 className="font-bold text-white text-base sm:text-lg leading-tight truncate group-hover:underline">
                       {course.name}
                     </h3>
@@ -1047,10 +1048,14 @@ export function DashboardPage({
                     {course.teacher}
                   </span>
                   <div
-                    className="absolute right-3 -bottom-5 w-11 h-11 rounded-full bg-[#163252] border-2 border-white text-white flex items-center justify-center font-serif font-extrabold text-sm shadow-md"
+                    className="absolute top-2.5 right-2.5 z-10 w-10 h-10 rounded-xl bg-white/95 border border-white/80 p-1 flex items-center justify-center shadow-md overflow-hidden"
                     aria-hidden="true"
                   >
-                    {course.icon || 'H'}
+                    <img
+                      src={HAITHAM_LOGO_SRC}
+                      alt=""
+                      className="w-full h-full object-contain"
+                    />
                   </div>
                 </button>
 
@@ -1061,7 +1066,7 @@ export function DashboardPage({
                     onSelectCourse(course.id);
                     onSelectView('course');
                   }}
-                  className="w-full text-left px-4 pt-6 pb-3 flex-1 flex flex-col justify-between space-y-2"
+                  className="w-full text-left px-4 pt-3.5 pb-3 flex-1 flex flex-col justify-between space-y-2"
                 >
                   <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
                     {course.description}

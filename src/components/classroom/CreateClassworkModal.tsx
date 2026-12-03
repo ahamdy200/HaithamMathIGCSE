@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  CheckCircle2,
   ClipboardList,
   ExternalLink,
   FileText,
@@ -358,8 +359,7 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
               gradingSystem,
               status: publishStatus,
               attachments,
-              worksheetPdfUrl: primaryAttachment ? primaryAttachment.url : '',
-              worksheetPdfName: primaryAttachment ? primaryAttachment.name : '',
+              ...(attachments.length === 0 ? { worksheetPdfUrl: '', worksheetPdfName: '' } : {}),
               ...(modelKeyText.trim() ? { modelAnswerKeyText: modelKeyText.trim() } : {}),
             }),
           });
@@ -389,7 +389,7 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
             status: publishStatus,
             sendNotification: publishStatus === 'published',
             attachments,
-            worksheetUrl: primaryAttachment ? primaryAttachment.url : '',
+            worksheetUrl: primaryAttachment?.type === 'link' ? primaryAttachment.url : '',
             worksheetFileName: primaryAttachment ? primaryAttachment.name : '',
             modelKeyFileBase64: modelKeyBase64,
             modelAnswerKeyTitle: modelKeyFileName || cleanTitle,
@@ -409,6 +409,26 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
 
       // 3. Quiz / Essay (Create or Edit)
       if (activeMode === 'quiz') {
+        let uploadedModelKeyUrl: string | undefined;
+        let uploadedModelKeyName: string | undefined;
+        if (modelKeyBase64) {
+          const upKeyRes = await fetch(apiUrl('/api/lessons/upload'), {
+            method: 'POST',
+            headers: educatorAuthHeaders(),
+            body: JSON.stringify({
+              fileBase64: modelKeyBase64,
+              fileName: modelKeyFileName || `${cleanTitle}_model_key.pdf`,
+              isModelAnswer: true,
+            }),
+          });
+          const upKeyParsed = await safeParseJson<any>(upKeyRes);
+          if (!upKeyParsed.ok || !upKeyParsed.data?.url) {
+            throw new Error(upKeyParsed.error || upKeyParsed.data?.error || 'Failed to upload quiz model answer.');
+          }
+          uploadedModelKeyUrl = upKeyParsed.data.url;
+          uploadedModelKeyName = upKeyParsed.data.fileName || modelKeyFileName || 'Model Answer Key';
+        }
+
         if (editingItem && editingItem.kind === 'quiz') {
           const res = await fetch(apiUrl(`/api/quizzes/${editingItem.id}`), {
             method: 'PATCH',
@@ -423,6 +443,10 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
               attachments,
               quizFileUrl: primaryAttachment ? primaryAttachment.url : '',
               quizFileName: primaryAttachment ? primaryAttachment.name : '',
+              ...(uploadedModelKeyUrl
+                ? { quizModelAnswerUrl: uploadedModelKeyUrl, quizModelAnswerFileName: uploadedModelKeyName }
+                : {}),
+              ...(modelKeyText.trim() ? { quizModelAnswer: modelKeyText.trim() } : {}),
             }),
           });
           const parsed = await safeParseJson<any>(res);
@@ -457,6 +481,9 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
             attachments,
             quizFileUrl: primaryAttachment ? primaryAttachment.url : '',
             quizFileName: primaryAttachment ? primaryAttachment.name : '',
+            quizModelAnswerUrl: uploadedModelKeyUrl,
+            quizModelAnswerFileName: uploadedModelKeyName,
+            quizModelAnswer: modelKeyText.trim(),
             questions: [
               {
                 id: `q_${Date.now()}`,
@@ -914,17 +941,24 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
               {isGradedType && (
                 <div className="bg-amber-50/60 rounded-2xl border border-amber-200 p-4 sm:p-5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-amber-900 inline-flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5" />
-                      Model Answer Key (Teacher-Only · Used by AI Homework Checker)
-                    </span>
-                    {activeMode === 'homework' && (
-                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer hover:bg-amber-100/50 transition">
-                        <Upload className="w-3 h-3" />
-                        <span>{modelKeyFileName || 'Upload Key PDF'}</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-amber-900 inline-flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5" />
+                        Model Answer Key (Teacher-Only · Used by AI Auto-Correct)
+                      </span>
+                      {editingItem?.hasModelKey && !modelKeyBase64 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                          <CheckCircle2 className="w-3 h-3" /> Key Saved
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer hover:bg-amber-100/50 transition">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{modelKeyFileName || 'Upload Model Answer (PDF / Image)'}</span>
                         <input
                           type="file"
-                          accept=".pdf,.txt,.md"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.xlsx,.xls,.csv"
                           className="hidden"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
@@ -934,16 +968,35 @@ export const CreateClassworkModal: React.FC<CreateClassworkModalProps> = ({
                                 setModelKeyFileName(f.name);
                               });
                             }
+                            e.target.value = '';
                           }}
                         />
                       </label>
-                    )}
+                      {modelKeyFileName && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModelKeyBase64(null);
+                            setModelKeyFileName('');
+                          }}
+                          title="Remove selected key file"
+                          aria-label="Remove selected key file"
+                          className="p-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-red-50 hover:text-red-700 transition"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <textarea
                     rows={3}
                     value={modelKeyText}
                     onChange={(e) => setModelKeyText(e.target.value)}
-                    placeholder="Optional: paste expected final answers / mark scheme steps (strictly hidden from students)..."
+                    placeholder={
+                      activeMode === 'quiz'
+                        ? 'Optional: paste quiz answers / mark scheme steps (e.g. Q1: B, Q2: x = 4...) or upload a Model Answer PDF above (strictly hidden from students)...'
+                        : 'Optional: paste expected final answers / mark scheme steps (strictly hidden from students)...'
+                    }
                     className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-mono"
                   />
                 </div>
