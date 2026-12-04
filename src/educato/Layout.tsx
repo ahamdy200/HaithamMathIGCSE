@@ -268,6 +268,21 @@ export function Layout() {
     }
   };
 
+  const handleKeepActiveAssignmentNotifications = async () => {
+    if (!isLeadTeacher) return;
+    try {
+      const res = await fetch(apiUrl('/api/notifications?keep=active-assignments'), {
+        method: 'DELETE',
+        headers: educatorAuthHeaders(),
+      });
+      if (res.ok) {
+        await loadNotifications();
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
   const unreadCount = user
     ? notifications.filter((n) => !n.readByUserIds.includes(user.id)).length
     : 0;
@@ -623,15 +638,27 @@ export function Layout() {
 
             {showNotificationsMenu && (
               <div className="absolute end-0 mt-2 w-80 sm:w-96 bg-white border border-gray-200 rounded-2xl shadow-xl z-40 overflow-hidden">
-                <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-[#f7f9fc]">
+                <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-2 bg-[#f7f9fc]">
                   <span className="text-xs font-bold text-gray-900">Portal Notifications</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowNotificationsMenu(false)}
-                    className="text-xs text-gray-400 hover:text-gray-700"
-                  >
-                    Close
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    {isLeadTeacher && notifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleKeepActiveAssignmentNotifications()}
+                        className="text-[11px] font-semibold text-[#163252] hover:underline"
+                        title="Delete all notifications except active assignments"
+                      >
+                        Keep Active Only
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowNotificationsMenu(false)}
+                      className="text-xs text-gray-400 hover:text-gray-700"
+                    >
+                      Close
+                    </button>
+                  </div>
                 </div>
                 <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
                   {notifications.length === 0 ? (

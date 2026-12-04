@@ -2459,6 +2459,7 @@ interface PortalState {
   assistantLogs: any[];
   demoBookings?: any[];
   customCourses?: any[];
+  activeAssignmentsOnlyNotifsV1?: boolean;
 }
 
 const DATA_DIR = PORTAL_DATA_ROOT;
@@ -2761,6 +2762,7 @@ function loadPortalState(): PortalState {
         assistantLogs: Array.isArray(parsed?.assistantLogs) ? parsed.assistantLogs : [],
         demoBookings: Array.isArray(parsed?.demoBookings) ? parsed.demoBookings : [],
         customCourses: Array.isArray(parsed?.customCourses) ? parsed.customCourses : [],
+        activeAssignmentsOnlyNotifsV1: Boolean(parsed?.activeAssignmentsOnlyNotifsV1),
       };
       if (!cachedPortalState.foldersDefaultHiddenApplied) {
         const migrated: Record<string, CourseMajorFolderRecord[]> = {};
@@ -2776,6 +2778,14 @@ function loadPortalState(): PortalState {
         }
         cachedPortalState.courseFolders = migrated;
         cachedPortalState.foldersDefaultHiddenApplied = true;
+        savePortalState(cachedPortalState);
+      }
+      if (!cachedPortalState.activeAssignmentsOnlyNotifsV1) {
+        const pruned = pruneNotificationsToActiveAssignments(cachedPortalState);
+        cachedPortalState.activeAssignmentsOnlyNotifsV1 = true;
+        if (pruned > 0) {
+          console.log(`[Startup Migration] Removed ${pruned} non-active-assignment notification(s).`);
+        }
         savePortalState(cachedPortalState);
       }
       return cachedPortalState;
@@ -2806,8 +2816,80 @@ function loadPortalState(): PortalState {
     assistantLogs: [],
     demoBookings: [],
     customCourses: [],
+    activeAssignmentsOnlyNotifsV1: true,
   };
   return cachedPortalState;
+}
+
+function pruneNotificationsToActiveAssignments(state: PortalState): number {
+  const nowMs = Date.now();
+  const isExpired = (dueDate?: string): boolean => {
+    if (!dueDate || !dueDate.trim()) return false;
+    const raw = dueDate.trim();
+    const d = new Date(raw.includes('T') ? raw : `${raw}T23:59:59`);
+    if (Number.isNaN(d.getTime())) return false;
+    return d.getTime() < nowMs;
+  };
+
+  const activeHomeworkIds = new Set<string>();
+  for (const a of state.assignments || []) {
+    if (a?.id && a.status !== 'draft' && !isExpired(a.dueDate)) {
+      activeHomeworkIds.add(a.id);
+    }
+  }
+  const activeQuizIds = new Set<string>();
+  for (const q of state.customQuizzes || []) {
+    if (q?.id && q.status !== 'draft' && !isExpired(q.dueDate)) {
+      activeQuizIds.add(q.id);
+    }
+  }
+  const activeExamIds = new Set<string>();
+  for (const ex of state.monthlyExams || []) {
+    if (ex?.id && !isExpired(ex.dueDate || ex.examDate)) {
+      activeExamIds.add(ex.id);
+    }
+  }
+  for (const l of state.lessons || []) {
+    if (l?.id && (l.homeworkTitle || l.homeworkFileUrl || l.homework) && !isExpired(l.homeworkDueDate || l.deadline)) {
+      activeHomeworkIds.add(`hw_lesson_${l.id}`);
+    }
+    if (l?.id && (l.quizTitle || l.quizUrl) && !isExpired(l.quizDueDate || l.deadline)) {
+      activeQuizIds.add(`quiz_lesson_${l.id}`);
+    }
+  }
+
+  const prev = Array.isArray(state.notifications) ? state.notifications : [];
+  const filtered = prev.filter((n) => {
+    if (!n) return false;
+    if (n.type === 'assignment' || n.type === 'homework') {
+      const targetId = n.assignmentId || n.targetItemId || '';
+      return Boolean(targetId && activeHomeworkIds.has(targetId));
+    }
+    if (n.type === 'quiz') {
+      const targetId = n.quizId || n.targetItemId || '';
+      return Boolean(targetId && activeQuizIds.has(targetId));
+    }
+    if (n.type === 'monthly_exam') {
+      const targetId = n.targetItemId || '';
+      return Boolean(targetId && activeExamIds.has(targetId));
+    }
+    return false;
+  });
+
+  state.notifications = filtered;
+  return prev.length - filtered.length;
+}
+
+function removeNotificationsForTarget(state: PortalState, targetIds: string[]) {
+  const idSet = new Set(targetIds.filter(Boolean));
+  if (idSet.size === 0 || !Array.isArray(state.notifications)) return;
+  state.notifications = state.notifications.filter(
+    (n) =>
+      !idSet.has(n.assignmentId || '') &&
+      !idSet.has(n.quizId || '') &&
+      !idSet.has(n.lessonId || '') &&
+      !idSet.has(n.targetItemId || '')
+  );
 }
 
 function savePortalState(state: PortalState) {
@@ -6218,6 +6300,7 @@ app.delete('/api/quizzes/:id', requireLeadTeacherAuth, (req: Request, res: Respo
   if (state.customQuizzes.length === prevLen) {
     return res.status(404).json({ success: false, error: 'Quiz not found.' });
   }
+  removeNotificationsForTarget(state, [req.params.id]);
   savePortalState(state);
   return res.json({ success: true });
 });
@@ -7467,6 +7550,7 @@ app.delete('/api/assignments/:id', requireEducatorAuth, (req: Request, res: Resp
     return res.status(404).json({ success: false, error: 'Assignment not found.' });
   }
   const [removed] = state.assignments.splice(idx, 1);
+  removeNotificationsForTarget(state, [req.params.id]);
   savePortalState(state);
 
   // Clean up orphaned worksheet PDF file on disk if no remaining record references it
@@ -8467,6 +8551,26 @@ app.post('/api/notifications/:id/read', requirePortalAuth, (req: Request, res: R
   return res.json({ success: true, notification: item });
 });
 
+app.delete('/api/notifications', requireLeadTeacherAuth, (req: Request, res: Response) => {
+  const keepMode = String(req.query.keep || 'active-assignments').toLowerCase();
+  const state = loadPortalState();
+  let removed = 0;
+  if (keepMode === 'none' || keepMode === 'all') {
+    removed = (state.notifications || []).length;
+    state.notifications = [];
+  } else {
+    removed = pruneNotificationsToActiveAssignments(state);
+  }
+  state.activeAssignmentsOnlyNotifsV1 = true;
+  savePortalState(state);
+  return res.json({
+    success: true,
+    removed,
+    remaining: (state.notifications || []).length,
+    notifications: state.notifications,
+  });
+});
+
 // ============================================================================
 // Teacher Dashboard Suite: Lessons, Monthly Exams, Revisions, Past Papers,
 // Assistants Tracker & Combined Student Report Summary
@@ -8903,6 +9007,7 @@ app.delete('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res:
   const prevLen = (state.monthlyExams || []).length;
   state.monthlyExams = (state.monthlyExams || []).filter((e: any) => e.id !== req.params.id);
   if (state.monthlyExams.length === prevLen) return res.status(404).json({ success: false, error: 'Monthly exam not found.' });
+  removeNotificationsForTarget(state, [req.params.id]);
   recordAssistantActivity(state, req, 'Removed Monthly Exam', target?.title || req.params.id, undefined, target?.courseId);
   savePortalState(state);
   return res.json({ success: true, exams: state.monthlyExams });
