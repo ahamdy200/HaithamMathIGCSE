@@ -1,10 +1,12 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Calendar,
   ChevronDown,
   Compass,
   GraduationCap,
+  Lock,
   Menu,
   ShieldCheck,
   Sparkles,
@@ -28,7 +30,21 @@ const PlatformPreviewTour = lazy(() => import('../components/landing/PlatformPre
 
 type LoginPortalTab = 'student' | 'teacher' | 'assistant';
 
-export function LoginPage() {
+export function isTestStudentUsername(username?: string | null): boolean {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return false;
+  return /^student\d+$/.test(clean) || clean.startsWith('test') || clean.startsWith('demo');
+}
+
+interface LoginPageProps {
+  restrictedUnderConstruction?: boolean;
+  onBackToUnderConstruction?: () => void;
+}
+
+export function LoginPage({
+  restrictedUnderConstruction = false,
+  onBackToUnderConstruction,
+}: LoginPageProps) {
   const { loginWithDirectory } = useAuth();
 
   useEffect(() => {
@@ -39,7 +55,9 @@ export function LoginPage() {
     }
   }, []);
 
-  const [portalTab, setPortalTab] = useState<LoginPortalTab>('student');
+  const [portalTab, setPortalTab] = useState<LoginPortalTab>(
+    restrictedUnderConstruction ? 'teacher' : 'student'
+  );
   const [studentAction, setStudentAction] = useState<'signin' | 'register'>('signin');
   const [domain, setDomain] = useState<string>(DOMAINS[0]);
   const [username, setUsername] = useState('');
@@ -60,13 +78,14 @@ export function LoginPage() {
   const [demoDropdownOpen, setDemoDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [bookingModalOpen, setBookingModalOpen] = useState(
-    () => new URLSearchParams(window.location.search).get('demo') === 'request',
+    () => !restrictedUnderConstruction && new URLSearchParams(window.location.search).get('demo') === 'request',
   );
   const [demoTestModalOpen, setDemoTestModalOpen] = useState(false);
   const [demoTestTrack, setDemoTestTrack] = useState<DemoTrackId>('full');
   const [tourOpen, setTourOpen] = useState(false);
 
-  const isRegistering = portalTab === 'student' && studentAction === 'register';
+  const isRegistering =
+    !restrictedUnderConstruction && portalTab === 'student' && studentAction === 'register';
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -177,6 +196,14 @@ export function LoginPage() {
       return;
     }
 
+    if (restrictedUnderConstruction && portalTab === 'student' && !isTestStudentUsername(username)) {
+      setIsSubmitting(false);
+      setError(
+        'Website is under construction. Only educators (Teacher / Assistant) and test student accounts (e.g. Student1) can sign in.'
+      );
+      return;
+    }
+
     const result = await loginWithDirectory(username, password, domain, portalTab);
     setIsSubmitting(false);
     if (!result.success) {
@@ -203,6 +230,15 @@ export function LoginPage() {
           usernamePlaceholder: 'Enter assistant username (assistant)',
           cta: 'Sign In as Assistant',
         }
+      : restrictedUnderConstruction
+      ? {
+          title: 'Test Student Check Login',
+          subtitle: 'Educator verification only — use a test student username (e.g. Student1, test)',
+          badgeBg: 'bg-[#F4F7FB] border-[#DCE5F0] text-[#163252]',
+          btnBg: 'bg-[#163252] hover:bg-[#214266]',
+          usernamePlaceholder: 'Enter test student username (e.g. Student1)',
+          cta: 'Sign In as Test Student',
+        }
       : {
           title: isRegistering ? 'New Student Registration' : 'Student & Parent Login',
           subtitle: isRegistering
@@ -213,6 +249,155 @@ export function LoginPage() {
           usernamePlaceholder: 'Enter your student or parent username',
           cta: isRegistering ? 'Register & Wait for Teacher Approval' : 'Sign In as Student',
         };
+
+  if (restrictedUnderConstruction) {
+    return (
+      <div className="min-h-screen min-h-[100dvh] math-paper flex items-center justify-center px-4 py-8">
+        <div className="bg-white rounded-3xl shadow-xl border border-[#d3dfec] p-5 sm:p-6 max-w-lg w-full">
+          <div className="mb-4 flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">
+              <Lock className="w-3 h-3" /> Educator &amp; Test Access Only
+            </span>
+            {onBackToUnderConstruction && (
+              <button
+                type="button"
+                onClick={onBackToUnderConstruction}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#163252] hover:underline cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+            )}
+          </div>
+
+          <div className="text-center mb-3">
+            <div className="inline-flex items-center justify-center mb-2">
+              <img
+                src={HAITHAM_LOGO_SRC}
+                alt="Mr. Haitham Hussien Crest"
+                className="w-12 h-12 rounded-xl object-cover shadow-xl ring-2 ring-[#163252]/20 bg-[#163252]"
+              />
+            </div>
+            <h2 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h2>
+            <p className="text-[#5b7797] mt-1 text-sm">
+              The Blue Notebook &bull; mr-haithamhussein.com
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Portal Login Type"
+            className="grid grid-cols-3 gap-1.5 bg-[#F4F7FB] p-1.5 rounded-xl border border-[#DCE5F0] mb-4"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portalTab === 'student'}
+              onClick={() => switchPortalTab('student')}
+              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                portalTab === 'student'
+                  ? 'bg-[#163252] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+              <span>Test Student</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portalTab === 'teacher'}
+              onClick={() => switchPortalTab('teacher')}
+              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                portalTab === 'teacher'
+                  ? 'bg-[#163252] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Teacher</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portalTab === 'assistant'}
+              onClick={() => switchPortalTab('assistant')}
+              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                portalTab === 'assistant'
+                  ? 'bg-indigo-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Assistant</span>
+            </button>
+          </div>
+
+          <div className={`rounded-xl border px-3.5 py-2.5 mb-4 text-xs ${tabMeta.badgeBg}`}>
+            <p className="font-bold">{tabMeta.title}</p>
+            <p className="opacity-85 mt-0.5 text-[11px]">{tabMeta.subtitle}</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+                {error}
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="restricted-username" className="block text-sm font-medium text-gray-700 mb-1">
+                Username
+              </label>
+              <input
+                id="restricted-username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                placeholder={tabMeta.usernamePlaceholder}
+                autoComplete="username"
+                required
+              />
+            </div>
+
+            <div>
+              <label htmlFor="restricted-password" className="block text-sm font-medium text-gray-700 mb-1">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="restricted-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3.5 pr-10 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 bg-gray-50 focus:bg-white text-sm"
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={`w-full py-2.5 text-white font-semibold rounded-xl transition shadow-md hover:shadow-lg active:scale-[0.98] disabled:opacity-60 ${tabMeta.btnBg}`}
+            >
+              {isSubmitting ? 'Signing In...' : tabMeta.cta}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-[#13294B] flex flex-col">
