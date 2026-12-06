@@ -68,8 +68,10 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 
-// Strict origin allowlist for browser CORS requests (GitHub Pages + local dev + ALLOWED_ORIGIN env)
+// Strict origin allowlist for browser CORS requests (Custom domain + GitHub Pages + local dev + ALLOWED_ORIGIN env)
 const DEFAULT_ALLOWED_ORIGINS = [
+  'https://mr-haithamhussein.com',
+  'https://www.mr-haithamhussein.com',
   'https://ahamdy200.github.io',
   'http://localhost:3000',
   'http://127.0.0.1:3000',

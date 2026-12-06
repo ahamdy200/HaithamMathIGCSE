@@ -18,4 +18,4 @@ User-agent: ClaudeBot
 Disallow: /api/
 Allow: /
 
-Sitemap: https://ahamdy200.github.io/HaithamMathIGCSE/sitemap.xml
+Sitemap: https://mr-haithamhussein.com/sitemap.xml

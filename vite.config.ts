@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import {defineConfig} from 'vite';
 
 export default defineConfig(({ command }) => {
@@ -13,8 +13,10 @@ export default defineConfig(({ command }) => {
     }
   }
 
+  const hasCustomDomain = existsSync(path.join(import.meta.dirname, 'public/CNAME'));
+
   return {
-    base: process.env.GITHUB_PAGES ? '/HaithamMathIGCSE/' : '/',
+    base: process.env.GITHUB_PAGES && !hasCustomDomain ? '/HaithamMathIGCSE/' : '/',
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

@@ -24,6 +24,8 @@ export function getApiBaseUrl(): string {
   try {
     const host = window.location.hostname;
     if (
+      host === 'mr-haithamhussein.com' ||
+      host.endsWith('.mr-haithamhussein.com') ||
       host.endsWith('github.io') ||
       host.endsWith('.netlify.app') ||
       host.endsWith('.netlify.com')
