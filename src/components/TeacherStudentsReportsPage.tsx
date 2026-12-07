@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
 import {
   AlertCircle,
   Bell,
@@ -17,6 +16,7 @@ import { COURSES, CourseEnrollment } from '../educato/courses';
 import { STUDENTS } from '../educato/students';
 import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
+import { openBrandedReportPdf } from '../utils/printableReportPdf';
 import { HAITHAM_LOGO_SRC } from './TeacherResourceUploadField';
 import type { DirectorySeatUser } from '../types';
 
@@ -200,8 +200,9 @@ export const TeacherStudentsReportsPage: React.FC = () => {
     }
   }, [selectedStudentId, loadStudentReport]);
 
-  const handleExportXlsx = () => {
+  const handleExportXlsx = async () => {
     if (!report) return;
+    const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
 
     const summaryRows = [
@@ -362,6 +363,51 @@ export const TeacherStudentsReportsPage: React.FC = () => {
           >
             <Bell className="w-4 h-4" />
             {notifyingStudent ? 'Notifying...' : 'Notify Student & Parent'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!report) return;
+              const rows = [
+                ...(report.homework || [])
+                  .filter((h: any) => h.status === 'graded')
+                  .map((h: any) => ({
+                    title: h.title,
+                    type: 'Homework',
+                    scale: String(h.gradingSystem || 'edexcel').toUpperCase(),
+                    score: `${h.earnedMarks}/${h.maxMarks} (${h.percentage}%)`,
+                    grade: h.grade || '—',
+                  })),
+                ...(report.quizzes || [])
+                  .filter((q: any) => q.status === 'graded')
+                  .map((q: any) => ({
+                    title: q.title,
+                    type: 'Quiz / Essay',
+                    scale: String(q.gradingSystem || 'edexcel').toUpperCase(),
+                    score: `${q.earnedMarks}/${q.maxMarks} (${q.percentage}%)`,
+                    grade: q.grade || '—',
+                  })),
+                ...(report.monthlyExams || []).map((m: any) => ({
+                  title: m.title,
+                  type: 'Monthly Exam',
+                  scale: 'MARKS',
+                  score: `${m.score}/${m.maxMarks} (${m.percentage}%)`,
+                  grade: m.percentage >= 85 ? 'Distinction' : m.percentage >= 70 ? 'Merit' : 'Pass',
+                })),
+              ];
+              openBrandedReportPdf({
+                studentName: report.student.fullName,
+                subtitle: `${report.student.courseTitle || report.student.grade || 'IGCSE Mathematics'} (@${report.student.username})`,
+                approvedCount: rows.length,
+                averagePct: report.summary.overallAvg ?? '—',
+                rows,
+              });
+            }}
+            disabled={!report || reportLoading}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#DCE5F0] bg-white hover:bg-[#EEF4FA] text-[#163252] text-xs font-bold shadow-xs transition disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            Export PDF Report
           </button>
           <button
             type="button"

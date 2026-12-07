@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
 import {
   CheckCircle2,
   Download,
@@ -20,6 +19,7 @@ import { educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
 import { renderPdfPagesToImages, type RenderedPageImage } from '../utils/pdfPageRenderer';
 import { FileOrLinkField } from './TeacherResourceUploadField';
+import { MathText } from './MathText';
 import type { GradingSystem, QuizDefinition, QuizQuestion } from '../types';
 
 interface QuizzesEssaysPanelProps {
@@ -143,7 +143,8 @@ export const QuizzesEssaysPanel: React.FC<QuizzesEssaysPanelProps> = ({
     if (studentFileInputRef.current) studentFileInputRef.current.value = '';
   }, [selectedQuiz?.id]);
 
-  const handleDownloadMcqTemplate = () => {
+  const handleDownloadMcqTemplate = async () => {
+    const XLSX = await import('xlsx');
     const sampleRows = [
       {
         Question: 'Simplify (3x^2)^3 / 9x^4',
@@ -193,6 +194,7 @@ export const QuizzesEssaysPanel: React.FC<QuizzesEssaysPanelProps> = ({
     if (!file) return;
     setExcelImportMsg(null);
     try {
+      const XLSX = await import('xlsx');
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
       const firstSheet = wb.SheetNames[0];
@@ -762,7 +764,7 @@ export const QuizzesEssaysPanel: React.FC<QuizzesEssaysPanelProps> = ({
                       >
                         <div className="min-w-0">
                           <span className="font-bold text-[#13294B]">
-                            Q{idx + 1}. {q.prompt}
+                            Q{idx + 1}. <MathText text={q.prompt} />
                           </span>
                           <span className="text-slate-500 ml-2">
                             ({(q.options || []).join(' | ')}) &middot;{' '}
@@ -986,7 +988,7 @@ export const QuizzesEssaysPanel: React.FC<QuizzesEssaysPanelProps> = ({
               <div key={q.id} className="p-4 rounded-xl bg-[#f7f9fc] border border-gray-200 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <p className="text-sm font-semibold text-gray-900">
-                    Q{idx + 1}. {q.prompt}
+                    Q{idx + 1}. <MathText text={q.prompt} />
                   </p>
                   <span className="text-xs font-bold text-gray-500">{q.marks} Marks</span>
                 </div>

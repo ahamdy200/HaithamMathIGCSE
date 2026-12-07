@@ -28,13 +28,10 @@ const BookFreeDemoModal = lazy(() => import('../components/landing/BookFreeDemoM
 const GuestDemoTestModal = lazy(() => import('../components/landing/GuestDemoTestModal').then((module) => ({ default: module.GuestDemoTestModal })));
 const PlatformPreviewTour = lazy(() => import('../components/landing/PlatformPreviewTour').then((module) => ({ default: module.PlatformPreviewTour })));
 
-type LoginPortalTab = 'student' | 'teacher' | 'assistant';
+import { isTestStudentUsername } from '../utils/portalAuth';
+export { isTestStudentUsername };
 
-export function isTestStudentUsername(username?: string | null): boolean {
-  const clean = String(username || '').trim().toLowerCase();
-  if (!clean) return false;
-  return /^student\d+$/.test(clean) || clean.startsWith('test') || clean.startsWith('demo');
-}
+type LoginPortalTab = 'student' | 'teacher' | 'assistant';
 
 interface LoginPageProps {
   restrictedUnderConstruction?: boolean;
@@ -279,7 +276,7 @@ export function LoginPage({
             </div>
             <h2 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h2>
             <p className="text-[#5b7797] mt-1 text-sm">
-              The Blue Notebook &bull; mr-haithamhussein.com
+              SMART WAY &bull; mr-haithamhussein.com
             </p>
           </div>
 
@@ -421,7 +418,7 @@ export function LoginPage({
                 Math Made Easy
               </span>
               <span className="text-[11px] text-[#5b7797] block truncate teacher-handwriting">
-                The Blue Notebook &bull; Mr. Haitham Hussien
+                SMART WAY &bull; Mr. Haitham Hussien
               </span>
             </div>
           </div>
@@ -607,9 +604,6 @@ export function LoginPage({
             {/* Left Editorial Landing Intro */}
             <div className="lg:col-span-6 space-y-6 pt-2">
               <div className="space-y-3">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-black uppercase tracking-wider">
-                  Cambridge 0580/0980 &bull; Edexcel 4MA1/4XMA1 &bull; Pre-IGCSE
-                </span>
                 <h1 className="text-3xl sm:text-5xl font-bold math-serif text-[#13294B] leading-[1.12] tracking-tight">
                   IGCSE Mathematics Taught Clearly — One Step at a Time.
                 </h1>
@@ -658,7 +652,7 @@ export function LoginPage({
                   </div>
                   <h2 className="text-2xl font-bold text-[#163252] math-serif">Math made easy</h2>
                   <p className="text-[#5b7797] mt-1 text-sm">
-                    The Blue Notebook &bull; Cambridge &amp; Edexcel IGCSE Portal
+                    SMART WAY &bull; Cambridge &amp; Edexcel IGCSE Portal
                   </p>
                 </div>
 

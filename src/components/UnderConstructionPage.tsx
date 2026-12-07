@@ -45,7 +45,7 @@ export const UnderConstructionPage: React.FC<UnderConstructionPageProps> = ({
                   Math Made Easy
                 </p>
                 <p className="text-xs sm:text-sm text-sky-200 teacher-handwriting">
-                  The Blue Notebook &bull; mr-haithamhussein.com
+                  SMART WAY &bull; mr-haithamhussein.com
                 </p>
               </div>
             </div>
@@ -124,7 +124,7 @@ export const UnderConstructionPage: React.FC<UnderConstructionPageProps> = ({
                 </svg>
               </div>
               <p className="text-xs font-semibold text-slate-500 mt-1">
-                Founder &amp; Lead IGCSE Mathematics Educator
+                Founder &amp; Lead IGCSE Mathematics Educator &bull; SMART WAY
               </p>
             </div>
           </div>
@@ -133,7 +133,7 @@ export const UnderConstructionPage: React.FC<UnderConstructionPageProps> = ({
 
       {/* Quiet Footer with Optional Staff / Portal Access */}
       <footer className="relative z-10 max-w-3xl w-full mx-auto pt-6 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 px-2">
-        <span>&copy; {new Date().getFullYear()} Mr. Haitham Hussien &bull; The Blue Notebook</span>
+        <span>&copy; {new Date().getFullYear()} Mr. Haitham Hussien &bull; SMART WAY</span>
         {onOpenPortalLogin && (
           <button
             type="button"

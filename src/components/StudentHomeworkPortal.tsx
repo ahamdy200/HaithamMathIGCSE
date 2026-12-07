@@ -39,6 +39,7 @@ import {
 } from '../types';
 import { COURSES } from '../educato/courses';
 import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
+import { MathText } from './MathText';
 import { StudentAssignedWorkHub } from './StudentAssignedWorkHub';
 import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
 import { getNotificationMeta } from '../utils/notificationMeta';
@@ -1685,13 +1686,13 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                           {q.displayLabel || `Q${q.questionNumber}`}
                         </td>
                         <td className="p-3 font-mono text-[11px] text-slate-700 max-w-[180px] whitespace-pre-wrap">
-                          {p1}
+                          <MathText text={p1} />
                         </td>
                         <td className="p-3 text-slate-700 leading-relaxed max-w-[220px] whitespace-pre-wrap">
-                          {p2}
+                          <MathText text={p2} />
                         </td>
                         <td className="p-3 font-mono text-[11px] text-emerald-900 bg-emerald-50/30 max-w-[200px] whitespace-pre-wrap">
-                          {p3}
+                          <MathText text={p3} />
                         </td>
                         <td className="p-3 text-right whitespace-nowrap">
                           <span
@@ -1757,22 +1758,30 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                           <span className="text-[10px] font-bold uppercase text-slate-600 block">
                             1. Student&apos;s Working
                           </span>
-                          <p className="font-mono text-slate-800 mt-1 whitespace-pre-wrap">{p1}</p>
+                          <p className="font-mono text-slate-800 mt-1 whitespace-pre-wrap">
+                            <MathText text={p1} />
+                          </p>
                         </div>
                         <div className="bg-[#EEF3F9] border border-[#c5d6e8] p-2.5 rounded-lg text-[#163252]">
                           <span className="text-[10px] font-bold uppercase block">
                             2. Mr. Haitham&apos;s Notes
                           </span>
-                          <p className="mt-1 whitespace-pre-wrap">{p2}</p>
+                          <p className="mt-1 whitespace-pre-wrap">
+                            <MathText text={p2} />
+                          </p>
                           {q.teacherFeedback && q.teacherFeedback !== p2 && (
-                            <p className="mt-1 italic">{q.teacherFeedback}</p>
+                            <p className="mt-1 italic">
+                              <MathText text={q.teacherFeedback} />
+                            </p>
                           )}
                         </div>
                         <div className="bg-emerald-50/70 border border-emerald-200 p-2.5 rounded-lg text-emerald-950">
                           <span className="text-[10px] font-bold uppercase text-emerald-800 block">
                             3. Full Worked Solution
                           </span>
-                          <p className="font-mono mt-1 whitespace-pre-wrap">{p3}</p>
+                          <p className="font-mono mt-1 whitespace-pre-wrap">
+                            <MathText text={p3} />
+                          </p>
                         </div>
                       </div>
                     )}
@@ -3754,10 +3763,19 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                               className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
                                 selectedSubmissionDetail.emailDelivery.status === 'sent'
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : selectedSubmissionDetail.emailDelivery.status === 'failed'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
                                   : 'bg-amber-50 text-amber-800 border-amber-200'
                               }`}
+                              title={selectedSubmissionDetail.emailDelivery.note || undefined}
                             >
-                              Last email: {selectedSubmissionDetail.emailDelivery.status === 'sent' ? 'Sent via Resend' : 'Logged locally'} ({selectedSubmissionDetail.emailDelivery.to})
+                              Last email:{' '}
+                              {selectedSubmissionDetail.emailDelivery.status === 'sent'
+                                ? 'Sent via Resend'
+                                : selectedSubmissionDetail.emailDelivery.status === 'failed'
+                                ? 'Failed'
+                                : 'Logged locally'}{' '}
+                              ({selectedSubmissionDetail.emailDelivery.to})
                             </span>
                           )}
                         </div>

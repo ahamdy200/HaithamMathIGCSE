@@ -76,12 +76,33 @@ function prefetchViewChunk(view: string) {
   else if (view === 'pending-homework') void loadAssistantHomeworkGradingPage();
 }
 
+const PORTAL_VIEW_HASH_PREFIX = '#/';
+
+function parsePortalHash(defaultView: string): { view: string; courseId: string | null } {
+  if (typeof window === 'undefined') return { view: defaultView, courseId: null };
+  const raw = window.location.hash || '';
+  if (!raw.startsWith(PORTAL_VIEW_HASH_PREFIX)) return { view: defaultView, courseId: null };
+  const parts = raw.slice(PORTAL_VIEW_HASH_PREFIX.length).split('/').filter(Boolean);
+  if (parts.length === 0) return { view: defaultView, courseId: null };
+  const view = decodeURIComponent(parts[0]);
+  const courseId = parts[1] ? decodeURIComponent(parts[1]) : null;
+  if (!view) return { view: defaultView, courseId: null };
+  return { view, courseId };
+}
+
+function formatPortalHash(view: string, courseId: string | null): string {
+  const base = `${PORTAL_VIEW_HASH_PREFIX}${encodeURIComponent(view)}`;
+  return view === 'course' && courseId ? `${base}/${encodeURIComponent(courseId)}` : base;
+}
+
 export function Layout() {
   const { user } = useAuth();
-  const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState('dashboard');
+  const initialDefaultView = user?.isAssistant ? 'pending-homework' : 'dashboard';
+  const initialHashRoute = parsePortalHash(initialDefaultView);
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(initialHashRoute.courseId);
+  const [activeView, setActiveView] = useState(initialHashRoute.view);
   const [navHistory, setNavHistory] = useState<Array<{ view: string; courseId: string | null }>>([]);
-  const navStateRef = useRef<{ view: string; courseId: string | null }>({ view: 'dashboard', courseId: null });
+  const navStateRef = useRef<{ view: string; courseId: string | null }>(initialHashRoute);
   const isPoppingHistoryRef = useRef(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -184,8 +205,10 @@ export function Layout() {
   }, [user, targetStudentId]);
 
   useEffect(() => {
-    setActiveView(user?.isAssistant ? 'pending-homework' : 'dashboard');
-    setActiveCourseId(null);
+    if (user?.isAssistant) {
+      setActiveView('pending-homework');
+      setActiveCourseId(null);
+    }
     refreshEnrollment();
   }, [refreshEnrollment, user?.isAssistant]);
 
@@ -314,7 +337,12 @@ export function Layout() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      window.history.replaceState({ portalView: activeView, portalCourseId: activeCourseId }, '');
+      const current = navStateRef.current;
+      window.history.replaceState(
+        { portalView: current.view, portalCourseId: current.courseId },
+        '',
+        formatPortalHash(current.view, current.courseId)
+      );
     } catch {
       // ignore sandbox history errors
     }
@@ -326,6 +354,15 @@ export function Layout() {
         setActiveCourseId(st.portalCourseId ?? null);
         setActiveView(st.portalView);
         setNavHistory((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+        setMobileMenuOpen(false);
+        return;
+      }
+      const fromHash = parsePortalHash('dashboard');
+      if (window.location.hash.startsWith(PORTAL_VIEW_HASH_PREFIX)) {
+        isPoppingHistoryRef.current = true;
+        navStateRef.current = fromHash;
+        setActiveCourseId(fromHash.courseId);
+        setActiveView(fromHash.view);
         setMobileMenuOpen(false);
         return;
       }
@@ -357,7 +394,11 @@ export function Layout() {
       setNavHistory((prev) => [...prev.slice(-19), curr]);
       if (typeof window !== 'undefined') {
         try {
-          window.history.pushState({ portalView: nextView, portalCourseId: nextCourseId }, '');
+          window.history.pushState(
+            { portalView: nextView, portalCourseId: nextCourseId },
+            '',
+            formatPortalHash(nextView, nextCourseId)
+          );
         } catch {
           // ignore sandbox history errors
         }
@@ -377,11 +418,33 @@ export function Layout() {
       navStateRef.current = { view: prevEntry.view, courseId: prevEntry.courseId };
       setActiveCourseId(prevEntry.courseId);
       setActiveView(prevEntry.view);
+      if (typeof window !== 'undefined') {
+        try {
+          window.history.replaceState(
+            { portalView: prevEntry.view, portalCourseId: prevEntry.courseId },
+            '',
+            formatPortalHash(prevEntry.view, prevEntry.courseId)
+          );
+        } catch {
+          // ignore
+        }
+      }
       setMobileMenuOpen(false);
       return;
     }
     navStateRef.current = { view: 'dashboard', courseId: navStateRef.current.courseId };
     setActiveView('dashboard');
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState(
+          { portalView: 'dashboard', portalCourseId: navStateRef.current.courseId },
+          '',
+          formatPortalHash('dashboard', navStateRef.current.courseId)
+        );
+      } catch {
+        // ignore
+      }
+    }
     setMobileMenuOpen(false);
   };
 

@@ -10,6 +10,16 @@ import {
   recalculateReportTotals,
 } from '../src/utils/gradingRules';
 import { sanitizeSafeHref } from '../src/utils/portalAuth';
+import {
+  getResendConfig,
+  isPlaceholderEmail,
+  notifyStudentHomeworkGraded,
+} from '../server/notifyStudentHomeworkGraded';
+import {
+  loadSubmissionMedia,
+  saveSubmissionMedia,
+  deleteSubmissionMedia,
+} from '../server/mediaStorage';
 
 // Prevent server.ts auto-listen during test import & isolate test persistence from workspace data/
 process.env.NETLIFY = '1';
@@ -1306,6 +1316,262 @@ test('HTTP API: auth guards, RBAC isolation, upload validation, and Idempotency-
       headers: edHeaders,
     });
     assert.equal(cleanupUser.status, 200);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Resend email helpers: placeholder protection, custom domain detection, and live send hook', async () => {
+  assert.equal(isPlaceholderEmail('parent.ahmed@mrhaithamhusseinig.edu'), true);
+  assert.equal(isPlaceholderEmail('parent.reg.test@example.com'), true);
+  assert.equal(isPlaceholderEmail('not-an-email'), true);
+  assert.equal(isPlaceholderEmail('parent@gmail.com'), false);
+  assert.equal(isPlaceholderEmail('noreply@mr-haithamhussein.com'), false);
+
+  const prevKey = process.env.RESEND_API_KEY;
+  const prevFrom = process.env.RESEND_FROM_EMAIL;
+  const prevReplyTo = process.env.RESEND_REPLY_TO;
+  const prevFetch = globalThis.fetch;
+
+  try {
+    process.env.RESEND_API_KEY = 're_test_custom_domain_key';
+    process.env.RESEND_FROM_EMAIL = 'Mr. Haitham Hussien <noreply@mr-haithamhussein.com>';
+    process.env.RESEND_REPLY_TO = 'haitham@mr-haithamhussein.com';
+
+    const cfg = getResendConfig();
+    assert.ok(cfg);
+    assert.equal(cfg.senderDomain, 'mr-haithamhussein.com');
+    assert.equal(cfg.isSandboxSender, false);
+    assert.equal(cfg.replyTo, 'haitham@mr-haithamhussein.com');
+
+    const sentPayloads: any[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === 'https://api.resend.com/emails') {
+        sentPayloads.push(JSON.parse(String(init?.body || '{}')));
+        return Response.json({ id: 're_mock_98765' }, { status: 200 });
+      }
+      return prevFetch(input, init);
+    }) as typeof fetch;
+
+    // 1. Placeholder addresses are skipped safely
+    const skippedRes = await notifyStudentHomeworkGraded(101, 'sub_placeholder', {
+      studentName: 'Test Student',
+      studentEmail: 'student@example.com',
+      parentEmail: 'parent.student@mrhaithamhusseinig.edu',
+      lessonName: 'Quadratics',
+      courseTitle: 'Cambridge 0580',
+      earnedMarks: 18,
+      totalMarks: 20,
+      percentage: 90,
+      grade: 'A*',
+      gradedBy: 'Mr. Haitham Hussien',
+      gradedByUsername: 'teacher',
+      gradedByAssistant: false,
+      gradedAt: new Date().toISOString(),
+    });
+    assert.equal(skippedRes.hookStatus, 'placeholder_logged');
+    assert.equal(sentPayloads.length, 0);
+
+    // 2. Real addresses trigger live Resend API call with custom domain + reply_to
+    const liveRes = await notifyStudentHomeworkGraded(101, 'sub_live', {
+      studentName: 'Test Student',
+      studentEmail: 'student.real@gmail.com',
+      parentEmail: 'parent.real@gmail.com',
+      lessonName: 'Quadratics',
+      courseTitle: 'Cambridge 0580',
+      earnedMarks: 18,
+      totalMarks: 20,
+      percentage: 90,
+      grade: 'A*',
+      gradedBy: 'Mr. Haitham Hussien',
+      gradedByUsername: 'teacher',
+      gradedByAssistant: false,
+      gradedAt: new Date().toISOString(),
+    });
+    assert.equal(liveRes.hookStatus, 'sent_resend');
+    assert.equal(liveRes.provider, 'resend');
+    assert.equal(liveRes.messageId, 're_mock_98765');
+    assert.equal(sentPayloads.length, 1);
+    assert.equal(sentPayloads[0].from, 'Mr. Haitham Hussien <noreply@mr-haithamhussein.com>');
+    assert.equal(sentPayloads[0].reply_to, 'haitham@mr-haithamhussein.com');
+    assert.deepEqual(sentPayloads[0].to, ['student.real@gmail.com', 'parent.real@gmail.com']);
+
+    // 3. HTTP /api/email/status and POST /api/email/test work end-to-end with Resend
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as any).port;
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const loginRes = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domain: 'Mr.HaithamHusseinig', username: 'teacher', password: 'haitham2024' }),
+      });
+      const loginJson: any = await loginRes.json();
+      const edHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${loginJson.portalToken}`,
+        'X-Educator-Token': String(loginJson.educatorToken),
+      };
+
+      const statusRes = await fetch(`${base}/api/email/status`, { headers: edHeaders });
+      const statusJson: any = await statusRes.json();
+      assert.equal(statusRes.status, 200);
+      assert.equal(statusJson.provider, 'resend');
+      assert.equal(statusJson.resendConfigured, true);
+      assert.equal(statusJson.senderDomain, 'mr-haithamhussein.com');
+      assert.equal(statusJson.isSandboxSender, false);
+
+      const badTestRes = await fetch(`${base}/api/email/test`, {
+        method: 'POST',
+        headers: edHeaders,
+        body: JSON.stringify({ to: 'parent@mrhaithamhusseinig.edu' }),
+      });
+      assert.equal(badTestRes.status, 400);
+
+      const okTestRes = await fetch(`${base}/api/email/test`, {
+        method: 'POST',
+        headers: edHeaders,
+        body: JSON.stringify({ to: 'mr.haitham.verify@gmail.com' }),
+      });
+      const okTestJson: any = await okTestRes.json();
+      assert.equal(okTestRes.status, 200);
+      assert.equal(okTestJson.success, true);
+      assert.equal(okTestJson.provider, 'resend');
+      assert.equal(okTestJson.resendId, 're_mock_98765');
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prevKey;
+    if (prevFrom === undefined) delete process.env.RESEND_FROM_EMAIL;
+    else process.env.RESEND_FROM_EMAIL = prevFrom;
+    if (prevReplyTo === undefined) delete process.env.RESEND_REPLY_TO;
+    else process.env.RESEND_REPLY_TO = prevReplyTo;
+  }
+});
+
+test('Phase 0/1/3 upgrades: strict CORS, JWT pause revocation, compressed media, storage telemetry, and practice generator', async () => {
+  // 1. Gzip compressed media storage roundtrip + legacy cleanup
+  const mediaDir = path.join(isolatedTestDataDir, 'submissions');
+  saveSubmissionMedia(mediaDir, 'test_sub_gz', {
+    pageImages: ['data:image/png;base64,AAA='],
+    fileBase64: 'JVBERi0xLjQ=',
+    fileMimeType: 'application/pdf',
+  });
+  assert.equal(fs.existsSync(path.join(mediaDir, 'test_sub_gz.json.gz')), true);
+  const loaded = loadSubmissionMedia(mediaDir, 'test_sub_gz');
+  assert.equal(loaded?.fileMimeType, 'application/pdf');
+  assert.deepEqual(loaded?.pageImages, ['data:image/png;base64,AAA=']);
+  deleteSubmissionMedia(mediaDir, 'test_sub_gz');
+  assert.equal(fs.existsSync(path.join(mediaDir, 'test_sub_gz.json.gz')), false);
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as any).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 2. Wildcard Netlify preview origins must be rejected by strict CORS
+    const badCors = await fetch(`${base}/api/health`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://random-untrusted.netlify.app' },
+    });
+    assert.equal(badCors.status, 403);
+
+    const goodCors = await fetch(`${base}/api/health`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://mr-haithamhussein.com' },
+    });
+    assert.equal(goodCors.status, 204);
+    assert.equal(goodCors.headers.get('access-control-allow-origin'), 'https://mr-haithamhussein.com');
+
+    // 3. Teacher logs in and verifies /api/system/storage + creates an active student
+    const teacherLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: 'Mr.HaithamHusseinig', username: 'teacher', password: 'haitham2024' }),
+    });
+    const tj: any = await teacherLogin.json();
+    const edHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tj.portalToken}`,
+      'X-Educator-Token': String(tj.educatorToken),
+    };
+
+    const storageRes = await fetch(`${base}/api/system/storage`, { headers: edHeaders });
+    const storageJson: any = await storageRes.json();
+    assert.equal(storageRes.status, 200);
+    assert.equal(storageJson.success, true);
+    assert.equal(typeof storageJson.stateBytes, 'number');
+
+    const uname = `pause_check_${Date.now()}`;
+    const createRes = await fetch(`${base}/api/directory/users`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        users: [
+          {
+            username: uname,
+            password: 'StudentPass99',
+            fullName: 'Pause Check Student',
+            role: 'student',
+            status: 'active',
+          },
+        ],
+      }),
+    });
+    assert.equal(createRes.status, 200);
+    const createdUser = (await createRes.json()).customUsers.find((u: any) => u.username === uname);
+    assert.ok(createdUser?.id);
+
+    const sLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: 'Mr.HaithamHusseinig', username: uname, password: 'StudentPass99' }),
+    });
+    const sj: any = await sLogin.json();
+    assert.equal(sLogin.status, 200);
+    const sHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sj.portalToken}`,
+    };
+
+    // Active student can generate targeted weak-spot practice for themselves
+    const pracOk = await fetch(`${base}/api/practice/from-weak-spots`, {
+      method: 'POST',
+      headers: sHeaders,
+      body: JSON.stringify({ topic: 'Quadratics' }),
+    });
+    const pracJson: any = await pracOk.json();
+    assert.equal(pracOk.status, 200);
+    assert.equal(pracJson.success, true);
+    assert.ok(Array.isArray(pracJson.questions) && pracJson.questions.length === 4);
+
+    // 4. Pausing the student immediately revokes their existing JWT token
+    const pauseRes = await fetch(`${base}/api/directory/users/${createdUser.id}`, {
+      method: 'PUT',
+      headers: edHeaders,
+      body: JSON.stringify({ status: 'paused' }),
+    });
+    assert.equal(pauseRes.status, 200);
+
+    const blockedAfterPause = await fetch(`${base}/api/practice/from-weak-spots`, {
+      method: 'POST',
+      headers: sHeaders,
+      body: JSON.stringify({ topic: 'Quadratics' }),
+    });
+    assert.equal(blockedAfterPause.status, 401);
+
+    await fetch(`${base}/api/directory/users/${createdUser.id}`, {
+      method: 'DELETE',
+      headers: edHeaders,
+    });
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));

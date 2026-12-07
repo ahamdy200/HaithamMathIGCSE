@@ -62,7 +62,7 @@ export function PlatformPreviewTour({
               </span>
             </div>
             <p className="text-[11px] text-[#5b7797] truncate teacher-handwriting">
-              The Blue Notebook &bull; Student &amp; Parent Tour
+              SMART WAY &bull; Student &amp; Parent Tour
             </p>
           </div>
         </div>
@@ -109,7 +109,7 @@ export function PlatformPreviewTour({
             <h1 className="text-3xl sm:text-5xl font-bold math-serif text-[#13294B] leading-tight tracking-tight">
               Inside Mr. Haitham&apos;s{' '}
               <span className="text-[#163252] underline decoration-[#BAE6FD] decoration-4 underline-offset-4">
-                Blue Notebook
+                SMART WAY Portal
               </span>
             </h1>
             <p className="text-sm sm:text-base text-[#355070] max-w-2xl mx-auto leading-relaxed">
@@ -425,7 +425,7 @@ export function PlatformPreviewTour({
 
             <div className="pt-4 border-t border-[#C5D6E8] text-center text-xs text-[#5b7797] font-medium">
               <BookOpen size={14} className="inline mr-1.5 text-[#163252]" />
-              Everything stays organized in one Blue Notebook portal — from Year 6 foundations to Grade 9 O-Level mastery.
+              Everything stays organized in one SMART WAY portal — from Year 6 foundations to Grade 9 O-Level mastery.
             </div>
           </section>
 

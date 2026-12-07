@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import * as XLSX from 'xlsx';
 import { Check, Download, Send, X } from 'lucide-react';
 import { apiUrl, safeParseJson } from '../../utils/apiBase';
 import { educatorAuthHeaders } from '../../utils/educatorApi';
@@ -100,7 +99,8 @@ export const ClassroomMarksGrid: React.FC<ClassroomMarksGridProps> = ({
     }
   };
 
-  const handleExportGradebookExcel = () => {
+  const handleExportGradebookExcel = async () => {
+    const XLSX = await import('xlsx');
     const header = [
       'Student Name',
       'Username',

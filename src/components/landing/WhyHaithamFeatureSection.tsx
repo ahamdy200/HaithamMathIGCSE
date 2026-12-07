@@ -64,7 +64,7 @@ const FEATURES: FeatureCardDef[] = [
     id: 'unit-folders',
     delayMs: 500,
     icon: FolderKanban,
-    title: 'The Blue Notebook Folders',
+    title: 'SMART WAY Topic Folders',
     subtitle: 'Explain Notes, Videos & HW Sheets',
     description:
       'Organized unit-by-unit lessons across Year 6–9, OL Cambridge (0580 / 0980), and Edexcel (4MA1 / 4XMA1).',
@@ -156,7 +156,7 @@ export function WhyHaithamFeatureSection({
   return (
     <section
       ref={sectionRef}
-      aria-label="Why Mr. Haitham's Blue Notebook"
+      aria-label="Why Mr. Haitham's SMART WAY"
       className="px-4 sm:px-6 lg:px-8 py-12 sm:py-16"
     >
       <div className="max-w-6xl mx-auto">
@@ -181,7 +181,7 @@ export function WhyHaithamFeatureSection({
             </span>
           </h2>
           <p className="text-xs sm:text-sm text-[#355070] mt-3 leading-relaxed">
-            Click any card below to inspect how The Blue Notebook combines clear teaching,
+            Click any card below to inspect how SMART WAY combines clear teaching,
             structured unit folders, and fast AI-assisted homework checking.
           </p>
         </div>

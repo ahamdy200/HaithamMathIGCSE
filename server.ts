@@ -22,11 +22,24 @@ import {
   roundMarksHalf,
 } from './src/utils/gradingRules';
 import {
-  getGmailSmtpConfig,
-  isGmailSmtpConfigured,
+  dispatchPortalEmail,
+  isResendConfigured,
   notifyStudentHomeworkGraded,
-  sendGmailSmtpEmail,
 } from './server/notifyStudentHomeworkGraded';
+import { registerSecurityAndCorsMiddleware } from './server/securityHeaders';
+import {
+  computeDataStorageFootprint,
+  deleteSubmissionMedia as removeCompressedMedia,
+  loadSubmissionMedia as readCompressedMedia,
+  saveSubmissionMedia as writeCompressedMedia,
+} from './server/mediaStorage';
+import { registerEmailAndDemoRoutes } from './server/routes/emailAndDemoRoutes';
+import { registerPracticeRoutes } from './server/routes/practiceRoutes';
+import { registerCatalogRoutes } from './server/routes/catalogRoutes';
+import {
+  buildAssignmentEmailHtml,
+  buildParentReportEmailHtml,
+} from './server/emailTemplates';
 
 dotenv.config();
 
@@ -39,78 +52,7 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 app.use(express.json({ limit: '80mb' }));
 
-// Security headers across all API & HTML responses
-app.use((req: Request, res: Response, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  const isProdCsp =
-    process.env.NODE_ENV === 'production' ||
-    Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_SERVICE_ID || process.env.RENDER);
-  if (
-    isProdCsp ||
-    req.secure ||
-    req.header('x-forwarded-proto') === 'https'
-  ) {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
-  if (!req.path.startsWith('/api/')) {
-    const scriptPolicy = isProdCsp ? "script-src 'self'" : "script-src 'self' 'unsafe-inline'";
-    const connectPolicy = isProdCsp
-      ? "connect-src 'self' https://haitham-math-api-production.up.railway.app"
-      : "connect-src 'self' ws: wss: https://haitham-math-api-production.up.railway.app";
-    res.setHeader(
-      'Content-Security-Policy',
-      `default-src 'self'; ${scriptPolicy}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; ${connectPolicy}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
-    );
-  }
-  next();
-});
-
-// Strict origin allowlist for browser CORS requests (Custom domain + GitHub Pages + local dev + ALLOWED_ORIGIN env)
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://mr-haithamhussein.com',
-  'https://www.mr-haithamhussein.com',
-  'https://ahamdy200.github.io',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
-const configuredOrigins = (process.env.ALLOWED_ORIGIN || '')
-  .split(',')
-  .map((o) => o.trim().replace(/\/+$/, ''))
-  .filter(Boolean);
-const ALLOWED_ORIGIN_SET = new Set([...DEFAULT_ALLOWED_ORIGINS, ...configuredOrigins]);
-
-function isAllowedOrigin(origin: string): boolean {
-  if (!origin) return false;
-  if (ALLOWED_ORIGIN_SET.has('*') || ALLOWED_ORIGIN_SET.has(origin)) return true;
-  try {
-    const { hostname } = new URL(origin);
-    if (hostname.endsWith('.netlify.app') || hostname.endsWith('.netlify.com')) return true;
-  } catch { /* ignore */ }
-  return false;
-}
-
-app.use((req: Request, res: Response, next) => {
-  const origin = String(req.header('Origin') || '').replace(/\/+$/, '');
-  if (origin && isAllowedOrigin(origin)) {
-    res.header('Access-Control-Allow-Origin', origin);
-    res.header('Vary', 'Origin');
-  }
-  res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Educator-Token, Idempotency-Key');
-  res.header('Access-Control-Expose-Headers', 'X-Response-Time-Ms');
-  if (req.method === 'OPTIONS') {
-    if (origin && !isAllowedOrigin(origin)) {
-      return res.sendStatus(403);
-    }
-    return res.sendStatus(204);
-  }
-  next();
-});
+registerSecurityAndCorsMiddleware(app);
 
 // Return JSON (not HTML/text) for body-parser errors so the frontend shows a useful message
 app.use((err: any, _req: Request, res: Response, next: (err?: any) => void) => {
@@ -2899,35 +2841,21 @@ function savePortalState(state: PortalState) {
   cachedPortalState = state;
   statsMemoCache.clear();
   const tmpPath = `${PORTAL_STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
+  fs.writeFileSync(tmpPath, JSON.stringify(state), 'utf-8');
   fs.renameSync(tmpPath, PORTAL_STATE_FILE);
 }
 
 function saveSubmissionMedia(id: string, media: { pageImages?: any[]; fileBase64?: string | null; fileMimeType?: string | null }) {
   ensureDataDirs();
-  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
-  fs.writeFileSync(path.join(SUBMISSIONS_MEDIA_DIR, `${safeId}.json`), JSON.stringify(media), 'utf-8');
+  writeCompressedMedia(SUBMISSIONS_MEDIA_DIR, id, media);
 }
 
 function loadSubmissionMedia(id: string): { pageImages?: any[]; fileBase64?: string | null; fileMimeType?: string | null } | null {
-  try {
-    const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
-    const p = path.join(SUBMISSIONS_MEDIA_DIR, `${safeId}.json`);
-    if (!fs.existsSync(p)) return null;
-    return JSON.parse(fs.readFileSync(p, 'utf-8'));
-  } catch {
-    return null;
-  }
+  return readCompressedMedia(SUBMISSIONS_MEDIA_DIR, id);
 }
 
 function deleteSubmissionMedia(id: string) {
-  try {
-    const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
-    const p = path.join(SUBMISSIONS_MEDIA_DIR, `${safeId}.json`);
-    if (fs.existsSync(p)) fs.unlinkSync(p);
-  } catch {
-    // ignore cleanup errors
-  }
+  removeCompressedMedia(SUBMISSIONS_MEDIA_DIR, id);
 }
 
 // Once Mr. Haitham approves & publishes a report, Student & Parent receive all 3 Phases:
@@ -3393,8 +3321,9 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
         return result.report;
       })();
 
-      const deadlinePromise = new Promise<never>((_, reject) =>
-        setTimeout(
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+      const deadlinePromise = new Promise<never>((_, reject) => {
+        deadlineTimer = setTimeout(
           () =>
             reject(
               new Error(
@@ -3402,10 +3331,12 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
               )
             ),
           HARD_DRAFT_DEADLINE_MS
-        )
-      );
+        );
+      });
 
-      const generatedReport = await Promise.race([generatePromise, deadlinePromise]);
+      const generatedReport = await Promise.race([generatePromise, deadlinePromise]).finally(() => {
+        if (deadlineTimer) clearTimeout(deadlineTimer);
+      });
 
       const doneState = loadPortalState();
       const doneIdx = doneState.submissions.findIndex((s) => s.id === submissionId);
@@ -3830,12 +3761,13 @@ function escapeHtml(text: any): string {
 }
 
 function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): string {
+  const portalUrl = String(process.env.APP_URL || 'https://mr-haithamhussein.com').trim().replace(/\/+$/, '');
   const sysLabel =
     String(report?.gradingSystem || sub.gradingSystem || 'edexcel').toUpperCase() === 'IB'
-      ? 'IB (Band 1â€“7)'
+      ? 'IB (Band 1&ndash;7)'
       : String(report?.gradingSystem || sub.gradingSystem || 'edexcel').toUpperCase() === 'MARKS'
       ? 'Raw Marks (%)'
-      : 'Edexcel (9â€“1 / A*â€“U)';
+      : 'Edexcel (9&ndash;1 / A*&ndash;U)';
 
   const criterionHtml =
     Array.isArray(report?.criterionBreakdown) && report.criterionBreakdown.length > 0
@@ -3866,7 +3798,7 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
       const mistake = escapeHtml(
         q.phase2ErrorAnalysis || q.errorAnalysis || q.teacherFeedback || (isFull ? 'Correct method and final answer.' : 'See teacher note.')
       ).replace(/\n/g, '<br/>');
-      const solution = escapeHtml(q.phase3Solution || q.modelSolution || 'â€”').replace(/\n/g, '<br/>');
+      const solution = escapeHtml(q.phase3Solution || q.modelSolution || '—').replace(/\n/g, '<br/>');
 
       return `
       <div style="border:1px solid #e5e7eb;border-radius:10px;margin-bottom:12px;overflow:hidden;background:#ffffff;">
@@ -3898,9 +3830,9 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
   return `
   <div style="font-family:Inter,Arial,sans-serif;max-width:740px;margin:0 auto;color:#111827;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;background:#ffffff;">
     <div style="background:#800020;color:#ffffff;padding:22px 24px;">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr.HaithamHusseinig Â· Official Student Progress Report</div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr. Haitham Hussien &middot; SMART WAY Official Student Progress Report</div>
       <h2 style="margin:6px 0 0;font-size:20px;">${escapeHtml(sub.assignment)}</h2>
-      <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Approved &amp; Released by Mr. Haitham Hussien Â· ${escapeHtml(sub.courseTitle)}</p>
+      <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Approved &amp; Released by Mr. Haitham Hussien &middot; ${escapeHtml(sub.courseTitle)}</p>
     </div>
 
     <div style="padding:20px 24px;">
@@ -3913,7 +3845,7 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
             <div style="font-size:24px;font-weight:900;color:#800020;margin-top:2px;">${report.earnedMarks} / ${report.totalMarks} <span style="font-size:14px;color:#475569;">(${report.percentage}%)</span></div>
           </td>
           <td style="width:50%;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px 16px;">
-            <div style="font-size:11px;font-weight:bold;text-transform:uppercase;color:#475569;">Grading System Â· ${escapeHtml(sysLabel)}</div>
+            <div style="font-size:11px;font-weight:bold;text-transform:uppercase;color:#475569;">Grading System &middot; ${escapeHtml(sysLabel)}</div>
             <div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:4px;">${escapeHtml(report.grade)}</div>
           </td>
         </tr>
@@ -3929,7 +3861,7 @@ function buildParentReportHtml(sub: HomeworkSubmissionRecord, report: any): stri
       </h3>
       ${questionCards}
 
-      <p style="margin-top:16px;font-size:12px;color:#6b7280;">Sign in to the Mr.HaithamHusseinig Parent Portal with your parent credentials to view or print this full report anytime.</p>
+      <p style="margin-top:16px;font-size:12px;color:#6b7280;">Sign in to the SMART WAY Parent Portal at <a href="${escapeHtml(portalUrl)}" style="color:#800020;font-weight:600;text-decoration:none;">mr-haithamhussein.com</a> to view or print this full report anytime.</p>
     </div>
   </div>`;
 }
@@ -3941,71 +3873,28 @@ async function sendParentReportEmail(
   overrideEmail?: string
 ): Promise<OutboxEmailRecord> {
   const to = (overrideEmail && overrideEmail.trim()) || resolveParentEmailForStudent(state, sub);
-  const from = process.env.RESEND_FROM_EMAIL || 'Mr. Haitham Portal <onboarding@resend.dev>';
-  const subject = `[Mr.HaithamHusseinig Report Approved] ${sub.studentName} â€” ${sub.assignment} (${report.percentage}%)`;
-  const html = buildParentReportHtml(sub, report);
-  const apiKey = process.env.RESEND_API_KEY;
-  const hasRealKey = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
-  const gmailCfg = getGmailSmtpConfig();
+  const subject = `[Mr. Haitham Hussien · SMART WAY] ${sub.studentName} — ${sub.assignment} (${report.percentage}%)`;
+  const html = buildParentReportEmailHtml(sub, report);
+  const portalUrl = String(process.env.APP_URL || 'https://mr-haithamhussein.com').trim().replace(/\/+$/, '');
+  const text = `Student Progress Report: ${sub.studentName} (${sub.courseTitle})\nAssignment: ${sub.assignment}\nScore: ${report.earnedMarks}/${report.totalMarks} (${report.percentage}%)\nGrade: ${report.grade}\nView full report: ${portalUrl}`;
+  const dispatched = await dispatchPortalEmail({ to, subject, html, text });
 
-  let record: OutboxEmailRecord = {
+  const record: OutboxEmailRecord = {
     id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     createdAt: new Date().toISOString(),
     submissionId: sub.id,
     studentId: sub.studentId,
     studentName: sub.studentName,
     parentName: `Parent of ${sub.studentName}`,
-    to,
-    from: hasRealKey ? from : gmailCfg ? gmailCfg.from : from,
+    to: to.trim(),
+    from: dispatched.from,
     subject,
     html,
-    provider: hasRealKey ? 'resend' : gmailCfg ? 'gmail-smtp' : 'local-preview',
-    status: 'logged_locally',
-    note:
-      hasRealKey || gmailCfg
-        ? undefined
-        : 'Set GMAIL_USER + GMAIL_APP_PASSWORD (free, no domain needed) or RESEND_API_KEY — saved to Local Email Outbox preview.',
+    provider: dispatched.provider,
+    status: dispatched.status,
+    resendId: dispatched.resendId,
+    note: dispatched.note,
   };
-
-  if (hasRealKey) {
-    try {
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey!.trim()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ from, to: [to], subject, html }),
-      });
-      const data: any = await resp.json().catch(() => ({}));
-      if (resp.ok && data?.id) {
-        record.status = 'sent';
-        record.resendId = String(data.id);
-        record.note = 'Delivered via Resend API';
-      } else {
-        record.provider = 'local-preview';
-        record.status = 'logged_locally';
-        record.note = `Resend API (${resp.status}): ${data?.message || 'Fallback logged locally for preview'}`;
-      }
-    } catch (err: any) {
-      record.provider = 'local-preview';
-      record.status = 'logged_locally';
-      record.note = `Resend network error (${err?.message || 'unknown'}) — logged locally`;
-    }
-  } else if (gmailCfg) {
-    const sent = await sendGmailSmtpEmail({ to, subject, html });
-    if (sent.ok) {
-      record.provider = 'gmail-smtp';
-      record.status = 'sent';
-      record.from = sent.from;
-      record.resendId = sent.messageId;
-      record.note = `Delivered via Gmail SMTP (${gmailCfg.user})`;
-    } else {
-      record.provider = 'gmail-smtp';
-      record.status = 'failed';
-      record.note = `Gmail SMTP error: ${sent.error}`;
-    }
-  }
 
   state.outbox = [record, ...(state.outbox || [])].slice(0, 200);
   return record;
@@ -4018,40 +3907,15 @@ async function sendAssignmentEmailViaResend(
   studentId = 0,
   studentName = 'Group Member'
 ): Promise<OutboxEmailRecord> {
-  const from = process.env.RESEND_FROM_EMAIL || 'Mr. Haitham Portal <onboarding@resend.dev>';
+  const portalUrl = String(process.env.APP_URL || 'https://mr-haithamhussein.com').trim().replace(/\/+$/, '');
   const dueFormatted = assignmentRec.dueDate
     ? new Date(assignmentRec.dueDate).toLocaleString('en-GB')
     : 'See portal';
   const subject = `[New Homework Assigned] ${assignmentRec.courseTitle}: ${assignmentRec.title} (Due: ${dueFormatted})`;
-  const html = `
-  <div style="font-family:Inter,Arial,sans-serif;max-width:680px;margin:0 auto;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;background:#ffffff;color:#111827;">
-    <div style="background:#1B365D;color:#ffffff;padding:20px 24px;">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;opacity:0.85;">Mr. Haitham Hussien Â· New Homework Assigned</div>
-      <h2 style="margin:6px 0 0;font-size:20px;">${escapeHtml(assignmentRec.title)}</h2>
-      <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Group: ${escapeHtml(assignmentRec.courseTitle)}</p>
-    </div>
-    <div style="padding:20px 24px;font-size:13px;line-height:1.6;">
-      <div style="background:#EEF3F9;border:1px solid #C5D6E8;border-radius:8px;padding:10px 14px;margin-bottom:14px;">
-        <strong style="color:#1B365D;">Due Date:</strong> ${escapeHtml(dueFormatted)}
-      </div>
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:14px;">
-        <strong style="display:block;margin-bottom:4px;">Instructions from Mr. Haitham:</strong>
-        <div>${escapeHtml(assignmentRec.instructions || 'Complete all assigned questions neatly and upload your PDF or photos before the due date.').replace(/\n/g, '<br/>')}</div>
-      </div>
-      ${
-        assignmentRec.worksheetPdfName
-          ? `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 14px;margin-bottom:14px;color:#166534;">
-              <strong>Downloadable Homework PDF Ready:</strong> ${escapeHtml(assignmentRec.worksheetPdfName)}${assignmentRec.worksheetPdfSize ? ` (${escapeHtml(assignmentRec.worksheetPdfSize)})` : ''} â€” Open the Homework Portal to download and solve on it.
-            </div>`
-          : ''
-      }
-      <p style="font-size:12px;color:#64748b;margin:0;">Log in to the Student Portal to select this homework from your assignment dropdown${assignmentRec.worksheetPdfName ? ', download the worksheet PDF,' : ''} and submit your pages.</p>
-    </div>
-  </div>`;
+  const html = buildAssignmentEmailHtml(assignmentRec, dueFormatted);
 
-  const apiKey = process.env.RESEND_API_KEY;
-  const hasRealKey = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
-  const gmailCfg = getGmailSmtpConfig();
+  const text = `New Homework Assigned: ${assignmentRec.title} (${assignmentRec.courseTitle})\nDue: ${dueFormatted}\nInstructions: ${assignmentRec.instructions || 'Complete all assigned questions neatly.'}\nPortal: ${portalUrl}`;
+  const dispatched = await dispatchPortalEmail({ to: toEmail.trim(), subject, html, text });
 
   const record: OutboxEmailRecord = {
     id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -4060,56 +3924,14 @@ async function sendAssignmentEmailViaResend(
     studentId,
     studentName,
     to: toEmail.trim(),
-    from: hasRealKey ? from : gmailCfg ? gmailCfg.from : from,
+    from: dispatched.from,
     subject,
     html,
-    provider: hasRealKey ? 'resend' : gmailCfg ? 'gmail-smtp' : 'local-preview',
-    status: 'logged_locally',
-    note:
-      hasRealKey || gmailCfg
-        ? undefined
-        : 'Set GMAIL_USER + GMAIL_APP_PASSWORD or RESEND_API_KEY — saved to Local Email Outbox preview.',
+    provider: dispatched.provider,
+    status: dispatched.status,
+    resendId: dispatched.resendId,
+    note: dispatched.note,
   };
-
-  if (hasRealKey) {
-    try {
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey!.trim()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ from, to: [toEmail.trim()], subject, html }),
-      });
-      const data: any = await resp.json().catch(() => ({}));
-      if (resp.ok && data?.id) {
-        record.status = 'sent';
-        record.resendId = String(data.id);
-        record.note = 'Delivered via Resend API';
-      } else {
-        record.provider = 'local-preview';
-        record.status = 'logged_locally';
-        record.note = `Resend API (${resp.status}): ${data?.message || 'Saved locally for preview'}`;
-      }
-    } catch (err: any) {
-      record.provider = 'local-preview';
-      record.status = 'logged_locally';
-      record.note = `Resend error (${err?.message || 'unknown'}) — saved locally`;
-    }
-  } else if (gmailCfg) {
-    const sent = await sendGmailSmtpEmail({ to: toEmail.trim(), subject, html });
-    if (sent.ok) {
-      record.provider = 'gmail-smtp';
-      record.status = 'sent';
-      record.from = sent.from;
-      record.resendId = sent.messageId;
-      record.note = `Delivered via Gmail SMTP (${gmailCfg.user})`;
-    } else {
-      record.provider = 'gmail-smtp';
-      record.status = 'failed';
-      record.note = `Gmail SMTP error: ${sent.error}`;
-    }
-  }
 
   state.outbox = [record, ...(state.outbox || [])].slice(0, 200);
   return record;
@@ -4432,8 +4254,29 @@ function getPortalActor(req: Request): PortalActor | null {
     const decoded: any = jwt.verify(bearer, PORTAL_JWT_SECRET);
     const role = decoded?.role;
     if (role !== 'student' && role !== 'parent' && role !== 'teacher') return null;
+    const userId = Number(decoded?.sub ?? 0);
+    if (role === 'student' || role === 'parent') {
+      const state = loadPortalState();
+      const match = (state.directoryUsers || []).find((u) => u.id === userId);
+      if (!match || match.status === 'paused' || match.status === 'pending') {
+        return null;
+      }
+      const liveLinkedIds = Array.from(
+        new Set([
+          ...(Array.isArray(match.linkedStudentIds) ? match.linkedStudentIds : []),
+          ...(match.linkedStudentId ? [match.linkedStudentId] : []),
+        ])
+      );
+      return {
+        userId: match.id,
+        role: match.role,
+        username: match.username,
+        domain: match.domain || String(decoded?.domain || 'Mr.HaithamHusseinig'),
+        linkedStudentIds: liveLinkedIds,
+      };
+    }
     return {
-      userId: Number(decoded?.sub ?? 0),
+      userId,
       role,
       username: String(decoded?.username || ''),
       domain: String(decoded?.domain || 'Mr.HaithamHusseinig'),
@@ -7179,7 +7022,7 @@ app.get('/api/outbox', requirePortalAuth, (req: Request, res: Response) => {
   return res.json({
     success: true,
     total: items.length,
-    resendConfigured: Boolean(process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.includes('re_...')),
+    resendConfigured: isResendConfigured(),
     outbox: items.slice(offset, offset + limit),
   });
 });
@@ -9015,248 +8858,16 @@ app.delete('/api/monthly-exams/:id', requireLeadTeacherAuth, (req: Request, res:
   return res.json({ success: true, exams: state.monthlyExams });
 });
 
-// Revisions CRUD
-app.get('/api/revisions', requirePortalAuth, (req: Request, res: Response) => {
-  const actor = (req as any).portalActor as PortalActor;
-  const state = loadPortalState();
-  const courseId = req.query.courseId ? String(req.query.courseId) : null;
-  let items = state.revisions || [];
-  if (courseId) items = items.filter((r: any) => r.courseId === courseId);
-  if (actor.role !== 'teacher') {
-    items = items
-      .filter((r: any) => !r.hiddenForStudents)
-      .map((r: any) => {
-        const {
-          modelAnswerText: _ma,
-          modelAnswerUrl: _mau,
-          modelAnswerFileName: _maf,
-          ...rest
-        } = r;
-        return rest;
-      });
-  }
-  return res.json({ success: true, revisions: items });
-});
-
-app.post('/api/revisions', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const b = req.body || {};
-  const title = String(b.title || '').trim();
-  const courseId = String(b.courseId || '').trim();
-  if (!title || !courseId) {
-    return res.status(400).json({ success: false, error: 'Revision title and course group are required.' });
-  }
-  const actor = getEducatorActorFromReq(req);
-  const state = loadPortalState();
-  const rec = {
-    id: `rev_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-    title,
-    courseId,
-    courseTitle: String(b.courseTitle || courseId).trim(),
-    topic: String(b.topic || '').trim(),
-    resourceUrl: sanitizeResourceHref(b.resourceUrl) || '',
-    fileName: String(b.fileName || '').trim(),
-    videoUrl: sanitizeHttpUrl(b.videoUrl) || '',
-    notes: String(b.notes || '').trim(),
-    modelAnswerText: String(b.modelAnswerText || '').trim(),
-    modelAnswerUrl: sanitizeResourceHref(b.modelAnswerUrl) || '',
-    modelAnswerFileName: String(b.modelAnswerFileName || '').trim(),
-    hiddenForStudents: Boolean(b.hiddenForStudents),
-    createdAt: new Date().toISOString(),
-    createdBy: actor.fullName,
-  };
-  state.revisions = [rec, ...(state.revisions || [])];
-  const revNotification =
-    !rec.hiddenForStudents && b.sendNotifications !== false
-      ? pushPortalNotification(state, {
-          recipientRole: 'all',
-          courseId: rec.courseId,
-          targetView: 'dashboard',
-          targetSection: 'revisions',
-          targetItemId: rec.id,
-          actionLabel: 'Open Revision →',
-          title: `New Revision Pack: ${rec.title}`,
-          message: `${rec.courseTitle}${rec.topic ? ` · Topic: ${rec.topic}` : ''}${
-            rec.notes ? ` — ${rec.notes}` : ''
-          }`,
-          type: 'revision',
-        })
-      : null;
-  recordAssistantActivity(state, req, 'Added Revision', rec.title, rec.courseTitle, rec.courseId);
-  savePortalState(state);
-  return res.json({ success: true, revision: rec, revisions: state.revisions, notification: revNotification });
-});
-
-app.put('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const state = loadPortalState();
-  const idx = (state.revisions || []).findIndex((r: any) => r.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ success: false, error: 'Revision not found.' });
-  const prev = state.revisions[idx];
-  const b = req.body || {};
-  const updated = {
-    ...prev,
-    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
-    courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
-    courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
-    topic: b.topic !== undefined ? String(b.topic).trim() : prev.topic,
-    resourceUrl: b.resourceUrl !== undefined ? (sanitizeResourceHref(b.resourceUrl) || '') : prev.resourceUrl,
-    fileName: b.fileName !== undefined ? String(b.fileName).trim() : (prev.fileName || ''),
-    videoUrl: b.videoUrl !== undefined ? (sanitizeHttpUrl(b.videoUrl) || '') : (prev.videoUrl || ''),
-    notes: b.notes !== undefined ? String(b.notes).trim() : prev.notes,
-    modelAnswerText: b.modelAnswerText !== undefined ? String(b.modelAnswerText).trim() : prev.modelAnswerText,
-    modelAnswerUrl: b.modelAnswerUrl !== undefined ? (sanitizeResourceHref(b.modelAnswerUrl) || '') : (prev.modelAnswerUrl || ''),
-    modelAnswerFileName: b.modelAnswerFileName !== undefined ? String(b.modelAnswerFileName).trim() : (prev.modelAnswerFileName || ''),
-    hiddenForStudents: b.hiddenForStudents !== undefined ? Boolean(b.hiddenForStudents) : prev.hiddenForStudents,
-    updatedAt: new Date().toISOString(),
-  };
-  state.revisions[idx] = updated;
-  const becameVisible = Boolean(prev.hiddenForStudents && !updated.hiddenForStudents);
-  const revNotification =
-    becameVisible && b.sendNotifications !== false
-      ? pushPortalNotification(state, {
-          recipientRole: 'all',
-          courseId: updated.courseId,
-          targetView: 'dashboard',
-          targetSection: 'revisions',
-          targetItemId: updated.id,
-          actionLabel: 'Open Revision →',
-          title: `New Revision Pack: ${updated.title}`,
-          message: `${updated.courseTitle}${updated.topic ? ` · Topic: ${updated.topic}` : ''}${
-            updated.notes ? ` — ${updated.notes}` : ''
-          }`,
-          type: 'revision',
-        })
-      : null;
-  recordAssistantActivity(state, req, 'Edited Revision', updated.title, undefined, updated.courseId);
-  savePortalState(state);
-  return res.json({ success: true, revision: updated, revisions: state.revisions, notification: revNotification });
-});
-
-app.delete('/api/revisions/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const state = loadPortalState();
-  const target = (state.revisions || []).find((r: any) => r.id === req.params.id);
-  const prevLen = (state.revisions || []).length;
-  state.revisions = (state.revisions || []).filter((r: any) => r.id !== req.params.id);
-  if (state.revisions.length === prevLen) return res.status(404).json({ success: false, error: 'Revision not found.' });
-  recordAssistantActivity(state, req, 'Removed Revision', target?.title || req.params.id, undefined, target?.courseId);
-  savePortalState(state);
-  return res.json({ success: true, revisions: state.revisions });
-});
-
-// Past Papers CRUD (Add / Edit / Remove)
-app.get('/api/past-papers', requirePortalAuth, (req: Request, res: Response) => {
-  const actor = (req as any).portalActor as PortalActor;
-  const state = loadPortalState();
-  const courseId = req.query.courseId ? String(req.query.courseId) : null;
-  let items = state.pastPapers || [];
-  if (courseId) items = items.filter((p: any) => p.courseId === courseId);
-  if (actor.role !== 'teacher') {
-    items = items.filter((p: any) => !p.hiddenForStudents);
-  }
-  return res.json({ success: true, pastPapers: items });
-});
-
-app.post('/api/past-papers', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const b = req.body || {};
-  const title = String(b.title || '').trim();
-  const courseId = String(b.courseId || '').trim();
-  if (!title || !courseId) {
-    return res.status(400).json({ success: false, error: 'Past paper title and course group are required.' });
-  }
-  const actor = getEducatorActorFromReq(req);
-  const state = loadPortalState();
-  const paper = {
-    id: `pp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
-    title,
-    board: b.board === 'Cambridge' || b.board === 'Edexcel' ? b.board : 'Other',
-    paperCode: String(b.paperCode || '').trim(),
-    sessionYear: String(b.sessionYear || '').trim(),
-    courseId,
-    courseTitle: String(b.courseTitle || courseId).trim(),
-    questionPaperUrl: sanitizeResourceHref(b.questionPaperUrl) || '',
-    questionPaperFileName: String(b.questionPaperFileName || '').trim(),
-    markSchemeUrl: sanitizeResourceHref(b.markSchemeUrl) || '',
-    markSchemeFileName: String(b.markSchemeFileName || '').trim(),
-    markSchemeText: String(b.markSchemeText || '').trim(),
-    hiddenForStudents: Boolean(b.hiddenForStudents),
-    createdAt: new Date().toISOString(),
-    createdBy: actor.fullName,
-  };
-  state.pastPapers = [paper, ...(state.pastPapers || [])];
-  const paperNotification =
-    !paper.hiddenForStudents && b.sendNotifications !== false
-      ? pushPortalNotification(state, {
-          recipientRole: 'all',
-          courseId: paper.courseId,
-          targetView: 'dashboard',
-          targetSection: 'past-papers',
-          targetItemId: paper.id,
-          actionLabel: 'Open Past Paper →',
-          title: `New Past Paper: ${paper.title}`,
-          message: `${paper.courseTitle} · ${paper.board}${paper.paperCode ? ` ${paper.paperCode}` : ''}${
-            paper.sessionYear ? ` (${paper.sessionYear})` : ''
-          }`,
-          type: 'past_paper',
-        })
-      : null;
-  recordAssistantActivity(state, req, 'Added Past Paper', paper.title, `${paper.board} ${paper.paperCode}`.trim(), paper.courseId);
-  savePortalState(state);
-  return res.json({ success: true, pastPaper: paper, pastPapers: state.pastPapers, notification: paperNotification });
-});
-
-app.put('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const state = loadPortalState();
-  const idx = (state.pastPapers || []).findIndex((p: any) => p.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ success: false, error: 'Past paper not found.' });
-  const prev = state.pastPapers[idx];
-  const b = req.body || {};
-  const updated = {
-    ...prev,
-    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
-    board: b.board === 'Cambridge' || b.board === 'Edexcel' || b.board === 'Other' ? b.board : prev.board,
-    paperCode: b.paperCode !== undefined ? String(b.paperCode).trim() : prev.paperCode,
-    sessionYear: b.sessionYear !== undefined ? String(b.sessionYear).trim() : prev.sessionYear,
-    courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
-    courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
-    questionPaperUrl: b.questionPaperUrl !== undefined ? (sanitizeResourceHref(b.questionPaperUrl) || '') : prev.questionPaperUrl,
-    questionPaperFileName: b.questionPaperFileName !== undefined ? String(b.questionPaperFileName).trim() : (prev.questionPaperFileName || ''),
-    markSchemeUrl: b.markSchemeUrl !== undefined ? (sanitizeResourceHref(b.markSchemeUrl) || '') : prev.markSchemeUrl,
-    markSchemeFileName: b.markSchemeFileName !== undefined ? String(b.markSchemeFileName).trim() : (prev.markSchemeFileName || ''),
-    markSchemeText: b.markSchemeText !== undefined ? String(b.markSchemeText).trim() : prev.markSchemeText,
-    hiddenForStudents: b.hiddenForStudents !== undefined ? Boolean(b.hiddenForStudents) : prev.hiddenForStudents,
-    updatedAt: new Date().toISOString(),
-  };
-  state.pastPapers[idx] = updated;
-  const paperBecameVisible = Boolean(prev.hiddenForStudents && !updated.hiddenForStudents);
-  const paperNotification =
-    paperBecameVisible && b.sendNotifications !== false
-      ? pushPortalNotification(state, {
-          recipientRole: 'all',
-          courseId: updated.courseId,
-          targetView: 'dashboard',
-          targetSection: 'past-papers',
-          targetItemId: updated.id,
-          actionLabel: 'Open Past Paper →',
-          title: `New Past Paper: ${updated.title}`,
-          message: `${updated.courseTitle} · ${updated.board}${updated.paperCode ? ` ${updated.paperCode}` : ''}${
-            updated.sessionYear ? ` (${updated.sessionYear})` : ''
-          }`,
-          type: 'past_paper',
-        })
-      : null;
-  recordAssistantActivity(state, req, 'Edited Past Paper', updated.title, undefined, updated.courseId);
-  savePortalState(state);
-  return res.json({ success: true, pastPaper: updated, pastPapers: state.pastPapers, notification: paperNotification });
-});
-
-app.delete('/api/past-papers/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const state = loadPortalState();
-  const target = (state.pastPapers || []).find((p: any) => p.id === req.params.id);
-  const prevLen = (state.pastPapers || []).length;
-  state.pastPapers = (state.pastPapers || []).filter((p: any) => p.id !== req.params.id);
-  if (state.pastPapers.length === prevLen) return res.status(404).json({ success: false, error: 'Past paper not found.' });
-  recordAssistantActivity(state, req, 'Removed Past Paper', target?.title || req.params.id, undefined, target?.courseId);
-  savePortalState(state);
-  return res.json({ success: true, pastPapers: state.pastPapers });
+registerCatalogRoutes(app, {
+  requirePortalAuth,
+  requireLeadTeacherAuth,
+  loadPortalState,
+  savePortalState,
+  getEducatorActorFromReq,
+  sanitizeResourceHref,
+  sanitizeHttpUrl,
+  pushPortalNotification,
+  recordAssistantActivity,
 });
 
 // Per-Student Consolidated Performance Report (Homework + Quizzes + Monthly Exams)
@@ -9539,118 +9150,22 @@ app.get('/api/assistants/activity', requireLeadTeacherAuth, (req: Request, res: 
   return res.json({ success: true, logs, summaries });
 });
 
-// Email provider status & 1-click Gmail SMTP / Resend test endpoint (lead teacher only)
-app.get('/api/email/status', requireLeadTeacherAuth, (_req: Request, res: Response) => {
-  const apiKey = process.env.RESEND_API_KEY;
-  const hasResend = Boolean(apiKey && apiKey.trim() && !apiKey.includes('re_...'));
-  const gmailCfg = getGmailSmtpConfig();
-  return res.json({
-    success: true,
-    provider: hasResend ? 'resend' : gmailCfg ? 'gmail-smtp' : 'local-preview',
-    configured: hasResend || Boolean(gmailCfg),
-    gmailConfigured: Boolean(gmailCfg),
-    resendConfigured: hasResend,
-    sender: hasResend
-      ? process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev'
-      : gmailCfg
-      ? gmailCfg.from
-      : null,
-  });
+registerEmailAndDemoRoutes(app, {
+  requireLeadTeacherAuth,
+  checkAuthRateLimit,
+  loadPortalState,
+  savePortalState,
+  escapeHtml,
+  getStorageFootprint: () =>
+    computeDataStorageFootprint(DATA_DIR, PORTAL_STATE_FILE, SUBMISSIONS_MEDIA_DIR),
 });
 
-app.post('/api/email/test', requireLeadTeacherAuth, async (req: Request, res: Response) => {
-  const to = String(req.body?.to || getGmailSmtpConfig()?.user || '').trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
-    return res.status(400).json({ success: false, error: 'Please provide a valid recipient email address.' });
-  }
-  if (!isGmailSmtpConfigured()) {
-    return res.status(400).json({
-      success: false,
-      error: 'GMAIL_USER and GMAIL_APP_PASSWORD are not configured yet.',
-    });
-  }
-  const sent = await sendGmailSmtpEmail({
-    to,
-    subject: 'Mr. Haitham Portal — Gmail SMTP Connected!',
-    html: '<div style="font-family:Arial,sans-serif;padding:18px;border:1px solid #dce5f0;border-radius:12px;"><h2 style="color:#163252;margin-top:0;">Gmail SMTP is Active</h2><p>Your IGCSE Mathematics Portal can now automatically send graded homework reports and parent notifications directly via Gmail SMTP — no custom domain required.</p></div>',
-    text: 'Gmail SMTP is Active! Your IGCSE Mathematics Portal can now automatically send graded homework reports and parent notifications.',
-  });
-  if (!sent.ok) {
-    return res.status(502).json({ success: false, error: sent.error });
-  }
-  return res.json({ success: true, provider: 'gmail-smtp', to, messageId: sent.messageId });
-});
-
-app.post('/api/demo-bookings', (req: Request, res: Response) => {
-  const rateKey = `demo-booking:${String(req.ip || 'local')}`;
-  const rateCheck = checkAuthRateLimit(rateKey);
-  if (!rateCheck.allowed) {
-    return res.status(429).json({
-      success: false,
-      error: `Too many demo booking requests. Please wait ${rateCheck.waitSec}s.`,
-    });
-  }
-
-  const name = String(req.body?.name || '').trim().slice(0, 120);
-  const phone = String(req.body?.phone || '').trim().slice(0, 40);
-  const level = String(req.body?.level || '').trim().slice(0, 100);
-  const targetDate = String(req.body?.targetDate || '').trim().slice(0, 60);
-  const targetDateIso = String(req.body?.targetDateIso || '').trim().slice(0, 20);
-  const timeSlot = String(req.body?.timeSlot || '').trim().slice(0, 40);
-  const attendeeType = req.body?.attendeeType === 'student' ? 'student' : 'student_parent';
-  const notes = String(req.body?.notes || '').trim().slice(0, 800);
-
-  if (name.length < 2 || phone.replace(/\D/g, '').length < 8) {
-    return res.status(400).json({
-      success: false,
-      error: 'Valid student name and WhatsApp phone number are required.',
-    });
-  }
-
-  const booking = {
-    id: `demo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    name,
-    phone,
-    level,
-    targetDate,
-    targetDateIso,
-    timeSlot,
-    attendeeType,
-    notes,
-    createdAt: new Date().toISOString(),
-  };
-
-  const state = loadPortalState();
-  if (!Array.isArray(state.demoBookings)) {
-    state.demoBookings = [];
-  }
-  state.demoBookings.unshift(booking);
-  if (state.demoBookings.length > 200) {
-    state.demoBookings = state.demoBookings.slice(0, 200);
-  }
-  savePortalState(state);
-
-  return res.json({ success: true, booking });
-});
-
-app.get('/api/demo-bookings', requireLeadTeacherAuth, (_req: Request, res: Response) => {
-  const state = loadPortalState();
-  return res.json({
-    success: true,
-    bookings: Array.isArray(state.demoBookings) ? state.demoBookings : [],
-  });
-});
-
-app.delete('/api/demo-bookings/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  const state = loadPortalState();
-  const prev = Array.isArray(state.demoBookings) ? state.demoBookings : [];
-  const next = prev.filter((b: any) => b?.id !== req.params.id);
-  if (next.length === prev.length) {
-    return res.status(404).json({ success: false, error: 'Demo booking not found.' });
-  }
-  state.demoBookings = next;
-  savePortalState(state);
-  return res.json({ success: true, bookings: next });
+registerPracticeRoutes(app, {
+  requirePortalAuth,
+  canAccessStudent,
+  loadPortalState,
+  generateWithRetry,
+  hasGeminiKey: () => Boolean(process.env.GEMINI_API_KEY?.trim()),
 });
 
 // Ensure unknown /api/* paths always return JSON 404 instead of SPA index.html

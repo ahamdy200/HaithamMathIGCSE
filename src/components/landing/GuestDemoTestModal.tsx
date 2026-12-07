@@ -1,6 +1,7 @@
 import { useDialogFocus } from './useDialogFocus';
 import React, { useEffect, useState } from 'react';
 import { Award, CheckCircle2, Compass, RotateCcw, Sparkles, X, XCircle } from 'lucide-react';
+import { MathText } from '../MathText';
 
 export type DemoTrackId = 'full' | 'foundations';
 
@@ -311,7 +312,9 @@ export function GuestDemoTestModal({
                   )}
                 </div>
 
-                <p className="text-sm font-semibold text-[#13294B]">{q.prompt}</p>
+                <p className="text-sm font-semibold text-[#13294B]">
+                  <MathText text={q.prompt} />
+                </p>
                 {q.showCircleDiagram && (
                   <svg viewBox="0 0 152 132" className="w-40 text-[#13294B]" role="img" aria-label="Circle with centre O, A and B above O, and C on the lower arc. The angle AOB is 116 degrees.">
                     <circle cx="76" cy="68" r="36" fill="none" stroke="currentColor" />
@@ -364,7 +367,7 @@ export function GuestDemoTestModal({
                 {submitted && (
                   <div className="rounded-xl bg-[#EEF3F9] border border-[#D3DFEC] px-3.5 py-2.5 text-xs text-[#163252]">
                     <strong className="font-bold">Worked Method: </strong>
-                    {q.explanation}
+                    <MathText text={q.explanation} />
                   </div>
                 )}
               </div>

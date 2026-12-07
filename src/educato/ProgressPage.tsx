@@ -1,10 +1,12 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { CheckCircle2, Target, FileText, Mail } from 'lucide-react';
+import { CheckCircle2, Target, FileText, Mail, Printer } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { Course, CourseEnrollment } from './courses';
 import { apiUrl } from '../utils/apiBase';
 import { educatorAuthHeaders } from '../utils/educatorApi';
 import { portalAuthHeaders } from '../utils/portalAuth';
+import { WeakSpotPracticeCard } from '../components/WeakSpotPracticeCard';
+import { openBrandedReportPdf } from '../utils/printableReportPdf';
 import type { OutboxEmailRecord } from '../types';
 
 interface ProgressPageProps {
@@ -29,9 +31,20 @@ export function ProgressPage({
   const [stats, setStats] = useState<any | null>(null);
   const [outbox, setOutbox] = useState<OutboxEmailRecord[]>([]);
   const [resendConfigured, setResendConfigured] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<{
+    provider?: string;
+    configured?: boolean;
+    resendConfigured?: boolean;
+    gmailConfigured?: boolean;
+    sender?: string | null;
+    senderDomain?: string | null;
+    isSandboxSender?: boolean;
+    defaultEducatorEmail?: string | null;
+  } | null>(null);
   const [previewMail, setPreviewMail] = useState<OutboxEmailRecord | null>(null);
   const [resendTo, setResendTo] = useState('');
   const [resendBusyId, setResendBusyId] = useState<string | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
   const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   const loadStatsAndOutbox = useCallback(async () => {
@@ -57,6 +70,16 @@ export function ProgressPage({
           setResendConfigured(Boolean(oData?.resendConfigured));
         }
       }
+      if (isTeacher) {
+        const eRes = await fetch(apiUrl('/api/email/status'), { headers: educatorAuthHeaders() });
+        if (eRes.ok) {
+          const eData = await eRes.json();
+          setEmailStatus(eData);
+          if (eData?.defaultEducatorEmail) {
+            setResendTo((prev) => prev || String(eData.defaultEducatorEmail));
+          }
+        }
+      }
     } catch {
       // ignore transient errors
     }
@@ -77,13 +100,46 @@ export function ProgressPage({
       });
       const data = await res.json();
       if (res.ok && data?.mailRecord) {
-        setResendMessage(
-          `${data.mailRecord.status === 'sent' ? 'Delivered via Resend' : 'Logged locally'}: ${data.mailRecord.note || data.mailRecord.to}`
-        );
+        const prefix =
+          data.mailRecord.status === 'sent'
+            ? 'Delivered'
+            : data.mailRecord.status === 'failed'
+            ? 'Delivery failed'
+            : 'Logged locally';
+        setResendMessage(`${prefix}: ${data.mailRecord.note || data.mailRecord.to}`);
         await loadStatsAndOutbox();
       }
     } finally {
       setResendBusyId(null);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    const target = resendTo.trim();
+    if (!target) {
+      setResendMessage('Enter a test email address first, then click Send Test Email.');
+      return;
+    }
+    setTestingEmail(true);
+    setResendMessage(null);
+    try {
+      const res = await fetch(apiUrl('/api/email/test'), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({ to: target }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setResendMessage(
+          `Test email sent via ${data.provider === 'resend' ? 'Resend' : 'Gmail SMTP'} from ${data.sender || 'configured sender'} to ${data.to} (ID: ${data.resendId || data.messageId || 'ok'}).`
+        );
+      } else {
+        setResendMessage(`Test email failed: ${data?.error || `HTTP ${res.status}`}`);
+      }
+    } catch (err: any) {
+      setResendMessage(`Test email error: ${err?.message || 'Network failure'}`);
+    } finally {
+      setTestingEmail(false);
     }
   };
 
@@ -127,17 +183,59 @@ export function ProgressPage({
               : 'Only Mr. Haitham-approved final reports are counted here.'}
           </p>
         </div>
-        {isTeacher && (
-          <span
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${
-              resendConfigured
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-amber-50 text-amber-800 border-amber-200'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              openBrandedReportPdf({
+                studentName: isTeacher
+                  ? "Mr. Haitham's Class Overview"
+                  : isParent
+                  ? resolvedChildName || 'Student'
+                  : user?.fullName || 'Student',
+                subtitle: isTeacher
+                  ? 'Consolidated Class Progress Summary'
+                  : enrollment?.courseTitle || 'Approved IGCSE Assessment Summary',
+                approvedCount: gradedCount,
+                averagePct: gradedCount > 0 ? avgPct : '—',
+                weakSpots,
+                rows: recentReports.map((r: any) => ({
+                  studentName: isTeacher ? r.studentName : undefined,
+                  title: r.assignment,
+                  type: String(r.kind || 'homework'),
+                  scale: String(r.gradingSystem || 'edexcel').toUpperCase(),
+                  score: `${r.earnedMarks}/${r.totalMarks} (${r.percentage}%)`,
+                  grade: r.grade,
+                })),
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#DCE5F0] bg-white hover:bg-[#EEF4FA] text-[#163252] text-xs font-semibold transition"
           >
-            {resendConfigured ? 'Parent Email Delivery Ready' : 'Outbox Preview Mode'}
-          </span>
-        )}
+            <Printer className="w-3.5 h-3.5" /> Export PDF Report
+          </button>
+          {isTeacher && (
+            <span
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                emailStatus?.resendConfigured && !emailStatus?.isSandboxSender
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : resendConfigured || emailStatus?.configured
+                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+              title={emailStatus?.sender ? `Sender: ${emailStatus.sender}` : undefined}
+            >
+              {emailStatus?.resendConfigured && !emailStatus?.isSandboxSender
+                ? `Resend Active (${emailStatus.senderDomain})`
+                : emailStatus?.resendConfigured
+                ? 'Resend Sandbox (onboarding@resend.dev)'
+                : resendConfigured
+                ? 'Parent Email Delivery Ready'
+                : emailStatus?.gmailConfigured
+                ? 'Gmail SMTP Ready'
+                : 'Outbox Preview Mode'}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -207,6 +305,13 @@ export function ProgressPage({
         </div>
       </div>
 
+      {/* Interactive Weak-Spot Practice Generator */}
+      <WeakSpotPracticeCard
+        studentId={targetStudentId ?? null}
+        isTeacher={isTeacher}
+        defaultTopic={weakSpots[0]?.label ? String(weakSpots[0].label).split('(')[0].trim() : ''}
+      />
+
       {/* Approved Report History */}
       {recentReports.length > 0 && (
         <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
@@ -251,13 +356,23 @@ export function ProgressPage({
               </p>
             </div>
             {isTeacher && (
-              <input
-                type="email"
-                value={resendTo}
-                onChange={(e) => setResendTo(e.target.value)}
-                placeholder="Optional test email address"
-                className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs w-64"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="email"
+                  value={resendTo}
+                  onChange={(e) => setResendTo(e.target.value)}
+                  placeholder="Optional test email address"
+                  className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs w-60"
+                />
+                <button
+                  type="button"
+                  disabled={testingEmail}
+                  onClick={handleSendTestEmail}
+                  className="px-3 py-1.5 rounded-lg bg-[#163252] text-white text-xs font-semibold hover:bg-[#214266] disabled:opacity-60"
+                >
+                  {testingEmail ? 'Sending Test...' : 'Send Test Email'}
+                </button>
+              </div>
             )}
           </div>
 
@@ -279,10 +394,18 @@ export function ProgressPage({
                         className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded mr-2 ${
                           mail.status === 'sent'
                             ? 'bg-emerald-100 text-emerald-800'
+                            : mail.status === 'failed'
+                            ? 'bg-rose-100 text-rose-800'
                             : 'bg-amber-100 text-amber-800'
                         }`}
                       >
-                        {mail.status === 'sent' ? 'Sent via Resend' : 'Local Preview'}
+                        {mail.status === 'sent'
+                          ? mail.provider === 'gmail-smtp'
+                            ? 'Sent via Gmail'
+                            : 'Sent via Resend'
+                          : mail.status === 'failed'
+                          ? 'Failed'
+                          : 'Local Preview'}
                       </span>
                       <span className="text-xs font-bold text-gray-900">{mail.subject}</span>
                       <p className="text-[11px] text-gray-500 mt-0.5">

@@ -20,7 +20,7 @@ const TAKEAWAYS = [
     tintBg: 'bg-[#EEF4FA] text-[#163252] border-[#B8CCE0]',
     title: 'Live Concept & Past Paper Walkthrough',
     description:
-      'Watch a real worked explanation from The Blue Notebook and get clear method marks strategies.',
+      'Watch a real worked explanation from the SMART WAY studio and get clear method marks strategies.',
     footer: 'Edexcel & Cambridge',
   },
   {
@@ -49,7 +49,7 @@ export function FreeDemoPromoSection({
               Experience Mr. Haitham&apos;s Method in a Free 30-Minute Live Demo
             </h2>
             <p className="text-xs sm:text-sm text-[#355070] leading-relaxed">
-              Meet Mr. Haitham Hussien with your child, test the live Blue Notebook classroom style,
+              Meet Mr. Haitham Hussien with your child, test the live SMART WAY classroom style,
               and discover whether Pre-IGCSE, Edexcel (4MA1 / 4XMA1), or Cambridge (0580 / 0980)
               fits best.
             </p>

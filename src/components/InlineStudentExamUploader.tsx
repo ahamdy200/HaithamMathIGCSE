@@ -11,7 +11,7 @@ import {
 import { useAuth } from '../educato/AuthContext';
 import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { portalAuthHeaders } from '../utils/portalAuth';
-import { renderPdfPagesToImages, type RenderedPageImage } from '../utils/pdfPageRenderer';
+import type { RenderedPageImage } from '../utils/pdfPageRenderer';
 
 export interface InlineExamSubmissionSummary {
   id?: string | null;
@@ -98,6 +98,7 @@ export const InlineStudentExamUploader: React.FC<InlineStudentExamUploaderProps>
       const isPdf = first.type === 'application/pdf' || first.name.toLowerCase().endsWith('.pdf');
       if (isPdf) {
         setSelectedFile(first);
+        const { renderPdfPagesToImages } = await import('../utils/pdfPageRenderer');
         const rendered = await renderPdfPagesToImages(first, {
           maxPages: 25,
           quality: 0.86,

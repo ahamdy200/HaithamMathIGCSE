@@ -1,9 +1,27 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { AuthProvider, useAuth } from './educato/AuthContext';
-import { isTestStudentUsername, LoginPage } from './educato/LoginPage';
-import { Layout } from './educato/Layout';
+import { isTestStudentUsername } from './utils/portalAuth';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { UnderConstructionPage } from './components/UnderConstructionPage';
+
+const Layout = lazy(() => import('./educato/Layout').then((m) => ({ default: m.Layout })));
+const LoginPage = lazy(() => import('./educato/LoginPage').then((m) => ({ default: m.LoginPage })));
+const UnderConstructionPage = lazy(() =>
+  import('./components/UnderConstructionPage').then((m) => ({ default: m.UnderConstructionPage }))
+);
+
+function ScreenFallback() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#F7F6F2]">
+      <div className="animate-spin w-8 h-8 border-4 border-[#163252] border-t-transparent rounded-full" />
+    </div>
+  );
+}
+
+function isLocalPreviewHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1';
+}
 
 function hasPortalBypassParam(): boolean {
   if (typeof window === 'undefined') return false;
@@ -24,25 +42,28 @@ function isEducatorOrTestSession(user: { role?: string; username?: string } | nu
 function AppContent() {
   const { user, isLoading } = useAuth();
   const [showPortalLogin, setShowPortalLogin] = useState<boolean>(hasPortalBypassParam);
+  const localWelcomePreview = isLocalPreviewHost();
 
   if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full" />
-      </div>
-    );
+    return <ScreenFallback />;
   }
 
-  if (user && isEducatorOrTestSession(user)) return <Layout />;
-  if (showPortalLogin) {
-    return (
-      <LoginPage
-        restrictedUnderConstruction
-        onBackToUnderConstruction={() => setShowPortalLogin(false)}
-      />
-    );
-  }
-  return <UnderConstructionPage onOpenPortalLogin={() => setShowPortalLogin(true)} />;
+  return (
+    <Suspense fallback={<ScreenFallback />}>
+      {user && (localWelcomePreview || isEducatorOrTestSession(user)) ? (
+        <Layout />
+      ) : localWelcomePreview ? (
+        <LoginPage />
+      ) : showPortalLogin ? (
+        <LoginPage
+          restrictedUnderConstruction
+          onBackToUnderConstruction={() => setShowPortalLogin(false)}
+        />
+      ) : (
+        <UnderConstructionPage onOpenPortalLogin={() => setShowPortalLogin(true)} />
+      )}
+    </Suspense>
+  );
 }
 
 export default function App() {

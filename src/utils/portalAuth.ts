@@ -49,3 +49,9 @@ export function sanitizeSafeHref(raw?: string | null): string | null {
   }
   return null;
 }
+
+export function isTestStudentUsername(username?: string | null): boolean {
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) return false;
+  return /^student\d+$/.test(clean) || clean.startsWith('test') || clean.startsWith('demo');
+}

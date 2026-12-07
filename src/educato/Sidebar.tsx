@@ -391,7 +391,7 @@ export function Sidebar({
     <AppSidebar
       brand={{
         title: 'Math made easy',
-        subtitle: 'The Blue Notebook',
+        subtitle: 'SMART WAY',
         monogram: 'HH',
         logoSrc: HAITHAM_LOGO_SRC,
         onHomeClick: () => onSelectView(isAssistant ? 'pending-homework' : 'dashboard'),

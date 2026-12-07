@@ -22,6 +22,7 @@ import {
   HAITHAM_LOGO_SRC,
   openProtectedOrDirectFile,
 } from './TeacherResourceUploadField';
+import { PastPaperSimulatorModal } from './PastPaperSimulatorModal';
 import type { PastPaperRecord } from '../types';
 
 interface PastPaperFormState {
@@ -54,6 +55,7 @@ const DEFAULT_FORM: PastPaperFormState = {
 
 export const TeacherPastPapersPage: React.FC = () => {
   const [pastPapers, setPastPapers] = useState<PastPaperRecord[]>([]);
+  const [simulatingPaper, setSimulatingPaper] = useState<PastPaperRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -553,6 +555,13 @@ export const TeacherPastPapersPage: React.FC = () => {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    onClick={() => setSimulatingPaper(paper)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#163252] hover:bg-[#214266] text-white text-xs font-semibold"
+                  >
+                    Timed Preview
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => startEdit(paper)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#eef4fa] hover:bg-[#dfe9f5] text-[#163252] border border-[#c5d6e8] text-xs font-semibold"
                   >
@@ -592,6 +601,12 @@ export const TeacherPastPapersPage: React.FC = () => {
           )}
         </div>
       </div>
+      {simulatingPaper && (
+        <PastPaperSimulatorModal
+          paper={simulatingPaper}
+          onClose={() => setSimulatingPaper(null)}
+        />
+      )}
     </div>
   );
 };

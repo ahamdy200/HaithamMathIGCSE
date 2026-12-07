@@ -33,6 +33,7 @@ import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { TeacherDashboardWorkspace } from '../components/TeacherDashboardWorkspace';
+import { PastPaperSimulatorModal } from '../components/PastPaperSimulatorModal';
 import {
   InlineStudentExamUploader,
   type InlineExamSubmissionSummary,
@@ -123,6 +124,7 @@ export function DashboardPage({
   const [studentSubmissions, setStudentSubmissions] = useState<any[]>([]);
   const [studentRevisions, setStudentRevisions] = useState<RevisionPackRecord[]>([]);
   const [studentPastPapers, setStudentPastPapers] = useState<PastPaperRecord[]>([]);
+  const [simulatingPaper, setSimulatingPaper] = useState<PastPaperRecord | null>(null);
 
   // Teacher dashboard & RCIS Access Hub (3500 seats) state
   const [allEnrollments, setAllEnrollments] = useState<CourseEnrollment[]>([]);
@@ -2160,7 +2162,7 @@ export function DashboardPage({
                       }`}
                     >
                       <p className="font-semibold">{p.title} ({p.board})</p>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         {p.questionPaperUrl && (
                           <a
                             href={p.questionPaperUrl.startsWith('/api/') ? apiUrl(p.questionPaperUrl) : p.questionPaperUrl}
@@ -2181,6 +2183,13 @@ export function DashboardPage({
                             Mark Scheme &rarr;
                           </a>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setSimulatingPaper(p)}
+                          className="ml-auto px-2.5 py-1 rounded-lg bg-[#163252] text-white text-[11px] font-semibold hover:bg-[#214266] transition"
+                        >
+                          Timed Exam
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -2321,6 +2330,13 @@ export function DashboardPage({
       )}
 
       <TeacherBioCard />
+
+      {simulatingPaper && (
+        <PastPaperSimulatorModal
+          paper={simulatingPaper}
+          onClose={() => setSimulatingPaper(null)}
+        />
+      )}
     </div>
   );
 }
