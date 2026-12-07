@@ -13,6 +13,20 @@ export function isPostgresConfigured(): boolean {
   return Boolean(url && (url.startsWith('postgres://') || url.startsWith('postgresql://')));
 }
 
+/**
+ * PostgreSQL JSONB rejects NUL (\u0000) and lone UTF-16 surrogates with
+ * "unsupported Unicode escape sequence". Sanitize string values before serializing.
+ */
+function serializeJsonForPostgres(value: unknown): string {
+  return JSON.stringify(value, (_key, val) => {
+    if (typeof val !== 'string') return val;
+    const cleaned = val.includes('\u0000') ? val.replace(/\u0000/g, '') : val;
+    return typeof (cleaned as any).toWellFormed === 'function'
+      ? (cleaned as any).toWellFormed()
+      : cleaned.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  });
+}
+
 function getPool(): Pool | null {
   if (!isPostgresConfigured()) return null;
   if (!pool) {
@@ -76,7 +90,7 @@ export async function initPostgresStateStore<T>(
       `INSERT INTO portal_app_state (key, state, updated_at)
        VALUES ($1, $2::jsonb, NOW())
        ON CONFLICT (key) DO UPDATE SET state = EXCLUDED.state, updated_at = NOW()`,
-      ['primary', JSON.stringify(localSeed)]
+      ['primary', serializeJsonForPostgres(localSeed)]
     );
     pgReady = true;
     pgLastError = null;
@@ -111,7 +125,7 @@ export function enqueuePostgresStateSave(state: unknown): void {
           `INSERT INTO portal_app_state (key, state, updated_at)
            VALUES ($1, $2::jsonb, NOW())
            ON CONFLICT (key) DO UPDATE SET state = EXCLUDED.state, updated_at = NOW()`,
-          ['primary', JSON.stringify(snapshot)]
+          ['primary', serializeJsonForPostgres(snapshot)]
         );
         pgReady = true;
         pgLastError = null;
