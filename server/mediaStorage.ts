@@ -80,7 +80,21 @@ function s3KeyFor(safeId: string): string {
   return `submissions/${safeId}.json.gz`;
 }
 
-/** Save submission media gzip-compressed locally and upload asynchronously to S3/Railway Bucket when configured. */
+function removeLocalMediaFiles(mediaDir: string, safeId: string): void {
+  for (const ext of ['.json.gz', '.json']) {
+    try {
+      const target = path.join(mediaDir, `${safeId}${ext}`);
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+}
+
+/**
+ * Save submission media gzip-compressed locally, and when S3/Railway Bucket is configured,
+ * upload to S3 and delete the local copy once uploaded so the 500 MB volume is never filled.
+ */
 export function saveSubmissionMedia(
   mediaDir: string,
   id: string,
@@ -89,6 +103,20 @@ export function saveSubmissionMedia(
   const safeId = safeMediaId(id);
   if (!safeId) return;
   const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(media), 'utf-8'), { level: 6 });
+
+  // Write local copy so immediate same-tick readers (e.g. auto-draft queue) never race S3.
+  // When S3 is configured, the local copy is deleted as soon as PutObject succeeds.
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const gzPath = path.join(mediaDir, `${safeId}.json.gz`);
+  const legacyPath = path.join(mediaDir, `${safeId}.json`);
+  fs.writeFileSync(gzPath, compressed);
+  if (fs.existsSync(legacyPath)) {
+    try {
+      fs.unlinkSync(legacyPath);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
 
   const s3 = getS3Client();
   if (s3) {
@@ -102,22 +130,12 @@ export function saveSubmissionMedia(
           ContentEncoding: 'gzip',
         })
       )
+      .then(() => {
+        removeLocalMediaFiles(mediaDir, safeId);
+      })
       .catch((err) => {
         console.warn(`[S3 Media Upload Warning] ${safeId}:`, err?.message || err);
       });
-  }
-
-  // Keep local compressed copy as fast cache / fallback when S3 is unconfigured
-  fs.mkdirSync(mediaDir, { recursive: true });
-  const gzPath = path.join(mediaDir, `${safeId}.json.gz`);
-  const legacyPath = path.join(mediaDir, `${safeId}.json`);
-  fs.writeFileSync(gzPath, compressed);
-  if (fs.existsSync(legacyPath)) {
-    try {
-      fs.unlinkSync(legacyPath);
-    } catch {
-      // ignore cleanup errors
-    }
   }
 }
 
@@ -171,15 +189,6 @@ export async function loadSubmissionMediaAsync(
         ? zlib.gunzipSync(buf).toString('utf-8')
         : buf.toString('utf-8');
     const parsed = JSON.parse(raw) as SubmissionMediaPayload;
-    try {
-      fs.mkdirSync(mediaDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(mediaDir, `${safeId}.json.gz`),
-        zlib.gzipSync(Buffer.from(raw, 'utf-8'), { level: 6 })
-      );
-    } catch {
-      // ignore local cache write failure
-    }
     return parsed;
   } catch {
     return null;
@@ -204,14 +213,7 @@ export function deleteSubmissionMedia(mediaDir: string, id: string): void {
       });
   }
 
-  for (const ext of ['.json.gz', '.json']) {
-    try {
-      const target = path.join(mediaDir, `${safeId}${ext}`);
-      if (fs.existsSync(target)) fs.unlinkSync(target);
-    } catch {
-      // ignore cleanup errors
-    }
-  }
+  removeLocalMediaFiles(mediaDir, safeId);
 }
 
 /** Back up existing local submission media files to S3/Railway Bucket on startup when S3 is enabled. */
@@ -238,6 +240,7 @@ export async function syncLocalMediaToS3(mediaDir: string): Promise<number> {
           ContentEncoding: 'gzip',
         })
       );
+      removeLocalMediaFiles(mediaDir, safeId);
       uploaded += 1;
     } catch {
       // continue syncing remaining files
