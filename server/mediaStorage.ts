@@ -1,6 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 
 export interface SubmissionMediaPayload {
   pageImages?: any[];
@@ -8,11 +14,73 @@ export interface SubmissionMediaPayload {
   fileMimeType?: string | null;
 }
 
+export interface S3MediaConfig {
+  endpoint: string;
+  bucket: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
+let cachedS3Client: S3Client | null = null;
+let cachedS3Key = '';
+
+export function getS3MediaConfig(): S3MediaConfig | null {
+  const endpoint = String(
+    process.env.S3_ENDPOINT || process.env.R2_ENDPOINT || process.env.AWS_ENDPOINT_URL || ''
+  ).trim();
+  const bucket = String(
+    process.env.S3_BUCKET || process.env.R2_BUCKET || process.env.AWS_S3_BUCKET_NAME || ''
+  ).trim();
+  const region = String(
+    process.env.S3_REGION || process.env.R2_REGION || process.env.AWS_REGION || 'auto'
+  ).trim();
+  const accessKeyId = String(
+    process.env.S3_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || ''
+  ).trim();
+  const secretAccessKey = String(
+    process.env.S3_SECRET_ACCESS_KEY ||
+      process.env.R2_SECRET_ACCESS_KEY ||
+      process.env.AWS_SECRET_ACCESS_KEY ||
+      ''
+  ).trim();
+
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
+  return { endpoint, bucket, region: region || 'auto', accessKeyId, secretAccessKey };
+}
+
+export function isS3MediaConfigured(): boolean {
+  return getS3MediaConfig() !== null;
+}
+
+function getS3Client(): { client: S3Client; bucket: string } | null {
+  const cfg = getS3MediaConfig();
+  if (!cfg) return null;
+  const cacheKey = `${cfg.endpoint}:${cfg.bucket}:${cfg.accessKeyId}`;
+  if (!cachedS3Client || cachedS3Key !== cacheKey) {
+    cachedS3Client = new S3Client({
+      region: cfg.region,
+      endpoint: cfg.endpoint,
+      credentials: {
+        accessKeyId: cfg.accessKeyId,
+        secretAccessKey: cfg.secretAccessKey,
+      },
+      forcePathStyle: false,
+    });
+    cachedS3Key = cacheKey;
+  }
+  return { client: cachedS3Client, bucket: cfg.bucket };
+}
+
 function safeMediaId(id: string): string {
   return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-/** Save submission media gzip-compressed to conserve disk space while removing any stale uncompressed copy. */
+function s3KeyFor(safeId: string): string {
+  return `submissions/${safeId}.json.gz`;
+}
+
+/** Save submission media gzip-compressed locally and upload asynchronously to S3/Railway Bucket when configured. */
 export function saveSubmissionMedia(
   mediaDir: string,
   id: string,
@@ -20,10 +88,29 @@ export function saveSubmissionMedia(
 ): void {
   const safeId = safeMediaId(id);
   if (!safeId) return;
+  const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(media), 'utf-8'), { level: 6 });
+
+  const s3 = getS3Client();
+  if (s3) {
+    void s3.client
+      .send(
+        new PutObjectCommand({
+          Bucket: s3.bucket,
+          Key: s3KeyFor(safeId),
+          Body: compressed,
+          ContentType: 'application/json',
+          ContentEncoding: 'gzip',
+        })
+      )
+      .catch((err) => {
+        console.warn(`[S3 Media Upload Warning] ${safeId}:`, err?.message || err);
+      });
+  }
+
+  // Keep local compressed copy as fast cache / fallback when S3 is unconfigured
   fs.mkdirSync(mediaDir, { recursive: true });
   const gzPath = path.join(mediaDir, `${safeId}.json.gz`);
   const legacyPath = path.join(mediaDir, `${safeId}.json`);
-  const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(media), 'utf-8'), { level: 6 });
   fs.writeFileSync(gzPath, compressed);
   if (fs.existsSync(legacyPath)) {
     try {
@@ -34,7 +121,7 @@ export function saveSubmissionMedia(
   }
 }
 
-/** Load submission media from compressed (.json.gz) or legacy uncompressed (.json) storage. */
+/** Load submission media from compressed (.json.gz) or legacy uncompressed (.json) local storage. */
 export function loadSubmissionMedia(
   mediaDir: string,
   id: string
@@ -57,9 +144,66 @@ export function loadSubmissionMedia(
   }
 }
 
+/** Load submission media from local cache first, falling back to S3/Railway Bucket (and hydrating local cache). */
+export async function loadSubmissionMediaAsync(
+  mediaDir: string,
+  id: string
+): Promise<SubmissionMediaPayload | null> {
+  const local = loadSubmissionMedia(mediaDir, id);
+  if (local) return local;
+
+  const safeId = safeMediaId(id);
+  const s3 = getS3Client();
+  if (!safeId || !s3) return null;
+
+  try {
+    const resp = await s3.client.send(
+      new GetObjectCommand({
+        Bucket: s3.bucket,
+        Key: s3KeyFor(safeId),
+      })
+    );
+    const bytes = await resp.Body?.transformToByteArray();
+    if (!bytes || bytes.length === 0) return null;
+    const buf = Buffer.from(bytes);
+    const raw =
+      buf[0] === 0x1f && buf[1] === 0x8b
+        ? zlib.gunzipSync(buf).toString('utf-8')
+        : buf.toString('utf-8');
+    const parsed = JSON.parse(raw) as SubmissionMediaPayload;
+    try {
+      fs.mkdirSync(mediaDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(mediaDir, `${safeId}.json.gz`),
+        zlib.gzipSync(Buffer.from(raw, 'utf-8'), { level: 6 })
+      );
+    } catch {
+      // ignore local cache write failure
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function deleteSubmissionMedia(mediaDir: string, id: string): void {
   const safeId = safeMediaId(id);
   if (!safeId) return;
+
+  const s3 = getS3Client();
+  if (s3) {
+    void s3.client
+      .send(
+        new DeleteObjectCommand({
+          Bucket: s3.bucket,
+          Key: s3KeyFor(safeId),
+        })
+      )
+      .catch(() => {
+        // ignore S3 delete errors
+      });
+  }
+
   for (const ext of ['.json.gz', '.json']) {
     try {
       const target = path.join(mediaDir, `${safeId}${ext}`);
@@ -68,6 +212,38 @@ export function deleteSubmissionMedia(mediaDir: string, id: string): void {
       // ignore cleanup errors
     }
   }
+}
+
+/** Back up existing local submission media files to S3/Railway Bucket on startup when S3 is enabled. */
+export async function syncLocalMediaToS3(mediaDir: string): Promise<number> {
+  const s3 = getS3Client();
+  if (!s3 || !fs.existsSync(mediaDir)) return 0;
+  let uploaded = 0;
+  for (const name of fs.readdirSync(mediaDir)) {
+    const match = name.match(/^([a-zA-Z0-9_-]+)\.(json\.gz|json)$/);
+    if (!match) continue;
+    const safeId = match[1];
+    const full = path.join(mediaDir, name);
+    try {
+      const rawBuf = fs.readFileSync(full);
+      const gzBuf = name.endsWith('.gz')
+        ? rawBuf
+        : zlib.gzipSync(rawBuf, { level: 6 });
+      await s3.client.send(
+        new PutObjectCommand({
+          Bucket: s3.bucket,
+          Key: s3KeyFor(safeId),
+          Body: gzBuf,
+          ContentType: 'application/json',
+          ContentEncoding: 'gzip',
+        })
+      );
+      uploaded += 1;
+    } catch {
+      // continue syncing remaining files
+    }
+  }
+  return uploaded;
 }
 
 /** Compute storage footprint (bytes) across portal-state.json and submission media files. */
@@ -106,5 +282,7 @@ export function computeDataStorageFootprint(dataDir: string, stateFile: string, 
     mediaFiles,
     mediaBytes,
     totalTrackedBytes: stateBytes + mediaBytes,
+    s3Configured: isS3MediaConfigured(),
+    s3Bucket: getS3MediaConfig()?.bucket || null,
   };
 }

@@ -1,0 +1,145 @@
+import { Pool } from 'pg';
+
+let pool: Pool | null = null;
+let pgReady = false;
+let pgLastError: string | null = null;
+let pgLastSavedAt: string | null = null;
+
+let pendingStateSnapshot: any = null;
+let writeInFlight: Promise<void> | null = null;
+
+export function isPostgresConfigured(): boolean {
+  const url = String(process.env.DATABASE_URL || '').trim();
+  return Boolean(url && (url.startsWith('postgres://') || url.startsWith('postgresql://')));
+}
+
+function getPool(): Pool | null {
+  if (!isPostgresConfigured()) return null;
+  if (!pool) {
+    const connectionString = String(process.env.DATABASE_URL || '').trim();
+    const isLocal =
+      connectionString.includes('localhost') ||
+      connectionString.includes('127.0.0.1') ||
+      connectionString.includes('.railway.internal');
+    pool = new Pool({
+      connectionString,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),
+    });
+    pool.on('error', (err) => {
+      pgLastError = err?.message || 'Postgres pool error';
+      console.warn('[Postgres Pool Error]', pgLastError);
+    });
+  }
+  return pool;
+}
+
+/**
+ * Initialize PostgreSQL schema and hydrate initial PortalState.
+ * If Postgres has no snapshot yet, seeds automatically from existing portal-state.json so zero data is lost.
+ */
+export async function initPostgresStateStore<T>(
+  loadLocalJsonState: () => T
+): Promise<T | null> {
+  const db = getPool();
+  if (!db) return null;
+
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS portal_app_state (
+        key TEXT PRIMARY KEY,
+        state JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    const existing = await db.query<{ state: T; updated_at: Date }>(
+      'SELECT state, updated_at FROM portal_app_state WHERE key = $1 LIMIT 1',
+      ['primary']
+    );
+
+    if (existing.rows.length > 0 && existing.rows[0]?.state) {
+      pgReady = true;
+      pgLastError = null;
+      pgLastSavedAt = existing.rows[0].updated_at
+        ? new Date(existing.rows[0].updated_at).toISOString()
+        : new Date().toISOString();
+      console.log(`[Postgres] Hydrated portal state (last updated ${pgLastSavedAt})`);
+      return existing.rows[0].state;
+    }
+
+    // First-time boot on Postgres: migrate existing JSON state automatically
+    const localSeed = loadLocalJsonState();
+    await db.query(
+      `INSERT INTO portal_app_state (key, state, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET state = EXCLUDED.state, updated_at = NOW()`,
+      ['primary', JSON.stringify(localSeed)]
+    );
+    pgReady = true;
+    pgLastError = null;
+    pgLastSavedAt = new Date().toISOString();
+    console.log('[Postgres] Migrated initial portal-state.json snapshot into PostgreSQL.');
+    return localSeed;
+  } catch (err: any) {
+    pgReady = false;
+    pgLastError = err?.message || 'Failed to initialize PostgreSQL state store';
+    console.error('[Postgres Init Warning]', pgLastError);
+    return null;
+  }
+}
+
+/**
+ * Coalesced, serialized async persistence to PostgreSQL.
+ * Rapid bursts (e.g. 100 simultaneous submissions) coalesce to the latest snapshot without blocking Node's event loop.
+ */
+export function enqueuePostgresStateSave(state: unknown): void {
+  if (!isPostgresConfigured()) return;
+  pendingStateSnapshot = state;
+  if (writeInFlight) return;
+
+  writeInFlight = (async () => {
+    const db = getPool();
+    if (!db) return;
+    while (pendingStateSnapshot !== null) {
+      const snapshot = pendingStateSnapshot;
+      pendingStateSnapshot = null;
+      try {
+        await db.query(
+          `INSERT INTO portal_app_state (key, state, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (key) DO UPDATE SET state = EXCLUDED.state, updated_at = NOW()`,
+          ['primary', JSON.stringify(snapshot)]
+        );
+        pgReady = true;
+        pgLastError = null;
+        pgLastSavedAt = new Date().toISOString();
+      } catch (err: any) {
+        pgLastError = err?.message || 'Postgres write failed';
+        console.warn('[Postgres Save Warning]', pgLastError);
+      }
+    }
+  })().finally(() => {
+    writeInFlight = null;
+    if (pendingStateSnapshot !== null) {
+      enqueuePostgresStateSave(pendingStateSnapshot);
+    }
+  });
+}
+
+export async function flushPostgresWrites(): Promise<void> {
+  if (writeInFlight) {
+    await writeInFlight;
+  }
+}
+
+export function getPostgresStatus() {
+  return {
+    configured: isPostgresConfigured(),
+    ready: pgReady,
+    lastSavedAt: pgLastSavedAt,
+    lastError: pgLastError,
+  };
+}
