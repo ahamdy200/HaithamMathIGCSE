@@ -9,7 +9,7 @@ function normalizeBaseUrl(raw?: string | null): string {
 export function getApiBaseUrl(): string {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved && /^https?:\/\//i.test(saved.trim())) {
+    if (saved && /^https?:\/\//i.test(saved.trim()) && !saved.includes('railway.app')) {
       return normalizeBaseUrl(saved);
     }
   } catch {
@@ -17,19 +17,13 @@ export function getApiBaseUrl(): string {
   }
 
   const envUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
-  if (envUrl && envUrl.trim()) {
+  if (envUrl && envUrl.trim() && !envUrl.includes('railway.app')) {
     return normalizeBaseUrl(envUrl);
   }
 
   try {
     const host = window.location.hostname;
-    if (
-      host === 'mr-haithamhussein.com' ||
-      host.endsWith('.mr-haithamhussein.com') ||
-      host.endsWith('github.io') ||
-      host.endsWith('.netlify.app') ||
-      host.endsWith('.netlify.com')
-    ) {
+    if (host.endsWith('github.io')) {
       return DEFAULT_GITHUB_PAGES_API_BASE;
     }
   } catch {
