@@ -443,94 +443,6 @@ export function LoginPage({
               </span>
             </button>
 
-            {/* Pill 2: Free Demo Test / Diagnostic Dropdown */}
-            <div ref={dropdownRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setDemoDropdownOpen((prev) => !prev)}
-                aria-expanded={demoDropdownOpen}
-                className="anim-header-pill px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] inline-flex items-center gap-1.5 hover:scale-105 active:scale-95 transition cursor-pointer"
-              >
-                <Compass size={14} className="anim-compass-wiggle text-[#163252]" />
-                <span>5-Question Test</span>
-                <ChevronDown
-                  size={13}
-                  className={`transition-transform duration-200 ${demoDropdownOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              {demoDropdownOpen && (
-                <div className="absolute left-0 mt-2 min-w-[260px] rounded-xl bg-white border border-[#B8CCE0] shadow-xl p-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-                  <button
-                    type="button"
-                    onClick={() => launchDemoTest('full')}
-                    className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-[#EEF4FA] transition flex items-start justify-between gap-2 cursor-pointer"
-                  >
-                    <div>
-                      <p className="text-xs font-bold text-[#13294B]">Full OL IGCSE Demo Test</p>
-                      <p className="text-[11px] text-[#5b7797] mt-0.5">
-                        Edexcel 4MA1 &amp; Cambridge 0580 diagnostics
-                      </p>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => launchDemoTest('foundations')}
-                    className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-[#EEF4FA] transition flex items-start justify-between gap-2 cursor-pointer"
-                  >
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <p className="text-xs font-bold text-[#13294B]">Foundations Demo Test</p>
-                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-[#163252] text-[#7DD3FC]">
-                          NEW
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#5b7797] mt-0.5">
-                        Year 6–9 Pre-IGCSE readiness check
-                      </p>
-                    </div>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Animated Hand-Drawn SVG Pointer Arrow (widest desktop viewports) */}
-            <div className="hidden min-[1420px]:flex items-center pointer-events-none select-none pl-1">
-              <div className="anim-simple-arrow-box">
-                <svg width="105" height="34" viewBox="0 0 105 34" fill="none" className="overflow-visible">
-                  <text x="6" y="13" fill="#163252" fontSize="11" fontWeight="bold" fontStyle="italic">
-                    peek inside! ✏️
-                  </text>
-                  <path
-                    d="M 6 23 C 32 21, 65 24, 96 23"
-                    stroke="#1E3D59"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    className="anim-simple-arrow-path"
-                  />
-                  <path
-                    d="M 88 17 L 98 23 L 88 29"
-                    stroke="#1E3D59"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="anim-simple-arrow-path"
-                  />
-                </svg>
-              </div>
-            </div>
-
-            {/* Pill 3: See How the Portal Works */}
-            <button
-              type="button"
-              onClick={() => setTourOpen(true)}
-              className="anim-sneak-peek-pill px-2.5 xl:px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black text-[#163252] bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <span className="anim-sneak-peek-sparkle inline-flex">
-                <Sparkles size={13} className="text-[#2563EB]" />
-              </span>
-              <span>See How the Portal Works</span>
-            </button>
           </div>
 
           {/* Right Sign-In & Mobile Hamburger */}
@@ -569,33 +481,6 @@ export function LoginPage({
                 <Calendar size={14} className="shrink-0" />
                 <span>Request a Live Demo</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setTourOpen(true);
-                }}
-                className="p-2.5 rounded-xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-bold flex items-center gap-1.5 text-left"
-              >
-                <Sparkles size={14} className="text-[#2563EB] shrink-0" />
-                <span>Portal Preview</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => launchDemoTest('full')}
-                className="p-2.5 rounded-xl bg-white border border-[#D3DFEC] text-[#13294B] text-xs font-bold flex items-center gap-1.5 text-left"
-              >
-                <Compass size={14} className="text-[#163252] shrink-0" />
-                <span>OL Demo Test</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => launchDemoTest('foundations')}
-                className="p-2.5 rounded-xl bg-white border border-[#D3DFEC] text-[#13294B] text-xs font-bold flex items-center gap-1.5 text-left"
-              >
-                <Compass size={14} className="text-[#163252] shrink-0" />
-                <span>Foundations Test</span>
-              </button>
             </div>
           </div>
         )}
@@ -624,20 +509,6 @@ export function LoginPage({
                   className="px-5 py-3 rounded-full bg-gradient-to-b from-[#214672] to-[#13294B] text-white text-xs sm:text-sm font-bold shadow-[0_4px_0_#0A192F,0_8px_16px_rgba(19,41,75,0.2)] active:translate-y-0.5 inline-flex items-center gap-2 transition cursor-pointer"
                 >
                   <Calendar size={15} /> Request a Free Live Demo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTourOpen(true)}
-                  className="px-5 py-3 rounded-full bg-white hover:bg-[#EEF4FA] border-2 border-[#C5D6E8] text-[#163252] text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer"
-                >
-                  <Sparkles size={15} className="text-[#2563EB]" /> See How the Portal Works
-                </button>
-                <button
-                  type="button"
-                  onClick={() => launchDemoTest('full')}
-                  className="px-4 py-2.5 rounded-full bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  Take the 5-Question Test <ArrowRight size={13} />
                 </button>
               </div>
 
@@ -934,13 +805,6 @@ export function LoginPage({
                     <strong className="text-[#163252]">Teacher</strong>, or{' '}
                     <strong className="text-indigo-700">Assistant</strong>.
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setTourOpen(true)}
-                    className="font-bold text-[#163252] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles size={12} className="text-[#2563EB]" /> Still exploring? See How the Portal Works &rarr;
-                  </button>
                 </div>
               </div>
             </div>
