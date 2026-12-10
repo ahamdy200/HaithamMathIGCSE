@@ -14,7 +14,11 @@ import {
   ThinkingLevel,
   Type,
 } from '@google/genai';
-import { PEARSON_EDEXCEL_EXAM_1_KEY, DEFAULT_CAMBRIDGE_BIDMAS_KEY } from './src/data/modelAnswerKey';
+import {
+  EMPTY_MODEL_ANSWER_KEY,
+  PEARSON_EDEXCEL_EXAM_1_KEY,
+  DEFAULT_CAMBRIDGE_BIDMAS_KEY,
+} from './src/data/modelAnswerKey';
 import {
   computeGradeForSystem,
   recalculateReportTotals,
@@ -486,7 +490,7 @@ function loadPersistedModelKey() {
     }
   } catch {}
   return {
-    ...PEARSON_EDEXCEL_EXAM_1_KEY,
+    ...EMPTY_MODEL_ANSWER_KEY,
     updatedAt: new Date().toISOString(),
   };
 }

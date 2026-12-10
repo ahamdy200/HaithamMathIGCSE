@@ -49,7 +49,7 @@ import { computeGradeForSystem, recalculateReportTotals } from '../utils/grading
 import type { RenderedPageImage } from '../utils/pdfPageRenderer';
 import { readStored, writeStored, removeStored } from '../utils/safeStorage';
 import {
-  PEARSON_EDEXCEL_EXAM_1_KEY,
+  EMPTY_MODEL_ANSWER_KEY,
   MODEL_KEY_TEMPLATES,
   ModelAnswerKeyData,
 } from '../data/modelAnswerKey';
@@ -506,7 +506,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
 
   // Educator-only tabs & Model Key state
   const [teacherMode, setTeacherMode] = useState<'inbox' | 'assign' | 'direct'>('inbox');
-  const [activeModelKey, setActiveModelKey] = useState<ModelAnswerKeyData>(PEARSON_EDEXCEL_EXAM_1_KEY);
+  const [activeModelKey, setActiveModelKey] = useState<ModelAnswerKeyData>(EMPTY_MODEL_ANSWER_KEY);
 
   // Per-Group Assigned Homework & Monthly Exams state (Teacher Assigns -> Student Dropdown + Email + In-Site Notification)
   const [groupAssignments, setGroupAssignments] = useState<HomeworkAssignmentRecord[]>([]);
@@ -528,8 +528,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const [isSavingAssignment, setIsSavingAssignment] = useState<boolean>(false);
   const [inboxCourseFilter, setInboxCourseFilter] = useState<string>('all');
   const [isModelKeyModalOpen, setIsModelKeyModalOpen] = useState(false);
-  const [editingKeyTitle, setEditingKeyTitle] = useState(PEARSON_EDEXCEL_EXAM_1_KEY.title);
-  const [editingKeyText, setEditingKeyText] = useState(PEARSON_EDEXCEL_EXAM_1_KEY.text);
+  const [editingKeyTitle, setEditingKeyTitle] = useState('');
+  const [editingKeyText, setEditingKeyText] = useState('');
   const [modelKeyFileBase64, setModelKeyFileBase64] = useState<string | null>(null);
   const [isUploadingKeyPdf, setIsUploadingKeyPdf] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<string>('edexcel_exam1');
@@ -707,11 +707,15 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   };
 
   const handleMarkAllPortalNotificationsRead = async () => {
-    const unread = portalNotifications.filter((n) => !n.readByUserIds.includes(effectiveViewerUserId));
+    const targetList = isTeacher
+      ? portalNotifications.filter((n) => n.type === 'submission' || Boolean(n.submissionId))
+      : portalNotifications;
+    const unread = targetList.filter((n) => !n.readByUserIds.includes(effectiveViewerUserId));
     if (unread.length === 0) return;
+    const unreadIds = new Set(unread.map((n) => n.id));
     setPortalNotifications((prev) =>
       prev.map((n) =>
-        !n.readByUserIds.includes(effectiveViewerUserId)
+        unreadIds.has(n.id) && !n.readByUserIds.includes(effectiveViewerUserId)
           ? { ...n, readByUserIds: [...n.readByUserIds, effectiveViewerUserId] }
           : n
       )
@@ -2743,7 +2747,9 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                     Educator-Only Active Model Answer Key
                   </span>
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
-                    {activeModelKey.questionCount || 20} Questions &bull; {activeModelKey.totalMarks || 75} Marks
+                    {activeModelKey.questionCount && activeModelKey.questionCount > 0
+                      ? `${activeModelKey.questionCount} Questions • ${activeModelKey.totalMarks || 0} Marks`
+                      : 'No active key loaded'}
                   </span>
                 </div>
                 <h3 className="text-sm font-bold text-slate-900 mt-0.5">{activeModelKey.title}</h3>
@@ -2769,8 +2775,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setEditingKeyTitle(activeModelKey.title);
-                  setEditingKeyText(activeModelKey.text);
+                  setEditingKeyTitle(activeModelKey.text ? activeModelKey.title : '');
+                  setEditingKeyText(activeModelKey.text || '');
                   setIsModelKeyModalOpen(true);
                 }}
                 className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
@@ -2780,17 +2786,18 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
             </div>
           </div>
 
-          {/* Educator Student Homework Submission Notifications */}
+          {/* Educator Student Homework Submission Notifications (submissions only) */}
           {(() => {
-            const unreadTeacherNotifs = portalNotifications.filter(
+            const submissionNotifications = portalNotifications.filter(
+              (n) => n.type === 'submission' || Boolean(n.submissionId)
+            );
+            const unreadTeacherNotifs = submissionNotifications.filter(
               (n) => !n.readByUserIds.includes(effectiveViewerUserId)
             );
             const visibleNotifs =
               showAllNotifications || unreadTeacherNotifs.length === 0
-                ? portalNotifications.slice(0, 6)
+                ? submissionNotifications.slice(0, 6)
                 : unreadTeacherNotifs;
-
-            if (portalNotifications.length === 0) return null;
 
             return (
               <div
@@ -2816,46 +2823,54 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                         <h3 className="text-xs sm:text-sm font-bold text-[#163252]">
                           Student Submission Notifications
                         </h3>
-                        {unreadTeacherNotifs.length > 0 ? (
+                        {submissionNotifications.length === 0 ? (
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                            0 Submissions
+                          </span>
+                        ) : unreadTeacherNotifs.length > 0 ? (
                           <span className="px-2 py-0.5 rounded-full bg-[#163252] text-white text-[10px] font-bold">
                             {unreadTeacherNotifs.length} New
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                            All reviewed ({portalNotifications.length})
+                            All reviewed ({submissionNotifications.length})
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        {unreadTeacherNotifs.length > 0
+                        {submissionNotifications.length === 0
+                          ? 'Dedicated to student homework submissions — new uploads will appear here.'
+                          : unreadTeacherNotifs.length > 0
                           ? 'New student homework submissions arrived in your inbox.'
                           : 'All incoming student homework submission alerts are read.'}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    {unreadTeacherNotifs.length > 0 && (
+                  {submissionNotifications.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      {unreadTeacherNotifs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllPortalNotificationsRead}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#b8cde0] hover:bg-[#dce6f0] text-[11px] font-semibold text-[#163252] transition"
+                        >
+                          Mark All Read
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={handleMarkAllPortalNotificationsRead}
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-[#b8cde0] hover:bg-[#dce6f0] text-[11px] font-semibold text-[#163252] transition"
+                        onClick={() => setShowAllNotifications((v) => !v)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-600 transition"
                       >
-                        Mark All Read
+                        {showAllNotifications
+                          ? 'Hide'
+                          : unreadTeacherNotifs.length === 0
+                          ? `Show Recent (${submissionNotifications.length})`
+                          : `Show All (${submissionNotifications.length})`}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowAllNotifications((v) => !v)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-600 transition"
-                    >
-                      {showAllNotifications
-                        ? 'Hide'
-                        : unreadTeacherNotifs.length === 0
-                        ? `Show Recent (${portalNotifications.length})`
-                        : `Show All (${portalNotifications.length})`}
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 {(unreadTeacherNotifs.length > 0 || showAllNotifications) && (

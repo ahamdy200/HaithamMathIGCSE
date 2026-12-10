@@ -10,6 +10,17 @@ export interface ModelAnswerKeyData {
   questionCount?: number;
 }
 
+export const EMPTY_MODEL_ANSWER_KEY: ModelAnswerKeyData = {
+  title: 'No Active Model Answer Key Selected',
+  topic: 'Upload a Key PDF or click Edit / Switch Template',
+  totalMarks: 0,
+  questionCount: 0,
+  isCustom: false,
+  pdfUrl: '',
+  fileName: '',
+  text: '',
+};
+
 export const PEARSON_EDEXCEL_EXAM_1_KEY: ModelAnswerKeyData = {
   title: 'Pearson Edexcel IGCSE / OL Modular Mathematics (4MA1) — Monthly Exam 1 (Complete Model Answers)',
   topic: 'Algebra & Pure Mathematics (Questions 1–26)',
