@@ -2099,9 +2099,9 @@ Return ONLY valid JSON:
         required: ['generalFeedback', 'diagnosticReview', 'questions'],
       };
 
-      const CHUNK_SIZE = 18;
+      const CHUNK_SIZE = 12;
       const questionChunks: Array<typeof baseReport.questions> = [];
-      if (baseReport.questions.length > 28 && !onServerless) {
+      if (baseReport.questions.length > CHUNK_SIZE) {
         for (let i = 0; i < baseReport.questions.length; i += CHUNK_SIZE) {
           questionChunks.push(baseReport.questions.slice(i, i + CHUNK_SIZE));
         }
@@ -2109,30 +2109,28 @@ Return ONLY valid JSON:
         questionChunks.push(baseReport.questions);
       }
 
-      const useMediumThinking =
-        precisionMode !== 'max' && (pageCount >= 8 || totalExpectedQuestions >= 16);
-      const effectiveThinkingLevel = useMediumThinking ? ThinkingLevel.MEDIUM : ThinkingLevel.HIGH;
+      const effectiveThinkingLevel =
+        precisionMode === 'max' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
 
-      const aggregatedQuestions: any[] = [];
       let combinedGeneralFeedback = '';
       let combinedDiagnosticReview = '';
       let lastResponseModel = activeGradingModel;
 
-      for (let cIdx = 0; cIdx < questionChunks.length; cIdx++) {
-        const chunk = questionChunks[cIdx];
-        const compactModelQuestions = chunk
-          .map(
-            (q) =>
-              `Q${q.questionNumber} (${q.displayLabel}) [${q.maxMarks} Marks]: ${q.prompt}\n  Reference Solution: ${q.modelSolution}`
-          )
-          .join('\n');
+      const chunkResults = await Promise.all(
+        questionChunks.map(async (chunk, cIdx) => {
+          const compactModelQuestions = chunk
+            .map(
+              (q) =>
+                `Q${q.questionNumber} (${q.displayLabel}) [${q.maxMarks} Marks]: ${q.prompt}\n  Reference Solution: ${q.modelSolution}`
+            )
+            .join('\n');
 
-        const chunkScopeNote =
-          questionChunks.length > 1
-            ? `BATCH ${cIdx + 1} OF ${questionChunks.length}: Evaluate ONLY these ${chunk.length} questions (questionNumber ${chunk[0].questionNumber}..${chunk[chunk.length - 1].questionNumber}).`
-            : `Evaluate ALL ${chunk.length} questions (questionNumber 1..${chunk.length}).`;
+          const chunkScopeNote =
+            questionChunks.length > 1
+              ? `BATCH ${cIdx + 1} OF ${questionChunks.length}: Evaluate ONLY these ${chunk.length} questions (questionNumber ${chunk[0].questionNumber}..${chunk[chunk.length - 1].questionNumber}).`
+              : `Evaluate ALL ${chunk.length} questions (questionNumber 1..${chunk.length}).`;
 
-        const gradePrompt = `You are Mr. Haitham Hussien's Mathematics examiner (${gradingRubricLabel}).
+          const gradePrompt = `You are Mr. Haitham Hussien's Mathematics examiner (${gradingRubricLabel}).
 Grade the student's ${assignmentKind} submission carefully against the Official Model Answer Key and Mr. Haitham's course sources.
 
 STUDENT NAME: ${safeStudentName}
@@ -2148,49 +2146,59 @@ ${compactModelQuestions}
 
 ${pass1TranscriptionSummary ? `PASS-1 VERBATIM HANDWRITING TRANSCRIPTION (cross-check directly against the attached images):\n${pass1TranscriptionSummary}\n` : ''}
 ${effectiveSubmissionText ? `ADDITIONAL SUBMITTED TEXT:\n${effectiveSubmissionText}\n` : ''}
-${hasVisualMedia ? `INSTRUCTIONS FOR ATTACHED IMAGES/PAGES: TOTAL PAGES ATTACHED = ${pageCount} (Pages 1 through ${pageCount}). Inspect ALL ${pageCount} attached pages in sequence before assigning any mark or declaring a question blank â€” never stop before Page ${pageCount}. Never invent working you cannot actually see on a page.` : ''}
+${hasVisualMedia ? `INSTRUCTIONS FOR ATTACHED IMAGES/PAGES: TOTAL PAGES ATTACHED = ${pageCount} (Pages 1 through ${pageCount}). Inspect ALL ${pageCount} attached pages in sequence before assigning any mark or declaring a question blank — never stop before Page ${pageCount}. Never invent working you cannot actually see on a page.` : ''}
 
 STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
 1. Return an entry for EVERY question listed in TARGET QUESTIONS above. NEVER skip any question.
 2. PHASE 1 (Student Answer Extraction): Transcribe EXACTLY what the student wrote in "phase1Extraction" and "studentWorkingFound". If blank, state "Not attempted / Left blank".
-3. PHASE 2 (Error Identification): In "phase2ErrorAnalysis" and "errorAnalysis", write warm, clear notes as Mr. Haitham speaking directly to the student in natural IGCSE English (e.g., "Spot on â€” full marks here." or "You set up the equation well, just watch the sign when expanding the bracket."). Explain what went right or wrong clearly; never use robotic phrasing or raw LaTeX dollar-sign delimiters ($...$) in prose. Follow Mr. Haitham's methods from the course sources above.
+3. PHASE 2 (Error Identification): In "phase2ErrorAnalysis" and "errorAnalysis", write warm, clear notes as Mr. Haitham speaking directly to the student in natural IGCSE English (e.g., "Spot on — full marks here." or "You set up the equation well, just watch the sign when expanding the bracket."). Explain what went right or wrong clearly; never use robotic phrasing or raw LaTeX dollar-sign delimiters ($...$) in prose. Follow Mr. Haitham's methods from the course sources above.
 4. PHASE 3 (Solution Resolution): In "phase3Solution", write the COMPLETE step-by-step worked mathematical solution and exact final answer from start to finish in clean plain notation (e.g., x = 4, 3^2 + 4^2 = 25). Never write placeholders like "Check the textbook" or "...".
 5. Award full marks for mathematically equivalent forms (e.g. -2.5 = -5/2) and partial method marks [M1] when valid intermediate steps are shown.`;
 
-        const contents: any = hasVisualMedia ? [...mediaParts, { text: gradePrompt }] : gradePrompt;
-        const gradeTimeoutMs = onServerless
-          ? getRemainingBudgetMs()
-          : pageCount > 12
-          ? 110000
-          : pageCount >= 6
-          ? 90000
-          : 60000;
+          const contents: any = hasVisualMedia ? [...mediaParts, { text: gradePrompt }] : gradePrompt;
+          const gradeTimeoutMs = IS_NETLIFY_RUNTIME
+            ? 45000
+            : onServerless
+            ? Math.min(45000, getRemainingBudgetMs())
+            : pageCount > 12
+            ? 90000
+            : 50000;
 
-        const response = await generateWithRetry(
-          {
-            model: activeGradingModel,
-            contents,
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: gradingResponseSchema,
-              thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+          const response = await generateWithRetry(
+            {
+              model: activeGradingModel,
+              contents,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: gradingResponseSchema,
+                thinkingConfig: { thinkingLevel: effectiveThinkingLevel },
+              },
             },
-          },
-          0,
-          gradeTimeoutMs,
-          siblingFallbackModels
-        );
+            0,
+            gradeTimeoutMs,
+            siblingFallbackModels
+          );
 
-        lastResponseModel = response?.modelVersion || lastResponseModel;
-        let cleanedJson = String(response.text || '{}').trim();
-        cleanedJson = cleanedJson.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
-        const rawParsed = JSON.parse(cleanedJson);
-        const chunkParsed = Array.isArray(rawParsed)
-          ? rawParsed.length > 0 && rawParsed[0] && Array.isArray(rawParsed[0].questions)
-            ? rawParsed[0]
-            : { questions: rawParsed }
-          : rawParsed;
+          const modelVer = response?.modelVersion || activeGradingModel;
+          let cleanedJson = String(response.text || '{}').trim();
+          cleanedJson = cleanedJson.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+          const rawParsed = JSON.parse(cleanedJson);
+          const chunkParsed = Array.isArray(rawParsed)
+            ? rawParsed.length > 0 && rawParsed[0] && Array.isArray(rawParsed[0].questions)
+              ? rawParsed[0]
+              : { questions: rawParsed }
+            : rawParsed;
 
+          console.log(
+            `[Homework Grader] Batch ${cIdx + 1}/${questionChunks.length} complete (${chunkParsed?.questions?.length || 0}/${chunk.length} Qs)`
+          );
+          return { chunkParsed, modelVer };
+        })
+      );
+
+      const aggregatedQuestions: any[] = [];
+      for (const { chunkParsed, modelVer } of chunkResults) {
+        if (modelVer) lastResponseModel = modelVer;
         if (chunkParsed?.generalFeedback && !combinedGeneralFeedback) {
           combinedGeneralFeedback = String(chunkParsed.generalFeedback);
         }
@@ -2200,9 +2208,6 @@ STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
         if (Array.isArray(chunkParsed?.questions)) {
           aggregatedQuestions.push(...chunkParsed.questions);
         }
-        console.log(
-          `[Homework Grader] Batch ${cIdx + 1}/${questionChunks.length} complete (${chunkParsed?.questions?.length || 0}/${chunk.length} Qs)`
-        );
       }
 
       const aiParsed = {
@@ -4958,7 +4963,18 @@ function findMatchingLessonForSubmission(state: PortalState, sub: HomeworkSubmis
 // GET single submission including saved page images & matched lesson model answer (ownership verified)
 app.get('/api/submissions/:id', requirePortalAuth, async (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
-  const state = loadPortalState();
+  let state = loadPortalState();
+  const initialSub = state.submissions.find((s) => s.id === req.params.id);
+  if (
+    IS_NETLIFY_RUNTIME &&
+    (!initialSub || (initialSub.draftStatus === 'generating' && !inFlightAutoDrafts.has(initialSub.id)))
+  ) {
+    const freshPg = await initPostgresStateStore<PortalState>(() => state).catch(() => null);
+    if (freshPg) {
+      cachedPortalState = { ...state, ...freshPg };
+      state = cachedPortalState;
+    }
+  }
   reconcileStaleDrafts(state);
   const sub = state.submissions.find((s) => s.id === req.params.id);
   if (!sub) {
