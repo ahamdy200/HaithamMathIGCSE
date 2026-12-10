@@ -428,24 +428,7 @@ export function LoginPage({
             </div>
           </div>
 
-          {/* Center Desktop Discovery Pills */}
-          <div className="hidden lg:flex items-center gap-1.5 xl:gap-2">
-            {/* Pill 1: Request a Live Demo */}
-            <button
-              type="button"
-              onClick={() => setBookingModalOpen(true)}
-              className="anim-header-pill px-3 py-1.5 rounded-full text-[11px] xl:text-xs font-black bg-[#EEF4FA] hover:bg-[#DCE7F5] border border-[#B8CCE0] text-[#163252] inline-flex items-center gap-1.5 hover:scale-105 active:scale-95 transition cursor-pointer"
-            >
-              <Calendar size={13} className="anim-calendar-tilt text-[#163252]" />
-              <span>Request a Live Demo</span>
-              <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-[#163252] text-white">
-                LIVE
-              </span>
-            </button>
-
-          </div>
-
-          {/* Right Sign-In & Mobile Hamburger */}
+          {/* Right Sign-In */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -454,36 +437,8 @@ export function LoginPage({
             >
               Portal Sign In
             </button>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label="Open discovery menu"
-              aria-expanded={mobileMenuOpen}
-              className="lg:hidden w-9 h-9 rounded-full bg-white border border-[#C5D6E8] text-[#163252] flex items-center justify-center transition"
-            >
-              {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
-            </button>
           </div>
         </div>
-
-        {/* Mobile < lg Discovery Drawer */}
-        {mobileMenuOpen && (
-          <div className="lg:hidden relative z-10 max-w-7xl mx-auto pb-4 pt-2 border-t border-[#D3DFEC]/80 animate-in slide-in-from-top-2 duration-150">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setBookingModalOpen(true);
-                }}
-                className="p-2.5 rounded-xl bg-[#EEF4FA] border border-[#B8CCE0] text-[#163252] text-xs font-bold flex items-center gap-1.5 text-left"
-              >
-                <Calendar size={14} className="shrink-0" />
-                <span>Request a Live Demo</span>
-              </button>
-            </div>
-          </div>
-        )}
       </header>
 
       {/* Main Public Content + Embedded Portal Login */}
