@@ -3495,10 +3495,15 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                           <button
                             type="button"
                             onClick={handleGenerateSubmissionDraft}
-                            disabled={isGeneratingDraft}
+                            disabled={isGeneratingDraft || Boolean(activeModelKey.isProcessing)}
                             className="px-4 py-2 rounded-lg bg-[#163252] hover:bg-[#0f243d] text-white text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
                           >
-                            {isGeneratingDraft ? (
+                            {activeModelKey.isProcessing ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Extracting Answer Key...</span>
+                              </>
+                            ) : isGeneratingDraft ? (
                               <>
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                 <span>Preparing Correction Draft...</span>

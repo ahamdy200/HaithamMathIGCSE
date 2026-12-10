@@ -530,8 +530,43 @@ async function attachWaitUntil(promise: Promise<unknown>): Promise<void> {
   }
 }
 
+function ensurePdfDomPolyfills() {
+  const g = globalThis as any;
+  if (typeof g.DOMMatrix === 'undefined') {
+    g.DOMMatrix = class DOMMatrix {
+      a = 1;
+      b = 0;
+      c = 0;
+      d = 1;
+      e = 0;
+      f = 0;
+      constructor(init?: any) {
+        if (Array.isArray(init) && init.length >= 6) {
+          [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+        }
+      }
+      multiply() {
+        return this;
+      }
+      inverse() {
+        return this;
+      }
+      translate() {
+        return this;
+      }
+      scale() {
+        return this;
+      }
+      transformPoint(p: any) {
+        return p || { x: 0, y: 0 };
+      }
+    };
+  }
+}
+
 async function extractPdfTextFast(buffer: Buffer): Promise<{ text: string; pages: number; isRich: boolean }> {
   try {
+    ensurePdfDomPolyfills();
     const { PDFParse } = await import('pdf-parse');
     const parser = new PDFParse(new Uint8Array(buffer));
     const pdfData = await parser.getText();
@@ -574,6 +609,7 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
 
   if (isPdf) {
     try {
+      ensurePdfDomPolyfills();
       const buffer = Buffer.from(cleanBase64, 'base64');
       const { PDFParse } = await import('pdf-parse');
       const parser = new PDFParse(new Uint8Array(buffer));
@@ -610,7 +646,7 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
         : 'Transcribe ALL pages from first page to last page without skipping or stopping early.';
     const ocrResponse = await generateWithRetry(
       {
-        model: GRADING_MODEL,
+        model: 'gemini-3-flash-preview',
         contents: [
           createPartFromBase64(cleanBase64, mime, ocrResolution),
           {
@@ -618,12 +654,12 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
           },
         ],
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       },
-      1,
-      detectedPdfPages > 5 ? 90000 : 65000,
-      ['gemini-3-flash-preview', 'gemini-3.6-flash', 'gemini-3.1-flash-lite']
+      0,
+      IS_NETLIFY_RUNTIME ? 50000 : detectedPdfPages > 5 ? 90000 : 65000,
+      [GRADING_MODEL, 'gemini-3.6-flash', 'gemini-3.1-flash-lite']
     );
     if (ocrResponse?.text && ocrResponse.text.trim().length > 25) {
       return ocrResponse.text.trim();
