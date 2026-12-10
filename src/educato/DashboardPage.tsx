@@ -1050,16 +1050,12 @@ export function DashboardPage({
                   <span className="relative z-10 text-[10px] text-sky-100/80 font-medium">
                     {course.teacher}
                   </span>
-                  <div
-                    className="absolute top-2.5 right-2.5 z-10 w-10 h-10 rounded-xl bg-white/95 border border-white/80 p-1 flex items-center justify-center shadow-md overflow-hidden"
+                  <img
+                    src={HAITHAM_LOGO_SRC}
+                    alt=""
                     aria-hidden="true"
-                  >
-                    <img
-                      src={HAITHAM_LOGO_SRC}
-                      alt=""
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
+                    className="absolute top-2.5 right-2.5 z-10 w-10 h-10 rounded-xl object-cover border border-white/20 bg-[#163252] shadow-md"
+                  />
                 </button>
 
                 {/* Clean Card Body */}

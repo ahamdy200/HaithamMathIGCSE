@@ -33,13 +33,11 @@ export const UnderConstructionPage: React.FC<UnderConstructionPageProps> = ({
           {/* Deep Navy Notebook Top Ribbon */}
           <div className="navy-notebook-banner px-6 py-5 sm:px-10 sm:py-6 flex flex-wrap items-center justify-between gap-4 border-b border-[#2A4D77]">
             <div className="flex items-center gap-3.5">
-              <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-white p-1.5 shadow-md flex items-center justify-center shrink-0">
-                <img
-                  src={HAITHAM_LOGO_SRC}
-                  alt="Mr. Haitham Hussien Crest"
-                  className="w-full h-full object-contain"
-                />
-              </div>
+              <img
+                src={HAITHAM_LOGO_SRC}
+                alt="Mr. Haitham Hussien Crest"
+                className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl object-cover shadow-md border border-white/20 bg-[#163252] shrink-0"
+              />
               <div>
                 <p className="font-bold text-white text-base sm:text-lg math-serif leading-tight">
                   Math Made Easy
