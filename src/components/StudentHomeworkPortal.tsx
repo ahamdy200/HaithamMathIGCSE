@@ -41,7 +41,7 @@ import { COURSES } from '../educato/courses';
 import { HandwrittenEquationCanvas } from './HandwrittenEquationCanvas';
 import { MathText } from './MathText';
 import { StudentAssignedWorkHub } from './StudentAssignedWorkHub';
-import { apiUrl, getApiBaseUrl } from '../utils/apiBase';
+import { apiUrl, getApiBaseUrl, safeParseJson } from '../utils/apiBase';
 import { getNotificationMeta } from '../utils/notificationMeta';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
@@ -1308,22 +1308,56 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
             headers: educatorAuthHeaders(),
             body: JSON.stringify({ fileBase64: base64, fileName: file.name, title: cleanTitle }),
           });
-          const data = await res.json();
-          if (data.success && data.modelKey) {
-            setActiveModelKey(data.modelKey);
-            setModelKeyFileBase64(null);
-            setEditingKeyTitle(data.modelKey.title);
-            setEditingKeyText(data.modelKey.text);
-            setIsModelKeyModalOpen(false);
+          const parsed = await safeParseJson<any>(res);
+          const data = parsed.data || {};
+          if (!parsed.ok || !data.success || !data.modelKey) {
+            showToast('error', parsed.error || data.error || 'Could not parse Answer Key PDF.');
+            return;
+          }
+
+          let finalKey = data.modelKey;
+          setActiveModelKey(finalKey);
+          setModelKeyFileBase64(null);
+          setEditingKeyTitle(finalKey.title || '');
+          setEditingKeyText(finalKey.text || '');
+
+          if (res.status === 202 || data.processing || finalKey.isProcessing) {
+            showToast('info', 'Answer Key PDF uploaded — extracting questions & marks in background...');
+            const deadline = Date.now() + 90_000;
+            while (Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 2500));
+              try {
+                const pollRes = await fetch(apiUrl('/api/model-key/active'), {
+                  headers: educatorAuthHeaders(),
+                });
+                const pollJson = await safeParseJson<any>(pollRes);
+                const latest = pollJson.data?.modelKey;
+                if (latest && !latest.isProcessing) {
+                  finalKey = latest;
+                  setActiveModelKey(latest);
+                  setEditingKeyTitle(latest.title || '');
+                  setEditingKeyText(latest.text || '');
+                  break;
+                }
+              } catch {
+                // keep polling
+              }
+            }
+          }
+
+          setIsModelKeyModalOpen(false);
+          if (finalKey.ocrError) {
+            showToast('error', finalKey.ocrError);
+          } else if (finalKey.isProcessing) {
+            showToast('info', 'Still extracting PDF in background — refresh in a few seconds.');
+          } else {
             showToast(
               'success',
-              `Model Answer Key "${data.modelKey.title}" loaded (${data.modelKey.questionCount} questions, ${data.modelKey.totalMarks} marks).`
+              `Model Answer Key "${finalKey.title}" loaded (${finalKey.questionCount || 0} questions, ${finalKey.totalMarks || 0} marks).`
             );
-          } else {
-            showToast('error', data.error || 'Could not parse Answer Key PDF.');
           }
-        } catch {
-          showToast('error', 'Failed to upload Answer Key PDF.');
+        } catch (err: any) {
+          showToast('error', err?.message || 'Failed to upload Answer Key PDF.');
         } finally {
           setIsUploadingKeyPdf(false);
         }
@@ -1383,11 +1417,41 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           gradingSystem,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.success || !data.report) {
-        throw new Error(data?.error || `Server returned ${res.status}`);
+      const parsed = await safeParseJson<any>(res);
+      const data = parsed.data || {};
+      if (!parsed.ok || !data?.success) {
+        throw new Error(parsed.error || data?.error || `Server returned ${res.status}`);
       }
-      setEditableReport(recalculateReportTotals(data.report, gradingSystem));
+
+      let finalReport = data.report;
+      if (!finalReport && (res.status === 202 || data.status === 'generating')) {
+        showToast('info', 'Generating AI correction draft in background...');
+        const deadline = Date.now() + 140_000;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 2500));
+          const pollRes = await fetch(apiUrl(`/api/submissions/${selectedSubmissionDetail.id}`), {
+            headers: educatorAuthHeaders(),
+          });
+          const pollParsed = await safeParseJson<any>(pollRes);
+          const polledSub = pollParsed.data?.submission;
+          if (polledSub?.draftStatus === 'ready' && polledSub?.draftReport) {
+            finalReport = polledSub.draftReport;
+            break;
+          }
+          if (polledSub?.draftStatus === 'failed') {
+            throw new Error(polledSub.draftError || 'AI correction draft failed.');
+          }
+        }
+        if (!finalReport) {
+          throw new Error('Draft is still generating — please check again in a few seconds.');
+        }
+      }
+
+      if (!finalReport) {
+        throw new Error('No correction draft returned.');
+      }
+
+      setEditableReport(recalculateReportTotals(finalReport, gradingSystem));
       showToast('success', 'Correction draft prepared! Review or adjust marks below before sending to the student.');
       await loadSubmissions(selectedSubmissionDetail.id, true);
       await loadSubmissionDetail(selectedSubmissionDetail.id, true);

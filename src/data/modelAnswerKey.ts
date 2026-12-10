@@ -8,6 +8,8 @@ export interface ModelAnswerKeyData {
   pdfUrl?: string;
   fileName?: string;
   questionCount?: number;
+  isProcessing?: boolean;
+  ocrError?: string;
 }
 
 export const EMPTY_MODEL_ANSWER_KEY: ModelAnswerKeyData = {

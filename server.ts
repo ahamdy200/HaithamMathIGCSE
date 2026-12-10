@@ -505,16 +505,62 @@ function persistActiveModelKey(keyObj: any) {
   } catch (err) {
     console.warn('[Model Key] Could not persist active-model-key.json:', err);
   }
+  try {
+    if (fs.existsSync(PORTAL_STATE_FILE) || cachedPortalState) {
+      const st = loadPortalState();
+      st.activeModelKey = keyObj;
+      savePortalState(st);
+    }
+  } catch {
+    // ignore if called before portal state init
+  }
 }
 
-// Active Model Answer Key Store (Defaults to the official Pearson Edexcel 26-Question Exam Key)
+async function attachWaitUntil(promise: Promise<unknown>): Promise<void> {
+  if (!IS_NETLIFY_RUNTIME) return;
+  try {
+    const pkg = '@netlify/server';
+    const mod: any = await import(/* @vite-ignore */ pkg);
+    const ctx = typeof mod?.getContext === 'function' ? mod.getContext() : null;
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(promise.catch(() => {}));
+    }
+  } catch {
+    // outside Netlify Server request context
+  }
+}
+
+async function extractPdfTextFast(buffer: Buffer): Promise<{ text: string; pages: number; isRich: boolean }> {
+  try {
+    const { PDFParse } = await import('pdf-parse');
+    const parser = new PDFParse(new Uint8Array(buffer));
+    const pdfData = await parser.getText();
+    const pages = Number(pdfData?.total) || (Array.isArray(pdfData?.pages) ? pdfData.pages.length : 0);
+    const extracted = typeof pdfData === 'string' ? pdfData : (pdfData?.text || '');
+    const meaningfulBody = extracted
+      .replace(/Mr\.?\s*Haitham\s+Hussien/gi, '')
+      .replace(/Page\s+\d+\s+of\s+\d+/gi, '')
+      .replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '')
+      .replace(/^\s*\d+\.\s*[A-Za-z.]+\/\d{4}\/[^\n]*$/gim, '')
+      .replace(/\s+/g, '');
+    const isRich = Boolean(extracted && meaningfulBody.length > 260 && extracted.includes('='));
+    return { text: extracted.trim(), pages, isRich };
+  } catch {
+    return { text: '', pages: 0, isRich: false };
+  }
+}
+
+// Active Model Answer Key Store
 let currentModelAnswerKey = loadPersistedModelKey();
 
 // GET Active Model Answer Key (Educator Only)
 app.get('/api/model-key/active', requireEducatorAuth, (_req: Request, res: Response) => {
+  const st = loadPortalState();
+  const active = st.activeModelKey?.title ? st.activeModelKey : currentModelAnswerKey;
+  if (active?.title) currentModelAnswerKey = active;
   res.json({
     success: true,
-    modelKey: currentModelAnswerKey,
+    modelKey: active,
   });
 });
 
@@ -1453,57 +1499,104 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
 
     ensureDataDirs();
     const safeName = `mk_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${decoded.safeBase}.pdf`;
-    const targetPath = path.join(MODEL_KEYS_DIR, safeName);
-    fs.writeFileSync(targetPath, decoded.buffer);
-
-    // Extract text and math notation using our unified PDF + Vision OCR extractor
-    const extractedText = await extractTextFromDocumentBase64(fileBase64, 'application/pdf');
-
-    if (!extractedText.trim()) {
-      return res.status(422).json({ success: false, error: 'Could not extract text from this PDF file' });
-    }
-
-    // Parse all questions deterministically from the uploaded PDF
-    const parsedQuestions = parseModelKeyQuestions(extractedText);
-    const detectedQuestions = parsedQuestions.length > 0 ? parsedQuestions.length : 20;
-    const computedMarks = parsedQuestions.reduce((sum, q) => sum + q.maxMarks, 0);
-    const explicitTotalMarksMatch = extractedText.match(/Total\s+Marks\s*:\s*(\d+)/i);
-    const detectedMarks = explicitTotalMarksMatch
-      ? parseInt(explicitTotalMarksMatch[1], 10)
-      : computedMarks > 0
-      ? computedMarks
-      : 75;
+    await saveCourseMaterialFile(MODEL_KEYS_DIR, safeName, decoded.buffer);
 
     const cleanBaseName = (fileName || 'Model Answer')
       .replace(/\.[^/.]+$/, '')
       .replace(/[_-]/g, ' ')
       .replace(/\b\w/g, (c: string) => c.toUpperCase())
       .trim();
-
     const resolvedTitle = title && title.trim() ? title.trim() : cleanBaseName || 'Uploaded Model Answer Key (PDF)';
+    const pdfUrl = `/api/model-keys/file/${encodeURIComponent(safeName)}`;
 
+    const applyExtractedKey = (extractedText: string) => {
+      const parsedQuestions = parseModelKeyQuestions(extractedText);
+      const detectedQuestions = parsedQuestions.length > 0 ? parsedQuestions.length : 20;
+      const computedMarks = parsedQuestions.reduce((sum, q) => sum + q.maxMarks, 0);
+      const explicitTotalMarksMatch = extractedText.match(/Total\s+Marks\s*:\s*(\d+)/i);
+      const detectedMarks = explicitTotalMarksMatch
+        ? parseInt(explicitTotalMarksMatch[1], 10)
+        : computedMarks > 0
+        ? computedMarks
+        : 75;
+
+      currentModelAnswerKey = {
+        title: resolvedTitle,
+        topic: resolvedTitle,
+        text: extractedText.trim(),
+        totalMarks: detectedMarks,
+        isCustom: true,
+        pdfUrl,
+        fileName: safeName,
+        questionCount: detectedQuestions,
+        isProcessing: false,
+        updatedAt: new Date().toISOString(),
+      };
+      persistActiveModelKey(currentModelAnswerKey);
+      return { detectedQuestions, detectedMarks };
+    };
+
+    const fast = await extractPdfTextFast(decoded.buffer);
+    if (fast.isRich && fast.text) {
+      const { detectedQuestions, detectedMarks } = applyExtractedKey(fast.text);
+      console.log(
+        `[PDF Model Key Uploaded] "${currentModelAnswerKey.title}" (${currentModelAnswerKey.text.length} chars, ${detectedQuestions} questions parsed, ${detectedMarks} marks) -> ${pdfUrl}`
+      );
+      return res.json({
+        success: true,
+        message: `PDF Model Answer Key uploaded! Detected ${detectedQuestions} questions (${detectedMarks} total marks).`,
+        modelKey: currentModelAnswerKey,
+        parsedQuestionCount: detectedQuestions,
+      });
+    }
+
+    // Scanned / image-based PDF: return 202 immediately and finish Gemini Vision OCR via waitUntil
     currentModelAnswerKey = {
       title: resolvedTitle,
       topic: resolvedTitle,
-      text: extractedText.trim(),
-      totalMarks: detectedMarks,
+      text: fast.text || '',
+      totalMarks: 0,
       isCustom: true,
-      pdfUrl: `/api/model-keys/file/${encodeURIComponent(safeName)}`,
+      pdfUrl,
       fileName: safeName,
-      questionCount: detectedQuestions,
+      questionCount: 0,
+      isProcessing: true,
       updatedAt: new Date().toISOString(),
     };
-
     persistActiveModelKey(currentModelAnswerKey);
-    console.log(
-      `[PDF Model Key Uploaded] "${currentModelAnswerKey.title}" (${currentModelAnswerKey.text.length} chars, ${detectedQuestions} questions parsed, ${detectedMarks} marks) -> ${currentModelAnswerKey.pdfUrl}`
-    );
 
-    res.json({
+    const ocrJob = (async () => {
+      try {
+        const extractedText = await extractTextFromDocumentBase64(fileBase64, 'application/pdf');
+        if (extractedText && extractedText.trim()) {
+          const { detectedQuestions, detectedMarks } = applyExtractedKey(extractedText);
+          console.log(
+            `[PDF Model Key OCR Ready] "${currentModelAnswerKey.title}" (${currentModelAnswerKey.text.length} chars, ${detectedQuestions} Qs, ${detectedMarks} marks)`
+          );
+        } else {
+          currentModelAnswerKey = {
+            ...currentModelAnswerKey,
+            isProcessing: false,
+            ocrError: 'Could not extract text from this PDF file. Please paste or type the key manually.',
+          };
+          persistActiveModelKey(currentModelAnswerKey);
+        }
+      } catch (err: any) {
+        currentModelAnswerKey = {
+          ...currentModelAnswerKey,
+          isProcessing: false,
+          ocrError: err?.message || 'Background OCR failed for this PDF.',
+        };
+        persistActiveModelKey(currentModelAnswerKey);
+      }
+    })();
+    void attachWaitUntil(ocrJob);
+
+    return res.status(202).json({
       success: true,
-      message: `PDF Model Answer Key uploaded! Detected ${detectedQuestions} questions (${detectedMarks} total marks).`,
+      processing: true,
+      message: 'PDF uploaded! Extracting questions and marks in the background...',
       modelKey: currentModelAnswerKey,
-      parsedQuestionCount: detectedQuestions,
     });
   } catch (err: any) {
     console.error('Error uploading model answer PDF:', err);
@@ -1511,18 +1604,22 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
   }
 });
 
-app.get('/api/model-keys/file/:fileName', requireEducatorAuth, (req: Request, res: Response) => {
+app.get('/api/model-keys/file/:fileName', requireEducatorAuth, async (req: Request, res: Response) => {
   ensureDataDirs();
   const safeFile = path.basename(decodeURIComponent(req.params.fileName || '')).replace(/["\\\r\n]/g, '_');
   const resolvedBase = path.resolve(MODEL_KEYS_DIR);
   const filePath = path.resolve(resolvedBase, safeFile);
-  if (!safeFile || !filePath.startsWith(resolvedBase + path.sep) || !fs.existsSync(filePath)) {
+  if (!safeFile || !filePath.startsWith(resolvedBase + path.sep)) {
+    return res.status(404).send('Model key file not found.');
+  }
+  const buf = await loadCourseMaterialFile(MODEL_KEYS_DIR, safeFile);
+  if (!buf) {
     return res.status(404).send('Model key file not found.');
   }
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="${safeFile}"`);
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.sendFile(filePath);
+  return res.send(buf);
 });
 
 // POST Set / Update Active Model Answer Key
@@ -2431,6 +2528,7 @@ interface PortalState {
   diagnosticSessions?: any[];
   customCourses?: any[];
   activeAssignmentsOnlyNotifsV1?: boolean;
+  activeModelKey?: any;
 }
 
 const DATA_DIR = PORTAL_DATA_ROOT;
@@ -2975,15 +3073,48 @@ function readStoredMaterialFileAsBase64(url?: string): { dataUrl: string; mimeTy
   }
 }
 
+async function readStoredMaterialFileAsBase64Async(
+  url?: string
+): Promise<{ dataUrl: string; mimeType: string } | null> {
+  const syncRes = readStoredMaterialFileAsBase64(url);
+  if (syncRes) return syncRes;
+  if (!url || typeof url !== 'string') return null;
+  const prefix = '/api/course-materials/file/';
+  if (!url.startsWith(prefix)) return null;
+  const rawName = path.basename(decodeURIComponent(url.slice(prefix.length)));
+  if (!rawName) return null;
+  try {
+    const buf = await loadCourseMaterialFile(COURSE_MATERIALS_DIR, rawName);
+    if (!buf) return null;
+    const ext = path.extname(rawName).toLowerCase();
+    const mimeType =
+      ext === '.pdf'
+        ? 'application/pdf'
+        : ext === '.png'
+        ? 'image/png'
+        : ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : ext === '.webp'
+        ? 'image/webp'
+        : 'text/plain';
+    return {
+      dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
+      mimeType,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Silently index uploaded Lesson Model Answer PDFs/images in the background for Gemini OCR & grading. */
 function indexLessonModelAnswersInBackground(lessonId: string) {
-  setImmediate(async () => {
+  const job = (async () => {
     try {
       const snap = loadPortalState();
       const lesson = (snap.lessons || []).find((l: any) => l.id === lessonId);
       if (!lesson) return;
-      const hwFile = readStoredMaterialFileAsBase64(lesson.homeworkModelAnswerUrl);
-      const quizFile = readStoredMaterialFileAsBase64(lesson.quizModelAnswerUrl);
+      const hwFile = await readStoredMaterialFileAsBase64Async(lesson.homeworkModelAnswerUrl);
+      const quizFile = await readStoredMaterialFileAsBase64Async(lesson.quizModelAnswerUrl);
       const hwExtracted = hwFile
         ? await extractTextFromDocumentBase64(hwFile.dataUrl, hwFile.mimeType).catch(() => '')
         : '';
@@ -3009,17 +3140,18 @@ function indexLessonModelAnswersInBackground(lessonId: string) {
     } catch (err: any) {
       console.warn('[Lesson Key Index Notice]', err?.message || err);
     }
-  });
+  })();
+  void attachWaitUntil(job);
 }
 
 /** Silently extract & index text from Monthly Exam PDF model answers. */
 function indexMonthlyExamModelAnswerInBackground(examId: string) {
-  setImmediate(async () => {
+  const job = (async () => {
     try {
       const state = loadPortalState();
       const exam = (state.monthlyExams || []).find((e: any) => e.id === examId);
       if (!exam || !exam.modelAnswerUrl) return;
-      const fileObj = readStoredMaterialFileAsBase64(exam.modelAnswerUrl);
+      const fileObj = await readStoredMaterialFileAsBase64Async(exam.modelAnswerUrl);
       if (!fileObj) return;
       const extracted = await extractTextFromDocumentBase64(fileObj.dataUrl, fileObj.mimeType).catch(() => '');
       if (extracted && extracted.trim().length > 10) {
@@ -3036,17 +3168,18 @@ function indexMonthlyExamModelAnswerInBackground(examId: string) {
     } catch (err: any) {
       console.warn('[Monthly Exam Key Index Notice]', err?.message || err);
     }
-  });
+  })();
+  void attachWaitUntil(job);
 }
 
 /** Silently extract & index text from Quiz / Essay PDF model answers. */
 function indexQuizModelAnswerInBackground(quizId: string) {
-  setImmediate(async () => {
+  const job = (async () => {
     try {
       const state = loadPortalState();
       const quiz = (state.customQuizzes || []).find((q: any) => q.id === quizId);
       if (!quiz || !quiz.quizModelAnswerUrl) return;
-      const fileObj = readStoredMaterialFileAsBase64(quiz.quizModelAnswerUrl);
+      const fileObj = await readStoredMaterialFileAsBase64Async(quiz.quizModelAnswerUrl);
       if (!fileObj) return;
       const extracted = await extractTextFromDocumentBase64(fileObj.dataUrl, fileObj.mimeType).catch(() => '');
       if (extracted && extracted.trim().length > 5) {
@@ -3063,7 +3196,8 @@ function indexQuizModelAnswerInBackground(quizId: string) {
     } catch (err: any) {
       console.warn('[Quiz Key Index Notice]', err?.message || err);
     }
-  });
+  })();
+  void attachWaitUntil(job);
 }
 
 /** Sync a published Monthly Exam grade back into exam.scores so Gradebook, Cards, and Reports match. */
@@ -3207,6 +3341,7 @@ function resolveGroundedGradingContext(
     examTypedKey ||
     matchedAssignment?.modelAnswerKeyText?.trim() ||
     combinedLessonKey ||
+    state.activeModelKey?.text ||
     currentModelAnswerKey.text;
   const modelAnswerTitle =
     matchedQuiz?.quizModelAnswerFileName ||
@@ -3217,6 +3352,7 @@ function resolveGroundedGradingContext(
     matchedAssignment?.title ||
     matchedLesson?.name ||
     assignmentTitle ||
+    state.activeModelKey?.title ||
     currentModelAnswerKey.title;
 
   // Gather silently indexed Explain Notes & Homework PDFs uploaded to this course + lesson/exam notes
@@ -3358,13 +3494,20 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
           sub.assignmentKind || 'homework',
           sub.monthlyExamId
         );
+        let fallbackKeyFileBase64 = grounded.modelKeyFileBase64;
+        if (!fallbackKeyFileBase64 && !grounded.modelAnswerKeyText?.trim()) {
+          const matchedLesson = findMatchingLessonForSubmission(startState, sub);
+          const lessonKeyUrl = matchedLesson?.homeworkModelAnswerUrl || matchedLesson?.quizModelAnswerUrl;
+          const loadedBlobKey = lessonKeyUrl ? await readStoredMaterialFileAsBase64Async(lessonKeyUrl) : null;
+          if (loadedBlobKey?.dataUrl) fallbackKeyFileBase64 = loadedBlobKey.dataUrl;
+        }
         const result = await runHomeworkCorrectionDraft({
           studentName: sub.studentName,
           assignment: sub.assignment,
           submissionText: sub.submissionText,
           modelAnswerKey: grounded.modelAnswerKeyText,
           modelAnswerTitle: grounded.modelAnswerTitle,
-          modelKeyFileBase64: grounded.modelKeyFileBase64,
+          modelKeyFileBase64: fallbackKeyFileBase64,
           fileName: sub.fileName,
           fileBase64: media?.fileBase64 || null,
           fileMimeType: media?.fileMimeType || sub.fileMimeType || null,
@@ -3426,6 +3569,7 @@ async function autoGenerateDraftForSubmission(submissionId: string): Promise<voi
   })();
 
   inFlightAutoDrafts.set(submissionId, job);
+  void attachWaitUntil(job);
   return job;
 }
 
@@ -4963,31 +5107,25 @@ app.post('/api/submissions/:id/manual-draft', requireEducatorAuth, (req: Request
   });
 });
 
-// POST educator generates an internal correction draft for a student submission (educator-only)
+// POST educator generates an internal correction draft for a student submission (non-blocking 202 + waitUntil)
 app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Request, res: Response) => {
   try {
     const subId = req.params.id;
-    const inFlight = inFlightAutoDrafts.get(subId);
-    if (inFlight) {
-      await inFlight;
-      const afterWaitState = loadPortalState();
-      const waitedSub = afterWaitState.submissions.find((s) => s.id === subId);
-      if (waitedSub?.draftReport) {
-        return res.json({
-          success: true,
-          submission: waitedSub,
-          report: waitedSub.draftReport,
-        });
-      }
-    }
-
     const state = loadPortalState();
     const idx = state.submissions.findIndex((s) => s.id === subId);
     if (idx === -1) {
       return res.status(404).json({ success: false, error: 'Submission not found.' });
     }
     const sub = state.submissions[idx];
-    const media = await loadSubmissionMediaAsync(sub.id);
+
+    if (inFlightAutoDrafts.has(subId)) {
+      return res.status(202).json({
+        success: true,
+        status: 'generating',
+        submission: sub,
+      });
+    }
+
     const {
       modelAnswerKey = null,
       modelAnswerTitle = null,
@@ -4999,59 +5137,101 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
     const chosenSystem: 'edexcel' | 'ib' | 'marks' =
       gradingSystem === 'ib' || gradingSystem === 'marks' ? gradingSystem : 'edexcel';
 
-    let generatedReport: any = null;
-    if ((sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay') && Array.isArray(sub.quizQuestions) && sub.quizQuestions.length > 0) {
-      generatedReport = await runQuizOrEssayGradingDraft(sub, chosenSystem);
-    } else {
-      const grounded = resolveGroundedGradingContext(
-        state,
-        sub.courseId,
-        sub.assignmentId,
-        sub.assignment,
-        sub.lessonId,
-        sub.assignmentKind || 'homework',
-        sub.monthlyExamId
-      );
-      const result = await runHomeworkCorrectionDraft({
-        studentName: sub.studentName,
-        assignment: sub.assignment,
-        submissionText: sub.submissionText,
-        modelAnswerKey: modelAnswerKey || grounded.modelAnswerKeyText,
-        modelAnswerTitle: modelAnswerTitle || grounded.modelAnswerTitle,
-        modelKeyFileBase64: modelKeyFileBase64 || grounded.modelKeyFileBase64,
-        fileName: sub.fileName,
-        fileBase64: media?.fileBase64 || null,
-        fileMimeType: media?.fileMimeType || sub.fileMimeType || null,
-        pageImages: media?.pageImages || null,
-        precisionMode,
-        gradingSystem: chosenSystem,
-        assignmentKind:
-          sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay'
-            ? sub.assignmentKind
-            : 'homework',
-        courseReferenceContext: grounded.courseReferenceContext,
-        rubricCalibrationNotes: grounded.rubricCalibrationNotes,
-      });
-      generatedReport = result.report;
-    }
+    state.submissions[idx] = {
+      ...sub,
+      gradingSystem: chosenSystem,
+      draftStatus: 'generating',
+      draftStartedAt: new Date().toISOString(),
+      draftError: null,
+    };
+    savePortalState(state);
 
-    const freshState = loadPortalState();
-    const freshIdx = freshState.submissions.findIndex((s) => s.id === req.params.id);
-    if (freshIdx !== -1) {
-      freshState.submissions[freshIdx] = {
-        ...freshState.submissions[freshIdx],
-        gradingSystem: chosenSystem,
-        draftStatus: 'ready',
-        draftError: null,
-        draftReport: generatedReport,
-      };
-      savePortalState(freshState);
-    }
+    const job = (async () => {
+      try {
+        const media = await loadSubmissionMediaAsync(sub.id);
+        let generatedReport: any = null;
+        if (
+          (sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay') &&
+          Array.isArray(sub.quizQuestions) &&
+          sub.quizQuestions.length > 0
+        ) {
+          generatedReport = await runQuizOrEssayGradingDraft(sub, chosenSystem);
+        } else {
+          const grounded = resolveGroundedGradingContext(
+            state,
+            sub.courseId,
+            sub.assignmentId,
+            sub.assignment,
+            sub.lessonId,
+            sub.assignmentKind || 'homework',
+            sub.monthlyExamId
+          );
+          let resolvedKeyFileBase64 = modelKeyFileBase64 || grounded.modelKeyFileBase64;
+          if (!resolvedKeyFileBase64 && !(modelAnswerKey || grounded.modelAnswerKeyText || '').trim()) {
+            const matchedLesson = findMatchingLessonForSubmission(state, sub);
+            const lessonKeyUrl = matchedLesson?.homeworkModelAnswerUrl || matchedLesson?.quizModelAnswerUrl;
+            const loadedBlobKey = lessonKeyUrl ? await readStoredMaterialFileAsBase64Async(lessonKeyUrl) : null;
+            if (loadedBlobKey?.dataUrl) resolvedKeyFileBase64 = loadedBlobKey.dataUrl;
+          }
+          const result = await runHomeworkCorrectionDraft({
+            studentName: sub.studentName,
+            assignment: sub.assignment,
+            submissionText: sub.submissionText,
+            modelAnswerKey: modelAnswerKey || grounded.modelAnswerKeyText,
+            modelAnswerTitle: modelAnswerTitle || grounded.modelAnswerTitle,
+            modelKeyFileBase64: resolvedKeyFileBase64,
+            fileName: sub.fileName,
+            fileBase64: media?.fileBase64 || null,
+            fileMimeType: media?.fileMimeType || sub.fileMimeType || null,
+            pageImages: media?.pageImages || null,
+            precisionMode,
+            gradingSystem: chosenSystem,
+            assignmentKind:
+              sub.assignmentKind === 'quiz' || sub.assignmentKind === 'essay'
+                ? sub.assignmentKind
+                : 'homework',
+            courseReferenceContext: grounded.courseReferenceContext,
+            rubricCalibrationNotes: grounded.rubricCalibrationNotes,
+          });
+          generatedReport = result.report;
+        }
 
-    return res.json({
+        const freshState = loadPortalState();
+        const freshIdx = freshState.submissions.findIndex((s) => s.id === subId);
+        if (freshIdx !== -1) {
+          freshState.submissions[freshIdx] = {
+            ...freshState.submissions[freshIdx],
+            gradingSystem: chosenSystem,
+            draftStatus: 'ready',
+            draftError: null,
+            draftReport: generatedReport,
+          };
+          savePortalState(freshState);
+        }
+      } catch (err: any) {
+        console.error('Background draft generation failed:', err);
+        const failState = loadPortalState();
+        const failIdx = failState.submissions.findIndex((s) => s.id === subId);
+        if (failIdx !== -1) {
+          failState.submissions[failIdx] = {
+            ...failState.submissions[failIdx],
+            draftStatus: 'failed',
+            draftError: err?.message || 'AI correction draft failed.',
+          };
+          savePortalState(failState);
+        }
+      } finally {
+        inFlightAutoDrafts.delete(subId);
+      }
+    })();
+
+    inFlightAutoDrafts.set(subId, job);
+    void attachWaitUntil(job);
+
+    return res.status(202).json({
       success: true,
-      submission: freshIdx !== -1 ? freshState.submissions[freshIdx] : state.submissions[idx],
-      report: generatedReport,
+      status: 'generating',
+      submission: state.submissions[idx],
     });
   } catch (error: any) {
     console.error('Error generating educator draft grade:', error);
