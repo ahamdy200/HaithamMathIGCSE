@@ -71,9 +71,12 @@ export const FileOrLinkField: React.FC<FileOrLinkFieldProps> = ({
           isModelAnswer,
         }),
       });
-      const parsed = await safeParseJson<{ url?: string; fileName?: string; error?: string }>(res);
+      const parsed = await safeParseJson<{ success?: boolean; url?: string; fileName?: string; error?: string }>(res);
+      if (parsed.isHtml) {
+        throw new Error(parsed.error || 'The server is restarting. Please wait a moment and try again.');
+      }
       if (!parsed.ok || !parsed.data?.url) {
-        throw new Error(parsed.error || parsed.data?.error || 'Upload failed.');
+        throw new Error(parsed.data?.error || parsed.error || `Upload failed (HTTP ${res.status}).`);
       }
       onChange(String(parsed.data.url), String(parsed.data.fileName || file.name));
     } catch (err: any) {
