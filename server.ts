@@ -578,7 +578,12 @@ async function extractPdfTextFast(buffer: Buffer): Promise<{ text: string; pages
       .replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '')
       .replace(/^\s*\d+\.\s*[A-Za-z.]+\/\d{4}\/[^\n]*$/gim, '')
       .replace(/\s+/g, '');
-    const isRich = Boolean(extracted && meaningfulBody.length > 260 && extracted.includes('='));
+    const hasAnswerPatterns = Boolean(
+      extracted.includes('=') ||
+      /\b(?:Q\d|Question\s+\d|Answer|Mark|Solution|Correct)\b/i.test(extracted) ||
+      /\b[A-D]\b/.test(extracted)
+    );
+    const isRich = Boolean(extracted && meaningfulBody.length > 260 && hasAnswerPatterns);
     return { text: extracted.trim(), pages, isRich };
   } catch {
     return { text: '', pages: 0, isRich: false };
@@ -623,7 +628,12 @@ async function extractTextFromDocumentBase64(fileBase64: string, fileMimeType?: 
         .replace(/^\s*\d+\.\s*[A-Za-z.]+\/\d{4}\/[^\n]*$/gim, '')
         .replace(/\s+/g, '');
       // Only skip Vision OCR if the PDF genuinely contains digital text beyond headers/page numbers
-      if (extracted && meaningfulBody.length > 260 && extracted.includes('=')) {
+      const hasAnswerContent = Boolean(
+        extracted.includes('=') ||
+        /\b(?:Q\d|Question\s+\d|Answer|Mark|Solution|Correct)\b/i.test(extracted) ||
+        /\b[A-D]\b/.test(extracted)
+      );
+      if (extracted && meaningfulBody.length > 260 && hasAnswerContent) {
         return extracted.trim();
       }
       if (extracted && extracted.trim().length > 25) {
@@ -1609,6 +1619,12 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
           console.log(
             `[PDF Model Key OCR Ready] "${currentModelAnswerKey.title}" (${currentModelAnswerKey.text.length} chars, ${detectedQuestions} Qs, ${detectedMarks} marks)`
           );
+        } else if (fast.text && fast.text.trim().length > 25) {
+          // Gemini Vision OCR returned nothing, but pdf-parse had partial text — use it as fallback
+          const { detectedQuestions, detectedMarks } = applyExtractedKey(fast.text);
+          console.log(
+            `[PDF Model Key OCR Fallback] Using pdf-parse text for "${currentModelAnswerKey.title}" (${fast.text.length} chars, ${detectedQuestions} Qs, ${detectedMarks} marks)`
+          );
         } else {
           currentModelAnswerKey = {
             ...currentModelAnswerKey,
@@ -1618,12 +1634,18 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
           persistActiveModelKey(currentModelAnswerKey);
         }
       } catch (err: any) {
-        currentModelAnswerKey = {
-          ...currentModelAnswerKey,
-          isProcessing: false,
-          ocrError: err?.message || 'Background OCR failed for this PDF.',
-        };
-        persistActiveModelKey(currentModelAnswerKey);
+        if (fast.text && fast.text.trim().length > 25) {
+          // OCR failed but pdf-parse had partial text — use it as fallback
+          applyExtractedKey(fast.text);
+          console.warn(`[PDF Model Key OCR Error] Fell back to pdf-parse text: ${err?.message}`);
+        } else {
+          currentModelAnswerKey = {
+            ...currentModelAnswerKey,
+            isProcessing: false,
+            ocrError: err?.message || 'Background OCR failed for this PDF.',
+          };
+          persistActiveModelKey(currentModelAnswerKey);
+        }
       }
     })();
     void attachWaitUntil(ocrJob);
@@ -1899,17 +1921,16 @@ async function runHomeworkCorrectionDraft(params: {
       if (extractedKeyText && extractedKeyText.trim().length > 25) {
         effectiveModelKey = extractedKeyText.trim();
       }
-    } else if (!effectiveModelKey.includes('=') && currentModelAnswerKey.fileName) {
+    } else if ((!effectiveModelKey || effectiveModelKey.length < 30) && currentModelAnswerKey.fileName) {
       // Upgrade previously-stored sparse Model Key PDF via Vision OCR if its solution images weren't transcribed yet
-      const localKeyPath = path.resolve(SERVER_DIRNAME, 'public', 'assets', 'model-keys', currentModelAnswerKey.fileName);
-      if (fs.existsSync(localKeyPath)) {
+      const localKeyBuf = await loadCourseMaterialFile(MODEL_KEYS_DIR, currentModelAnswerKey.fileName);
+      if (localKeyBuf) {
         try {
-          const buf = fs.readFileSync(localKeyPath);
           const upgradedText = await extractTextFromDocumentBase64(
-            `data:application/pdf;base64,${buf.toString('base64')}`,
+            `data:application/pdf;base64,${localKeyBuf.toString('base64')}`,
             'application/pdf'
           );
-          if (upgradedText && upgradedText.includes('=')) {
+          if (upgradedText && upgradedText.trim().length > 25) {
             effectiveModelKey = upgradedText;
             currentModelAnswerKey = {
               ...currentModelAnswerKey,
