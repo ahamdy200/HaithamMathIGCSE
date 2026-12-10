@@ -1572,6 +1572,62 @@ test('Phase 0/1/3 upgrades: strict CORS, JWT pause revocation, compressed media,
       method: 'DELETE',
       headers: edHeaders,
     });
+
+    // 5. Private invite-only diagnostic flow (closed publicly, zero feedback to student, educator-only score)
+    const closedGet = await fetch(`${base}/api/diagnostics/invite/diag_nonexistent`);
+    assert.equal(closedGet.status, 404);
+
+    const inviteCreate = await fetch(`${base}/api/diagnostics/invites`, {
+      method: 'POST',
+      headers: edHeaders,
+      body: JSON.stringify({
+        trackId: 'igcse-core-0580',
+        studentName: 'Diagnostic Test Student',
+      }),
+    });
+    assert.equal(inviteCreate.status, 200);
+    const inviteData: any = await inviteCreate.json();
+    const diagToken = inviteData.session.token;
+    assert.ok(diagToken.startsWith('diag_'));
+
+    const studentView = await fetch(`${base}/api/diagnostics/invite/${diagToken}`);
+    assert.equal(studentView.status, 200);
+    const studentViewJson: any = await studentView.json();
+    assert.equal(studentViewJson.invite.questions[0].acceptedAnswers, undefined);
+    assert.equal(studentViewJson.invite.questions[0].numericTarget, undefined);
+
+    const studentSubmit = await fetch(`${base}/api/diagnostics/invite/${diagToken}/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studentName: 'Diagnostic Test Student',
+        answers: {
+          'c0580-1': '7.4',
+          'c0580-2': '126',
+          'c0580-3': '2',
+        },
+      }),
+    });
+    assert.equal(studentSubmit.status, 200);
+    const submitJson: any = await studentSubmit.json();
+    assert.equal(submitJson.success, true);
+    assert.equal(submitJson.evaluation, undefined);
+    assert.equal(submitJson.percentage, undefined);
+
+    // Re-opening a submitted invite is closed (410)
+    const reopened = await fetch(`${base}/api/diagnostics/invite/${diagToken}`);
+    assert.equal(reopened.status, 410);
+
+    // Teacher sees full evaluation privately
+    const teacherSessions = await fetch(`${base}/api/diagnostics/sessions`, {
+      headers: edHeaders,
+    });
+    assert.equal(teacherSessions.status, 200);
+    const sessionsJson: any = await teacherSessions.json();
+    const foundSession = sessionsJson.sessions.find((s: any) => s.token === diagToken);
+    assert.equal(foundSession.status, 'completed');
+    assert.ok(foundSession.evaluation.earnedMarks >= 3);
+    assert.ok(Array.isArray(foundSession.evaluation.questionResults));
   } finally {
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));

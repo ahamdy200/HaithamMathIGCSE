@@ -41,6 +41,7 @@ import {
   initPostgresStateStore,
 } from './server/db/postgresStore';
 import { registerEmailAndDemoRoutes } from './server/routes/emailAndDemoRoutes';
+import { registerDiagnosticRoutes } from './server/routes/diagnosticRoutes';
 import { registerPracticeRoutes } from './server/routes/practiceRoutes';
 import { registerCatalogRoutes } from './server/routes/catalogRoutes';
 import {
@@ -2409,6 +2410,7 @@ interface PortalState {
   pastPapers: any[];
   assistantLogs: any[];
   demoBookings?: any[];
+  diagnosticSessions?: any[];
   customCourses?: any[];
   activeAssignmentsOnlyNotifsV1?: boolean;
 }
@@ -2712,6 +2714,7 @@ function loadPortalState(): PortalState {
         pastPapers: Array.isArray(parsed?.pastPapers) ? parsed.pastPapers : [],
         assistantLogs: Array.isArray(parsed?.assistantLogs) ? parsed.assistantLogs : [],
         demoBookings: Array.isArray(parsed?.demoBookings) ? parsed.demoBookings : [],
+        diagnosticSessions: Array.isArray(parsed?.diagnosticSessions) ? parsed.diagnosticSessions : [],
         customCourses: Array.isArray(parsed?.customCourses) ? parsed.customCourses : [],
         activeAssignmentsOnlyNotifsV1: Boolean(parsed?.activeAssignmentsOnlyNotifsV1),
       };
@@ -2766,6 +2769,7 @@ function loadPortalState(): PortalState {
     pastPapers: [],
     assistantLogs: [],
     demoBookings: [],
+    diagnosticSessions: [],
     customCourses: [],
     activeAssignmentsOnlyNotifsV1: true,
   };
@@ -9196,6 +9200,14 @@ registerEmailAndDemoRoutes(app, {
     ...computeDataStorageFootprint(DATA_DIR, PORTAL_STATE_FILE, SUBMISSIONS_MEDIA_DIR),
     postgres: getPostgresStatus(),
   }),
+});
+
+registerDiagnosticRoutes(app, {
+  requireLeadTeacherAuth,
+  checkAuthRateLimit,
+  loadPortalState,
+  savePortalState,
+  escapeHtml,
 });
 
 registerPracticeRoutes(app, {

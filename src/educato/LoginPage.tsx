@@ -20,6 +20,7 @@ import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 import { WhyHaithamFeatureSection } from '../components/landing/WhyHaithamFeatureSection';
+import { StudentThriveWallSection } from '../components/landing/StudentThriveWallSection';
 import { FreeDemoPromoSection } from '../components/landing/FreeDemoPromoSection';
 
 import type { DemoTrackId } from '../components/landing/GuestDemoTestModal';
@@ -27,6 +28,7 @@ import type { DemoTrackId } from '../components/landing/GuestDemoTestModal';
 const BookFreeDemoModal = lazy(() => import('../components/landing/BookFreeDemoModal').then((module) => ({ default: module.BookFreeDemoModal })));
 const GuestDemoTestModal = lazy(() => import('../components/landing/GuestDemoTestModal').then((module) => ({ default: module.GuestDemoTestModal })));
 const PlatformPreviewTour = lazy(() => import('../components/landing/PlatformPreviewTour').then((module) => ({ default: module.PlatformPreviewTour })));
+const DiagnosticRunnerModal = lazy(() => import('../components/diagnostic/DiagnosticRunnerModal').then((module) => ({ default: module.DiagnosticRunnerModal })));
 
 import { isTestStudentUsername } from '../utils/portalAuth';
 export { isTestStudentUsername };
@@ -80,6 +82,9 @@ export function LoginPage({
   const [demoTestModalOpen, setDemoTestModalOpen] = useState(false);
   const [demoTestTrack, setDemoTestTrack] = useState<DemoTrackId>('full');
   const [tourOpen, setTourOpen] = useState(false);
+  const [diagnosticToken, setDiagnosticToken] = useState<string | null>(
+    () => new URLSearchParams(window.location.search).get('diagnostic')?.trim() || null,
+  );
 
   const isRegistering =
     !restrictedUnderConstruction && portalTab === 'student' && studentAction === 'register';
@@ -948,6 +953,9 @@ export function LoginPage({
           onOpenBookingModal={() => setBookingModalOpen(true)}
         />
 
+        {/* 2b. Non-Formal Student Wall of Love & Classroom Moments */}
+        <StudentThriveWallSection />
+
         {/* 3. Free Live Demo Promo Section */}
         <FreeDemoPromoSection
           onOpenBookingModal={() => setBookingModalOpen(true)}
@@ -1007,6 +1015,23 @@ export function LoginPage({
             onClose={() => setTourOpen(false)}
             onBookLiveDemo={() => setBookingModalOpen(true)}
             onStartDemoTest={(track) => launchDemoTest(track)}
+          />
+        </Suspense>
+      )}
+
+      {/* Private Invite-Only Diagnostic Runner */}
+      {diagnosticToken && (
+        <Suspense fallback={null}>
+          <DiagnosticRunnerModal
+            token={diagnosticToken}
+            onClose={() => {
+              setDiagnosticToken(null);
+              const url = new URL(window.location.href);
+              if (url.searchParams.has('diagnostic')) {
+                url.searchParams.delete('diagnostic');
+                window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+              }
+            }}
           />
         </Suspense>
       )}

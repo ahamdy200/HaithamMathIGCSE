@@ -34,6 +34,7 @@ import { HAITHAM_LOGO_SRC } from '../components/TeacherResourceUploadField';
 import { TeacherBioCard } from '../components/TeacherBioCard';
 import { TeacherDashboardWorkspace } from '../components/TeacherDashboardWorkspace';
 import { PastPaperSimulatorModal } from '../components/PastPaperSimulatorModal';
+import { TeacherDiagnosticsPanel } from '../components/diagnostic/TeacherDiagnosticsPanel';
 import {
   InlineStudentExamUploader,
   type InlineExamSubmissionSummary,
@@ -1707,6 +1708,9 @@ export function DashboardPage({
         </div>
         );
       })()}
+
+      {/* Educator Private Placement Diagnostics (On-Demand Invites & Results) */}
+      {isTeacher && <TeacherDiagnosticsPanel />}
 
       {/* Educator Free Demo Bookings Panel */}
       {isTeacher && demoBookings.length > 0 && (

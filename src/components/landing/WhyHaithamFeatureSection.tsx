@@ -2,11 +2,11 @@ import { useDialogFocus } from './useDialogFocus';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
-  Compass,
-  FileCheck2,
-  FolderKanban,
-  MailCheck,
+  ClipboardCheck,
+  Clock,
+  Lightbulb,
   Sparkles,
   Users,
   X,
@@ -32,90 +32,99 @@ interface FeatureCardDef {
 
 const FEATURES: FeatureCardDef[] = [
   {
-    id: 'demo-diagnostic',
+    id: 'expert-teaching',
     delayMs: 200,
-    icon: Compass,
-    title: 'Interactive Demo Test',
-    subtitle: 'Instant Grade & Worked Solutions',
+    icon: Lightbulb,
+    title: 'Expert Teaching & Clear Explanations',
+    subtitle: 'Understand the Logic, Not Just Formulas',
     description:
-      'Try 5 real IGCSE or Foundations problems online right now and get step-by-step worked answers immediately.',
-    isDemoDirect: true,
-  },
-  {
-    id: 'a3-homework-checker',
-    delayMs: 350,
-    icon: FileCheck2,
-    title: '7-Page PDF Homework Checker',
-    subtitle: 'A3 Spread Auto-Split + Method Marks',
-    description:
-      'Students submit handwritten PDFs; our studio splits double-page spreads and checks every step against official mark schemes.',
-    previewBadge: 'AI + Educator Verification',
-    previewHeadline: 'Multi-Page Handwriting OCR & A3 Auto-Splitting',
+      'Complex concepts broken down step-by-step with practical examples and exam-style practice that build lasting confidence.',
+    previewBadge: 'Concept-First Teaching',
+    previewHeadline: 'Clarity Before Speed — Every Topic Clicks',
     previewBody:
-      'Built specifically for Mr. Haitham’s 7-page A3 homework packs. Each uploaded scan is automatically split page-by-page, checked per sub-question (M1, A1, B1), and verified by Mr. Haitham or his Teaching Assistants before grades go live.',
+      'Mr. Haitham explains complicated mathematical ideas in a simple, structured way so students understand the logic behind every rule instead of memorising blindly.',
     previewBullets: [
-      'Detects page mismatches or missing sheets automatically',
-      'Pinpoints partial method marks (M1) vs final accuracy (A1)',
-      'Generates clean downloadable ink-friendly correction PDFs',
+      'Structured unit-by-unit explanations with video & annotated notes',
+      'Practical worked examples bridging basics to IGCSE exam questions',
+      'Turns math anxiety into calm, step-by-step confidence',
     ],
     sketchTopic: 'quadratic equations algebra',
   },
   {
-    id: 'unit-folders',
-    delayMs: 500,
-    icon: FolderKanban,
-    title: 'SMART WAY Topic Folders',
-    subtitle: 'Explain Notes, Videos & HW Sheets',
+    id: 'continuous-followup',
+    delayMs: 350,
+    icon: ClipboardCheck,
+    title: 'Continuous Follow-Up & Progress',
+    subtitle: 'Every Homework & Quiz Tracked',
     description:
-      'Organized unit-by-unit lessons across Year 6–9, OL Cambridge (0580 / 0980), and Edexcel (4MA1 / 4XMA1).',
-    previewBadge: 'Structured Curriculum',
-    previewHeadline: 'Every Unit Cleanly Sequenced: Video → Notes → HW',
+      'Consistent monitoring of homework, quizzes, and assignments spots weak areas early and keeps every student on track.',
+    previewBadge: 'Personalised Tracking',
+    previewHeadline: 'No Student Falls Behind Unnoticed',
     previewBody:
-      'Students never hunt through scattered WhatsApp links. Inside each unit folder and sub-folder, learners watch Mr. Haitham’s recorded explanation, review annotated PDFs, and download matched homework spreads.',
+      'Every uploaded homework spread, quiz, and monthly exam is checked step-by-step by AI + Mr. Haitham’s team to pinpoint exact gaps and deliver individual feedback.',
     previewBullets: [
-      'Separate tracks for Pre-IGCSE, Edexcel Linear & Modular, and Cambridge',
-      'Instant teacher visibility controls & Student Preview mode',
-      'Monthly exam packs and classified past paper banks built in',
-    ],
-    sketchTopic: 'circle theorem geometry',
-  },
-  {
-    id: 'parent-reports',
-    delayMs: 650,
-    icon: MailCheck,
-    title: 'Educator-Verified Parent Reports',
-    subtitle: 'Approved Weekly Summaries',
-    description:
-      'Parents receive clear email reports and portal progress tracking only after Mr. Haitham reviews the grading.',
-    previewBadge: 'Parent Transparency',
-    previewHeadline: 'Clear Weekly Visibility Without Nagging',
-    previewBody:
-      'Once homework or monthly exam grading is finalized and approved by Mr. Haitham, parents automatically see marks, strength areas, weak topics needing attention, and custom notes directly in the portal and via email.',
-    previewBullets: [
-      'No unverified AI grades sent automatically — educator approval first',
-      'Tracks consecutive weeks, homework completion rate, and grade projection',
-      'Multi-child parent login support from a single parent account',
+      'Consistent follow-up on homework, quizzes, and class assignments',
+      'Pinpoints method marks (M1) vs accuracy gaps (A1) early',
+      'Individual guidance tailored to each student’s performance',
     ],
     sketchTopic: 'statistics histogram probability',
   },
   {
-    id: 'live-coaching',
-    delayMs: 800,
-    icon: Users,
-    title: 'Live Small-Group & 1-on-1 Coaching',
-    subtitle: 'Direct Explanation from Mr. Haitham',
+    id: 'support-24-7',
+    delayMs: 500,
+    icon: Clock,
+    title: '24/7 Learning Assistance',
+    subtitle: 'Support Whenever Questions Come Up',
     description:
-      'Interactive online sessions where difficult IGCSE topics click step-by-step in calm, focused groups.',
-    previewBadge: 'Human Teaching First',
-    previewHeadline: 'Math Makes Sense — Just Not All at Once',
+      'Round-the-clock guidance outside lesson hours so students can ask questions anytime and never feel stuck alone.',
+    previewBadge: 'Always-On Support',
+    previewHeadline: 'Help Outside Lesson Hours — Day or Night',
     previewBody:
-      'Every live lesson builds intuition before rushing to past papers. Students practice directly alongside Mr. Haitham, pause to ask questions freely, and carry that clarity into timed exam papers.',
+      'Learning doesn’t stop when the live session ends. Students can ask questions, review worked steps, and get extra explanations whenever they hit a tough problem.',
     previewBullets: [
-      '30-minute free live diagnostic & placement demo before enrolling',
-      'Dedicated Pre-IGCSE Year 6–9 groups plus OL Edexcel & Cambridge cohorts',
-      'Supported by Mr. Haitham’s trained team of Teaching Assistants',
+      '24/7 study & homework assistance when students face difficulties',
+      'Extra explanations and guided hints outside class hours',
+      'A supportive environment where no student feels left behind',
     ],
     sketchTopic: 'trigonometry sine cosine',
+  },
+  {
+    id: 'exam-excellence',
+    delayMs: 650,
+    icon: Award,
+    title: 'Exam Excellence & Math Skills',
+    subtitle: 'Cambridge & Edexcel Mastery',
+    description:
+      'Sharpen problem-solving, logical reasoning, accuracy, and time management for Cambridge (0580/0980) and Edexcel (4MA1/4XMA1).',
+    previewBadge: 'Exam Technique & Reasoning',
+    previewHeadline: 'Built for A* / Grade 8–9 Exam Performance',
+    previewBody:
+      'Beyond syllabus coverage, students train on classified past-paper packs to master exam timing, avoid common traps, and present clear method marks.',
+    previewBullets: [
+      'Full preparation for Cambridge & Pearson Edexcel examinations',
+      'Builds analytical thinking, logical reasoning, and problem-solving',
+      'Focused drills on accuracy, pacing, and avoiding common mistakes',
+    ],
+    sketchTopic: 'circle theorem geometry',
+  },
+  {
+    id: 'parents-course',
+    delayMs: 800,
+    icon: Users,
+    title: "Parents' Course & Instant Updates",
+    subtitle: 'Clear Partnership With Home',
+    description:
+      'A dedicated course for parents plus instant communication and verified progress updates to support your child at home.',
+    previewBadge: 'Parent Partnership',
+    previewHeadline: 'Informed Parents, Confident Students',
+    previewBody:
+      'Parents receive a dedicated orientation course explaining the IGCSE journey alongside educator-verified reports and direct communication whenever support is needed.',
+    previewBullets: [
+      'Dedicated Parents’ Course explaining how to support study at home',
+      'Educator-approved weekly reports on marks, strengths, and gaps',
+      'Immediate, direct communication whenever guidance is needed',
+    ],
+    sketchTopic: 'functions graphs coordinate geometry',
   },
 ];
 
@@ -181,8 +190,9 @@ export function WhyHaithamFeatureSection({
             </span>
           </h2>
           <p className="text-xs sm:text-sm text-[#355070] mt-3 leading-relaxed">
-            Click any card below to inspect how SMART WAY combines clear teaching,
-            structured unit folders, and fast AI-assisted homework checking.
+            With Mr. Haitham Hussein, students don&apos;t just learn mathematics — they
+            understand it, practise it, receive continuous support, and build the confidence
+            to achieve their full potential.
           </p>
         </div>
 

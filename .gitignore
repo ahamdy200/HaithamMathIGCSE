@@ -10,7 +10,7 @@ coverage/
 .antigravity/
 .archify/
 .vscode/
-data/
+/data/
 
 
 # Keep student material out of the public site.
