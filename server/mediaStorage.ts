@@ -1,12 +1,25 @@
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
-import {
-  DeleteObjectCommand,
-  GetObjectCommand,
-  PutObjectCommand,
-  S3Client,
-} from '@aws-sdk/client-s3';
+import { getStore as getNetlifyBlobStore } from '@netlify/blobs';
+
+function isNetlifyBlobsConfigured(): boolean {
+  return Boolean(
+    process.env.NETLIFY ||
+      process.env.NETLIFY_LOCAL ||
+      process.env.NETLIFY_SERVER_ENTRY === '1' ||
+      process.env.NETLIFY_BLOBS_CONTEXT
+  );
+}
+
+function getBlobsStoreSafe() {
+  if (!isNetlifyBlobsConfigured()) return null;
+  try {
+    return getNetlifyBlobStore('submission-media');
+  } catch {
+    return null;
+  }
+}
 
 export interface SubmissionMediaPayload {
   pageImages?: any[];
@@ -22,8 +35,9 @@ export interface S3MediaConfig {
   secretAccessKey: string;
 }
 
-let cachedS3Client: S3Client | null = null;
+let cachedS3Client: any = null;
 let cachedS3Key = '';
+let cachedS3Module: any = null;
 
 export function getS3MediaConfig(): S3MediaConfig | null {
   const endpoint = String(
@@ -53,9 +67,14 @@ export function isS3MediaConfigured(): boolean {
   return getS3MediaConfig() !== null;
 }
 
-function getS3Client(): { client: S3Client; bucket: string } | null {
+async function getS3Client(): Promise<{ client: any; bucket: string; sdk: any } | null> {
   const cfg = getS3MediaConfig();
   if (!cfg) return null;
+  if (!cachedS3Module) {
+    const pkgName = '@aws-sdk/client-s3';
+    cachedS3Module = await import(/* @vite-ignore */ pkgName);
+  }
+  const { S3Client } = cachedS3Module;
   const cacheKey = `${cfg.endpoint}:${cfg.bucket}:${cfg.accessKeyId}`;
   if (!cachedS3Client || cachedS3Key !== cacheKey) {
     cachedS3Client = new S3Client({
@@ -69,7 +88,7 @@ function getS3Client(): { client: S3Client; bucket: string } | null {
     });
     cachedS3Key = cacheKey;
   }
-  return { client: cachedS3Client, bucket: cfg.bucket };
+  return { client: cachedS3Client, bucket: cfg.bucket, sdk: cachedS3Module };
 }
 
 function safeMediaId(id: string): string {
@@ -118,19 +137,36 @@ export function saveSubmissionMedia(
     }
   }
 
-  const s3 = getS3Client();
-  if (s3) {
-    void s3.client
-      .send(
-        new PutObjectCommand({
-          Bucket: s3.bucket,
-          Key: s3KeyFor(safeId),
-          Body: compressed,
-          ContentType: 'application/json',
-          ContentEncoding: 'gzip',
-        })
-      )
+  const blobStore = getBlobsStoreSafe();
+  if (blobStore) {
+    const payloadBuffer = compressed.buffer.slice(
+      compressed.byteOffset,
+      compressed.byteOffset + compressed.byteLength
+    ) as ArrayBuffer;
+    void blobStore
+      .set(s3KeyFor(safeId), payloadBuffer)
       .then(() => {
+        if (!isS3MediaConfigured()) removeLocalMediaFiles(mediaDir, safeId);
+      })
+      .catch((err: any) => {
+        console.warn(`[Netlify Blobs Upload Warning] ${safeId}:`, err?.message || err);
+      });
+  }
+
+  if (isS3MediaConfigured()) {
+    void getS3Client()
+      .then(async (s3) => {
+        if (!s3) return;
+        const { PutObjectCommand } = s3.sdk;
+        await s3.client.send(
+          new PutObjectCommand({
+            Bucket: s3.bucket,
+            Key: s3KeyFor(safeId),
+            Body: compressed,
+            ContentType: 'application/json',
+            ContentEncoding: 'gzip',
+          })
+        );
         removeLocalMediaFiles(mediaDir, safeId);
       })
       .catch((err) => {
@@ -171,10 +207,28 @@ export async function loadSubmissionMediaAsync(
   if (local) return local;
 
   const safeId = safeMediaId(id);
-  const s3 = getS3Client();
+  const blobStore = getBlobsStoreSafe();
+  if (safeId && blobStore) {
+    try {
+      const ab = await blobStore.get(s3KeyFor(safeId), { type: 'arrayBuffer' });
+      if (ab && ab.byteLength > 0) {
+        const buf = Buffer.from(ab);
+        const raw =
+          buf[0] === 0x1f && buf[1] === 0x8b
+            ? zlib.gunzipSync(buf).toString('utf-8')
+            : buf.toString('utf-8');
+        return JSON.parse(raw) as SubmissionMediaPayload;
+      }
+    } catch {
+      // fall through to S3
+    }
+  }
+
+  const s3 = isS3MediaConfigured() ? await getS3Client() : null;
   if (!safeId || !s3) return null;
 
   try {
+    const { GetObjectCommand } = s3.sdk;
     const resp = await s3.client.send(
       new GetObjectCommand({
         Bucket: s3.bucket,
@@ -199,15 +253,25 @@ export function deleteSubmissionMedia(mediaDir: string, id: string): void {
   const safeId = safeMediaId(id);
   if (!safeId) return;
 
-  const s3 = getS3Client();
-  if (s3) {
-    void s3.client
-      .send(
-        new DeleteObjectCommand({
-          Bucket: s3.bucket,
-          Key: s3KeyFor(safeId),
-        })
-      )
+  const blobStore = getBlobsStoreSafe();
+  if (blobStore) {
+    void blobStore.delete(s3KeyFor(safeId)).catch(() => {
+      // ignore Netlify Blobs delete errors
+    });
+  }
+
+  if (isS3MediaConfigured()) {
+    void getS3Client()
+      .then(async (s3) => {
+        if (!s3) return;
+        const { DeleteObjectCommand } = s3.sdk;
+        await s3.client.send(
+          new DeleteObjectCommand({
+            Bucket: s3.bucket,
+            Key: s3KeyFor(safeId),
+          })
+        );
+      })
       .catch(() => {
         // ignore S3 delete errors
       });
@@ -218,8 +282,9 @@ export function deleteSubmissionMedia(mediaDir: string, id: string): void {
 
 /** Back up existing local submission media files to S3/Railway Bucket on startup when S3 is enabled. */
 export async function syncLocalMediaToS3(mediaDir: string): Promise<number> {
-  const s3 = getS3Client();
+  const s3 = isS3MediaConfigured() ? await getS3Client() : null;
   if (!s3 || !fs.existsSync(mediaDir)) return 0;
+  const { PutObjectCommand } = s3.sdk;
   let uploaded = 0;
   for (const name of fs.readdirSync(mediaDir)) {
     const match = name.match(/^([a-zA-Z0-9_-]+)\.(json\.gz|json)$/);
@@ -287,5 +352,6 @@ export function computeDataStorageFootprint(dataDir: string, stateFile: string, 
     totalTrackedBytes: stateBytes + mediaBytes,
     s3Configured: isS3MediaConfigured(),
     s3Bucket: getS3MediaConfig()?.bucket || null,
+    netlifyBlobsConfigured: isNetlifyBlobsConfigured(),
   };
 }

@@ -100,7 +100,7 @@ export function registerDiagnosticRoutes(app: Express, deps: DiagnosticRouteDeps
           text: `Hello ${studentName}, Mr. Haitham Hussien has sent you a private mathematics placement diagnostic (${track.title}). Open: ${inviteUrl} (Invite code: ${token}).`,
         });
         emailSent = sent.ok;
-        if (!sent.ok) emailError = sent.error || 'Failed to send invite email';
+        if (sent.ok === false && 'error' in sent) emailError = sent.error || 'Failed to send invite email';
       } else {
         emailError = 'Resend is not configured';
       }
@@ -185,7 +185,7 @@ export function registerDiagnosticRoutes(app: Express, deps: DiagnosticRouteDeps
   app.post('/api/diagnostics/invite/:token/submit', async (req: Request, res: Response) => {
     const rateKey = `diag-submit:${String(req.ip || 'local')}`;
     const rateCheck = checkAuthRateLimit(rateKey);
-    if (!rateCheck.allowed) {
+    if (rateCheck.allowed === false) {
       return res.status(429).json({
         success: false,
         error: `Too many requests. Please wait ${rateCheck.waitSec}s.`,

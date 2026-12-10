@@ -127,6 +127,7 @@ export interface DirectorySeatUser {
   password: string;
   fullName: string;
   role: 'student' | 'parent' | 'teacher';
+  isAssistant?: boolean;
   grade?: string;
   section?: string;
   status?: DirectoryEnrollmentStatus;

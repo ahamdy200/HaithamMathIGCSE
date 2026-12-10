@@ -80,7 +80,7 @@ export function registerEmailAndDemoRoutes(app: Express, deps: EmailAndDemoRoute
         }),
         text: `Resend Email Delivery is Active! Sending from ${resendCfg.from} for SMART WAY — Mr. Haitham Hussien (${portalUrl}).`,
       });
-      if (!sent.ok) {
+      if (sent.ok === false) {
         return res.status(502).json({
           success: false,
           provider: 'resend',
@@ -105,7 +105,7 @@ export function registerEmailAndDemoRoutes(app: Express, deps: EmailAndDemoRoute
         html: '<div style="font-family:Arial,sans-serif;padding:18px;border:1px solid #dce5f0;border-radius:12px;"><h2 style="color:#163252;margin-top:0;">Gmail SMTP is Active</h2><p>Your IGCSE Mathematics Portal can now automatically send graded homework reports and parent notifications directly via Gmail SMTP.</p></div>',
         text: 'Gmail SMTP is Active! Your IGCSE Mathematics Portal can now automatically send graded homework reports and parent notifications.',
       });
-      if (!sent.ok) {
+      if (sent.ok === false) {
         return res.status(502).json({ success: false, provider: 'gmail-smtp', error: sent.error });
       }
       return res.json({
@@ -126,7 +126,7 @@ export function registerEmailAndDemoRoutes(app: Express, deps: EmailAndDemoRoute
   app.post('/api/demo-bookings', (req: Request, res: Response) => {
     const rateKey = `demo-booking:${String(req.ip || 'local')}`;
     const rateCheck = checkAuthRateLimit(rateKey);
-    if (!rateCheck.allowed) {
+    if (rateCheck.allowed === false) {
       return res.status(429).json({
         success: false,
         error: `Too many demo booking requests. Please wait ${rateCheck.waitSec}s.`,

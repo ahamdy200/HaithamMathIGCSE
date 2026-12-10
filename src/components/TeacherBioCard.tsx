@@ -23,10 +23,12 @@ export const TeacherBioCard: React.FC<TeacherBioCardProps> = ({ compact = false 
         alt="Haitham Emblem"
         className="hidden sm:block absolute top-4 end-4 w-9 h-9 rounded-xl object-cover ring-1 ring-[#163252]/15 shadow-xs opacity-95"
       />
-      <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5">
+      <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-4 sm:gap-5">
         <div
           className={`shrink-0 rounded-2xl overflow-hidden border border-[#C5D6E8] bg-[#163252] shadow-sm ${
-            compact ? 'w-20 h-24' : 'w-28 h-36 sm:w-32 sm:h-40'
+            compact
+              ? 'w-32 h-40 sm:w-36 sm:h-auto sm:min-h-[168px] sm:self-stretch'
+              : 'w-32 h-40 sm:w-40 sm:h-auto sm:min-h-[190px] sm:self-stretch'
           }`}
         >
           <img
@@ -36,7 +38,7 @@ export const TeacherBioCard: React.FC<TeacherBioCardProps> = ({ compact = false 
             loading="lazy"
           />
         </div>
-        <div className="flex-1 text-center sm:text-left space-y-2">
+        <div className="flex-1 text-center sm:text-left space-y-2 sm:pr-10 flex flex-col justify-center">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EEF3F9] border border-[#DCE5F0] text-[#1B365D] text-[10px] font-bold uppercase tracking-wider">
             <Award className="w-3 h-3" />
             <span>About the teacher</span>

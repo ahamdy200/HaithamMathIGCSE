@@ -3,6 +3,8 @@ import type { Express, Request, Response, NextFunction } from 'express';
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://mr-haithamhussein.com',
   'https://www.mr-haithamhussein.com',
+  'https://haitham-ig.netlify.app',
+  'https://main--haitham-ig.netlify.app',
   'https://ahamdy200.github.io',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
@@ -43,9 +45,7 @@ export function registerSecurityAndCorsMiddleware(app: Express): void {
 
     if (!req.path.startsWith('/api/')) {
       const scriptPolicy = isProdCsp ? "script-src 'self'" : "script-src 'self' 'unsafe-inline'";
-      const connectPolicy = isProdCsp
-        ? "connect-src 'self' https://haitham-math-api-production.up.railway.app"
-        : "connect-src 'self' ws: wss: https://haitham-math-api-production.up.railway.app";
+      const connectPolicy = isProdCsp ? "connect-src 'self'" : "connect-src 'self' ws: wss:";
       res.setHeader(
         'Content-Security-Policy',
         `default-src 'self'; ${scriptPolicy}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; ${connectPolicy}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`

@@ -8,8 +8,12 @@ let pgLastSavedAt: string | null = null;
 let pendingStateSnapshot: any = null;
 let writeInFlight: Promise<void> | null = null;
 
+function getPostgresUrl(): string {
+  return String(process.env.NETLIFY_DB_URL || process.env.DATABASE_URL || '').trim();
+}
+
 export function isPostgresConfigured(): boolean {
-  const url = String(process.env.DATABASE_URL || '').trim();
+  const url = getPostgresUrl();
   return Boolean(url && (url.startsWith('postgres://') || url.startsWith('postgresql://')));
 }
 
@@ -30,7 +34,7 @@ function serializeJsonForPostgres(value: unknown): string {
 function getPool(): Pool | null {
   if (!isPostgresConfigured()) return null;
   if (!pool) {
-    const connectionString = String(process.env.DATABASE_URL || '').trim();
+    const connectionString = getPostgresUrl();
     const isLocal =
       connectionString.includes('localhost') ||
       connectionString.includes('127.0.0.1') ||

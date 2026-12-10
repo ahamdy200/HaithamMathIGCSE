@@ -214,11 +214,13 @@ export async function dispatchPortalEmail(params: {
         note: 'Delivered via Resend API',
       };
     }
+    const resendErr = 'error' in res ? res.error : 'Unknown Resend error';
+    const resendStatus = 'status' in res ? res.status : 0;
     return {
       from: res.from,
       provider: 'resend',
       status: 'failed',
-      note: res.status > 0 ? `Resend API (${res.status}): ${res.error}` : `Resend error: ${res.error}`,
+      note: resendStatus > 0 ? `Resend API (${resendStatus}): ${resendErr}` : `Resend error: ${resendErr}`,
     };
   }
 
@@ -238,11 +240,12 @@ export async function dispatchPortalEmail(params: {
         note: `Delivered via Gmail SMTP (${gmailCfg.user})`,
       };
     }
+    const gmailErr = 'error' in sent ? sent.error : 'Unknown Gmail SMTP error';
     return {
       from: gmailCfg.from,
       provider: 'gmail-smtp',
       status: 'failed',
-      note: `Gmail SMTP error: ${sent.error}`,
+      note: `Gmail SMTP error: ${gmailErr}`,
     };
   }
 
@@ -443,12 +446,14 @@ export async function notifyStudentHomeworkGraded(
       };
     }
 
-    console.warn('[Email Hook: notifyStudentHomeworkGraded] Resend error:', sent.error);
+    const sentErr = 'error' in sent ? sent.error : 'Unknown Resend error';
+    const sentStatus = 'status' in sent ? sent.status : 0;
+    console.warn('[Email Hook: notifyStudentHomeworkGraded] Resend error:', sentErr);
     return {
       hookStatus: 'failed_resend',
       provider: 'resend',
       recipients: uniqueRecipients,
-      note: sent.status > 0 ? `Resend API (${sent.status}): ${sent.error}` : sent.error,
+      note: sentStatus > 0 ? `Resend API (${sentStatus}): ${sentErr}` : sentErr,
       payload,
     };
   }
@@ -486,12 +491,13 @@ export async function notifyStudentHomeworkGraded(
       };
     }
 
-    console.warn('[Email Hook: notifyStudentHomeworkGraded] Gmail SMTP error:', sent.error);
+    const gmailErr = 'error' in sent ? sent.error : 'Unknown Gmail SMTP error';
+    console.warn('[Email Hook: notifyStudentHomeworkGraded] Gmail SMTP error:', gmailErr);
     return {
       hookStatus: 'failed_gmail',
       provider: 'gmail-smtp',
       recipients: uniqueRecipients,
-      note: sent.error,
+      note: gmailErr,
       payload,
     };
   }

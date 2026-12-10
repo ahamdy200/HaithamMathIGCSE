@@ -65,6 +65,8 @@ export function LoginPage({
   const [regCourseId, setRegCourseId] = useState(COURSES[0]?.id || 'year-9');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
+  const [regUsername, setRegUsername] = useState('');
+  const [regPassword, setRegPassword] = useState('');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -87,7 +89,10 @@ export function LoginPage({
   );
 
   const isRegistering =
-    !restrictedUnderConstruction && portalTab === 'student' && studentAction === 'register';
+    !restrictedUnderConstruction &&
+    (portalTab === 'student' || portalTab === 'assistant') &&
+    studentAction === 'register';
+  const isTeamRegistering = isRegistering && portalTab === 'assistant';
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -133,9 +138,7 @@ export function LoginPage({
     setPortalTab(next);
     setError('');
     setSuccessMsg('');
-    if (next !== 'student') {
-      setStudentAction('signin');
-    }
+    setStudentAction('signin');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -147,13 +150,21 @@ export function LoginPage({
       const trimmedName = fullName.trim();
       const trimmedEmail = regEmail.trim();
       const trimmedPhone = regPhone.trim();
+      const trimmedRegUser = regUsername.trim();
+      const trimmedRegPass = regPassword.trim();
       if (trimmedName.length < 2) {
-        setError('Please enter the student full name.');
+        setError(
+          isTeamRegistering ? 'Please enter your full name.' : 'Please enter the student full name.'
+        );
         setIsSubmitting(false);
         return;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setError('Please enter a valid parent email address.');
+        setError(
+          isTeamRegistering
+            ? 'Please enter a valid email address.'
+            : 'Please enter a valid parent email address.'
+        );
         setIsSubmitting(false);
         return;
       }
@@ -162,20 +173,38 @@ export function LoginPage({
         setIsSubmitting(false);
         return;
       }
+      if (isTeamRegistering && trimmedRegPass && trimmedRegPass.length < 6) {
+        setError('Password must be at least 6 characters (or leave blank to receive one).');
+        setIsSubmitting(false);
+        return;
+      }
       try {
         const selectedCourse = COURSES.find((c) => c.id === regCourseId);
         const res = await fetch(apiUrl('/api/auth/register'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            domain,
-            fullName: trimmedName,
-            courseId: selectedCourse?.id || regCourseId,
-            courseTitle: selectedCourse?.name || regCourseId,
-            grade: selectedCourse?.name || 'Year 9',
-            email: trimmedEmail,
-            phone: trimmedPhone,
-          }),
+          body: JSON.stringify(
+            isTeamRegistering
+              ? {
+                  domain,
+                  role: 'assistant',
+                  fullName: trimmedName,
+                  email: trimmedEmail,
+                  phone: trimmedPhone,
+                  ...(trimmedRegUser ? { username: trimmedRegUser } : {}),
+                  ...(trimmedRegPass ? { password: trimmedRegPass } : {}),
+                }
+              : {
+                  domain,
+                  role: 'student',
+                  fullName: trimmedName,
+                  courseId: selectedCourse?.id || regCourseId,
+                  courseTitle: selectedCourse?.name || regCourseId,
+                  grade: selectedCourse?.name || 'Year 9',
+                  email: trimmedEmail,
+                  phone: trimmedPhone,
+                }
+          ),
         });
         const parsed = await safeParseJson<any>(res);
         if (!parsed.ok || !parsed.data?.success) {
@@ -183,11 +212,15 @@ export function LoginPage({
         } else {
           setSuccessMsg(
             parsed.data?.message ||
-              "Registration submitted! Mr. Haitham will review your request and send login details once approved."
+              (isTeamRegistering
+                ? "Team sign-up submitted! Mr. Haitham will review your request and activate your access."
+                : "Registration submitted! Mr. Haitham will review your request and send login details once approved.")
           );
           setFullName('');
           setRegEmail('');
           setRegPhone('');
+          setRegUsername('');
+          setRegPassword('');
           setStudentAction('signin');
         }
       } catch {
@@ -225,12 +258,18 @@ export function LoginPage({
         }
       : portalTab === 'assistant'
       ? {
-          title: 'Assistant Login',
-          subtitle: 'Teaching Assistant — Pending Homework Grading Workflow Only',
+          title: isTeamRegistering
+            ? 'Mr. Haitham Hussein Team Sign Up'
+            : 'Mr. Haitham Hussein Team Login',
+          subtitle: isTeamRegistering
+            ? 'Create your team account — access unlocks once Mr. Haitham approves'
+            : 'Mr. Haitham Hussein Team — Pending Homework Grading Workflow Only',
           badgeBg: 'bg-indigo-50 border-indigo-200 text-indigo-900',
           btnBg: 'bg-indigo-700 hover:bg-indigo-800',
-          usernamePlaceholder: 'Enter assistant username (assistant)',
-          cta: 'Sign In as Assistant',
+          usernamePlaceholder: 'Enter your team username (e.g. assistant)',
+          cta: isTeamRegistering
+            ? 'Sign Up & Wait for Mr. Haitham Approval'
+            : 'Sign In — Mr. Haitham Hussein Team',
         }
       : restrictedUnderConstruction
       ? {
@@ -323,14 +362,14 @@ export function LoginPage({
               role="tab"
               aria-selected={portalTab === 'assistant'}
               onClick={() => switchPortalTab('assistant')}
-              className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+              className={`py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 leading-tight text-center ${
                 portalTab === 'assistant'
                   ? 'bg-indigo-700 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-white'
               }`}
             >
               <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Assistant</span>
+              <span>Mr. Haitham Hussein Team</span>
             </button>
           </div>
 
@@ -450,7 +489,9 @@ export function LoginPage({
             <div className="lg:col-span-6 space-y-6 pt-2">
               <div className="space-y-3">
                 <h1 className="text-3xl sm:text-5xl font-bold math-serif text-[#13294B] leading-[1.12] tracking-tight">
-                  IGCSE Mathematics Taught Clearly — One Step at a Time.
+                  IGCSE Mathematics
+                  <br />
+                  The Road to Achievers
                 </h1>
                 <p className="text-sm sm:text-base text-[#355070] leading-relaxed max-w-xl">
                   Learn each topic step by step, submit your handwritten work, and get teacher-reviewed feedback.
@@ -526,14 +567,14 @@ export function LoginPage({
                     role="tab"
                     aria-selected={portalTab === 'assistant'}
                     onClick={() => switchPortalTab('assistant')}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                    className={`py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 leading-tight text-center ${
                       portalTab === 'assistant'
                         ? 'bg-indigo-700 text-white shadow-xs'
                         : 'text-slate-600 hover:bg-white'
                     }`}
                   >
                     <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>Assistant</span>
+                    <span>Mr. Haitham Hussein Team</span>
                   </button>
                 </div>
 
@@ -543,8 +584,8 @@ export function LoginPage({
                   <p className="opacity-85 mt-0.5 text-[11px]">{tabMeta.subtitle}</p>
                 </div>
 
-                {/* Student-only Sign In / Register Sub-toggle */}
-                {portalTab === 'student' && (
+                {/* Sign In / Sign Up Sub-toggle for Student and Mr. Haitham Hussein Team */}
+                {(portalTab === 'student' || portalTab === 'assistant') && (
                   <div className="grid grid-cols-2 gap-1.5 bg-gray-50 p-1 rounded-xl border border-gray-200 mb-4">
                     <button
                       type="button"
@@ -558,7 +599,7 @@ export function LoginPage({
                           : 'text-gray-500 hover:text-gray-700'
                       }`}
                     >
-                      Existing Student Sign In
+                      {portalTab === 'assistant' ? 'Team Member Sign In' : 'Existing Student Sign In'}
                     </button>
                     <button
                       type="button"
@@ -573,7 +614,7 @@ export function LoginPage({
                           : 'text-gray-500 hover:text-gray-700'
                       }`}
                     >
-                      New Student Register
+                      {portalTab === 'assistant' ? 'New Team Sign Up' : 'New Student Register'}
                     </button>
                   </div>
                 )}
@@ -609,32 +650,34 @@ export function LoginPage({
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm"
-                          placeholder="Student full name"
+                          placeholder={isTeamRegistering ? 'Team member full name' : 'Student full name'}
                           autoComplete="name"
                           required
                         />
                       </div>
-                      <div>
-                        <label htmlFor="reg-course" className="block text-sm font-medium text-gray-700 mb-1">
-                          Class / Math Group <span className="text-red-500">*</span>
-                        </label>
-                        <select
-                          id="reg-course"
-                          value={regCourseId}
-                          onChange={(e) => setRegCourseId(e.target.value)}
-                          className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
-                        >
-                          {COURSES.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.code})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {!isTeamRegistering && (
+                        <div>
+                          <label htmlFor="reg-course" className="block text-sm font-medium text-gray-700 mb-1">
+                            Class / Math Group <span className="text-red-500">*</span>
+                          </label>
+                          <select
+                            id="reg-course"
+                            value={regCourseId}
+                            onChange={(e) => setRegCourseId(e.target.value)}
+                            className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-900 bg-gray-50 focus:bg-white text-sm font-medium"
+                          >
+                            {COURSES.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.code})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label htmlFor="reg-parent-email" className="block text-xs font-medium text-gray-700 mb-1">
-                            Parent Email <span className="text-red-500">*</span>
+                            {isTeamRegistering ? 'Email' : 'Parent Email'} <span className="text-red-500">*</span>
                           </label>
                           <input
                             id="reg-parent-email"
@@ -642,7 +685,7 @@ export function LoginPage({
                             value={regEmail}
                             onChange={(e) => setRegEmail(e.target.value)}
                             className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
-                            placeholder="parent@example.com"
+                            placeholder={isTeamRegistering ? 'team@example.com' : 'parent@example.com'}
                             autoComplete="email"
                             required
                           />
@@ -663,6 +706,38 @@ export function LoginPage({
                           />
                         </div>
                       </div>
+                      {isTeamRegistering && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label htmlFor="reg-team-username" className="block text-xs font-medium text-gray-700 mb-1">
+                              Username <span className="text-gray-400 font-normal">(optional)</span>
+                            </label>
+                            <input
+                              id="reg-team-username"
+                              type="text"
+                              value={regUsername}
+                              onChange={(e) => setRegUsername(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                              placeholder="e.g. sara.team"
+                              autoComplete="username"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="reg-team-password" className="block text-xs font-medium text-gray-700 mb-1">
+                              Password <span className="text-gray-400 font-normal">(optional, 6+ chars)</span>
+                            </label>
+                            <input
+                              id="reg-team-password"
+                              type="password"
+                              value={regPassword}
+                              onChange={(e) => setRegPassword(e.target.value)}
+                              className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                              placeholder="Choose password"
+                              autoComplete="new-password"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </>
                   )}
 
@@ -758,7 +833,7 @@ export function LoginPage({
                   <span className="text-gray-500">
                     Select <strong className="text-[#163252]">Student</strong>,{' '}
                     <strong className="text-[#163252]">Teacher</strong>, or{' '}
-                    <strong className="text-indigo-700">Assistant</strong>.
+                    <strong className="text-indigo-700">Mr. Haitham Hussein Team</strong>.
                   </span>
                 </div>
               </div>

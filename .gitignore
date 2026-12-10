@@ -16,3 +16,6 @@ coverage/
 # Keep student material out of the public site.
 /public/assets/aistudio/*
 !/public/assets/aistudio/order-of-operations-model-answer-key_202610250939_18187_be349899.pdf
+
+# Local Netlify folder
+.netlify

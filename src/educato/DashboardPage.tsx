@@ -823,7 +823,9 @@ export function DashboardPage({
   }
 
   // EDUCATOR OR APPROVED STUDENT DASHBOARD
-  const pendingRegistrations = directorySeats.filter((u) => u.role === 'student' && u.status === 'pending');
+  const pendingRegistrations = directorySeats.filter(
+    (u) => (u.role === 'student' || (u.role === 'teacher' && Boolean(u.isAssistant))) && u.status === 'pending'
+  );
   const pendingEnrollments = allEnrollments.filter((e) => e.status === 'pending');
   const approvedEnrollments = allEnrollments.filter((e) => e.status === 'approved');
   const studentCourse = !isTeacher ? visibleCourses[0] : null;
@@ -1361,10 +1363,11 @@ export function DashboardPage({
           {pendingRegistrations.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-indigo-800">
-                New Student Account Registrations ({pendingRegistrations.length})
+                New Account Registrations ({pendingRegistrations.length})
               </p>
               {pendingRegistrations.map((stu) => {
                 const pendingReq = allEnrollments.find((e) => e.studentId === stu.id);
+                const isTeamMember = stu.role === 'teacher' && Boolean(stu.isAssistant);
                 return (
                   <div
                     key={stu.id}
@@ -1380,10 +1383,24 @@ export function DashboardPage({
                           <span className="ml-1.5 text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-700">
                             @{stu.username}
                           </span>
+                          {isTeamMember && (
+                            <span className="ml-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-700 text-white">
+                              Team Member
+                            </span>
+                          )}
                         </p>
                         <p className="text-xs text-indigo-900 mt-0.5">
-                          Requested Group: <strong>{pendingReq?.courseTitle || stu.grade || 'IGCSE'}</strong>
-                          {stu.email ? ` · Parent Email: ${stu.email}` : ''}
+                          {isTeamMember ? (
+                            <>
+                              Role: <strong>Mr. Haitham Hussein Team</strong>
+                              {stu.email ? ` · Email: ${stu.email}` : ''}
+                            </>
+                          ) : (
+                            <>
+                              Requested Group: <strong>{pendingReq?.courseTitle || stu.grade || 'IGCSE'}</strong>
+                              {stu.email ? ` · Parent Email: ${stu.email}` : ''}
+                            </>
+                          )}
                           {stu.phone ? ` · Phone: ${stu.phone}` : ''}
                           {stu.password ? ` · Temp Pass: ${stu.password}` : ''}
                         </p>

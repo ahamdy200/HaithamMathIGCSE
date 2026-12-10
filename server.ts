@@ -51,7 +51,7 @@ import {
 
 dotenv.config();
 
-const __dirname =
+const SERVER_DIRNAME =
   import.meta?.url ? path.dirname(fileURLToPath(import.meta.url)) : process.cwd();
 
 const app = express();
@@ -464,7 +464,18 @@ Put one pair of brackets in each statement to make it correct.
 Total Marks: 10 Marks
 `;
 
-const PORTAL_DATA_ROOT = path.resolve(process.env.PORTAL_DATA_DIR || path.join(__dirname, 'data'));
+const IS_NETLIFY_RUNTIME = Boolean(
+  process.env.NETLIFY ||
+    process.env.NETLIFY_LOCAL ||
+    process.env.NETLIFY_SERVER_ENTRY === '1' ||
+    process.env.NETLIFY_DB_URL ||
+    process.env.NETLIFY_BLOBS_CONTEXT
+);
+
+const PORTAL_DATA_ROOT = path.resolve(
+  process.env.PORTAL_DATA_DIR ||
+    (IS_NETLIFY_RUNTIME ? '/tmp/portal-data' : path.join(SERVER_DIRNAME, 'data'))
+);
 const ACTIVE_MODEL_KEY_FILE = path.join(PORTAL_DATA_ROOT, 'active-model-key.json');
 
 function loadPersistedModelKey() {
@@ -1430,7 +1441,7 @@ app.post('/api/model-key/upload-pdf', requireEducatorAuth, async (req: Request, 
       new Set(['.pdf']),
       MAX_UPLOAD_BYTES
     );
-    if (!decoded.ok) {
+    if (decoded.ok === false) {
       return res.status(400).json({ success: false, error: decoded.error });
     }
 
@@ -1751,7 +1762,7 @@ async function runHomeworkCorrectionDraft(params: {
       }
     } else if (!effectiveModelKey.includes('=') && currentModelAnswerKey.fileName) {
       // Upgrade previously-stored sparse Model Key PDF via Vision OCR if its solution images weren't transcribed yet
-      const localKeyPath = path.resolve(__dirname, 'public', 'assets', 'model-keys', currentModelAnswerKey.fileName);
+      const localKeyPath = path.resolve(SERVER_DIRNAME, 'public', 'assets', 'model-keys', currentModelAnswerKey.fileName);
       if (fs.existsSync(localKeyPath)) {
         try {
           const buf = fs.readFileSync(localKeyPath);
@@ -2294,6 +2305,7 @@ interface DirectorySeatUser {
   password: string;
   fullName: string;
   role: 'student' | 'parent' | 'teacher';
+  isAssistant?: boolean;
   grade?: string;
   section?: string;
   status?: 'active' | 'pending' | 'paused' | 'graduated';
@@ -4163,6 +4175,8 @@ interface PortalActor {
   username: string;
   domain: string;
   linkedStudentIds: number[];
+  isAssistant?: boolean;
+  fullName?: string;
 }
 
 function isLoopbackRequest(req?: Request): boolean {
@@ -4177,7 +4191,7 @@ function isValidEducatorToken(token: string | undefined, req?: Request): boolean
     process.env.NODE_ENV !== 'production' &&
     !process.env.RAILWAY_ENVIRONMENT &&
     !process.env.RAILWAY_SERVICE_ID &&
-    !process.env.NETLIFY &&
+    !IS_NETLIFY_RUNTIME &&
     !process.env.AWS_LAMBDA_FUNCTION_NAME &&
     isLoopbackRequest(req);
   if (token === 'local_dev_token' && isLocalOnly) return true;
@@ -4205,18 +4219,27 @@ function signPortalToken(actor: PortalActor, expiresIn = 7 * 24 * 3600): string 
       username: actor.username,
       domain: actor.domain,
       linkedStudentIds: actor.linkedStudentIds,
+      ...(actor.isAssistant ? { isAssistant: true } : {}),
+      ...(actor.fullName ? { fullName: actor.fullName } : {}),
     },
     PORTAL_JWT_SECRET,
     { expiresIn }
   );
 }
 
-function decodeEducatorMeta(token: string | undefined): { username: string; role: string } | null {
+function decodeEducatorMeta(
+  token: string | undefined
+): { username: string; role: string; isAssistant?: boolean; fullName?: string } | null {
   if (!token) return null;
   try {
     const decoded: any = jwt.verify(token, PORTAL_JWT_SECRET);
     if (decoded?.role === 'educator' || decoded?.role === 'teacher') {
-      return { username: String(decoded?.username || 'teacher'), role: String(decoded.role) };
+      return {
+        username: String(decoded?.username || 'teacher'),
+        role: String(decoded.role),
+        isAssistant: Boolean(decoded?.isAssistant),
+        fullName: decoded?.fullName ? String(decoded.fullName) : undefined,
+      };
     }
   } catch {
     return null;
@@ -4230,10 +4253,17 @@ function getEducatorActorFromReq(req: Request): { username: string; fullName: st
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const bearerMeta = decodeEducatorMeta(bearer);
   const uname = (edMeta?.username || bearerMeta?.username || 'teacher').toLowerCase();
-  const isAssistant = uname === 'assistant' || uname.includes('assistant');
+  const isAssistant =
+    Boolean(edMeta?.isAssistant || bearerMeta?.isAssistant) ||
+    uname === 'assistant' ||
+    uname.includes('assistant');
+  const actorFullName =
+    edMeta?.fullName ||
+    bearerMeta?.fullName ||
+    (isAssistant ? 'Mr. Haitham Hussein Team' : 'Mr. Haitham Hussien');
   return {
     username: uname,
-    fullName: isAssistant ? 'Teaching Assistant (Homework Review)' : 'Mr. Haitham Hussien',
+    fullName: actorFullName,
     isAssistant,
   };
 }
@@ -4285,6 +4315,8 @@ function getPortalActor(req: Request): PortalActor | null {
       username: edActor.username,
       domain: 'Mr.HaithamHusseinig',
       linkedStudentIds: [],
+      isAssistant: edActor.isAssistant,
+      fullName: edActor.fullName,
     };
   }
   const authHeader = String(req.header('Authorization') || '');
@@ -4323,6 +4355,8 @@ function getPortalActor(req: Request): PortalActor | null {
       linkedStudentIds: Array.isArray(decoded?.linkedStudentIds)
         ? decoded.linkedStudentIds.map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n))
         : [],
+      isAssistant: Boolean(decoded?.isAssistant),
+      fullName: decoded?.fullName ? String(decoded.fullName) : undefined,
     };
   } catch {
     return null;
@@ -4559,7 +4593,7 @@ app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Respon
         new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp']),
         MAX_UPLOAD_BYTES
       );
-      if (!check.ok) {
+      if (check.ok === false) {
         return res.status(400).json({ success: false, error: check.error });
       }
     }
@@ -5546,7 +5580,7 @@ app.post('/api/courses/:courseId/materials', requireLeadTeacherAuth, (req: Reque
         ALLOWED_UPLOAD_EXTENSIONS,
         MAX_UPLOAD_BYTES
       );
-      if (!decoded.ok) {
+      if (decoded.ok === false) {
         return res.status(400).json({ success: false, error: decoded.error });
       }
       storedFileName = `mat_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${decoded.safeBase}${decoded.ext}`;
@@ -6378,7 +6412,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   const trimUser = String(username).trim().toLowerCase();
   const rateKey = `login:${String(req.ip || 'local')}:${trimUser}`;
   const rateCheck = checkAuthRateLimit(rateKey);
-  if (!rateCheck.allowed) {
+  if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
       error: `Too many failed sign-in attempts. Please wait ${rateCheck.waitSec}s before trying again.`,
@@ -6391,26 +6425,31 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     if (cleanPortalMode === 'assistant' && !staff.isAssistant) {
       return res.status(403).json({
         success: false,
-        error: 'This tab is for Teaching Assistants only. Please switch to the Teacher Login tab.',
+        error: 'This tab is for Mr. Haitham Hussein Team only. Please switch to the Teacher Login tab.',
       });
     }
     if (cleanPortalMode === 'teacher' && staff.isAssistant) {
       return res.status(403).json({
         success: false,
-        error: 'Please use the Assistant Login tab to open the Assistant Homework Grading Dashboard.',
+        error: 'Please use the Mr. Haitham Hussein Team tab to open the Homework Grading Dashboard.',
       });
     }
     if (cleanPortalMode === 'student') {
       return res.status(403).json({
         success: false,
         error: staff.isAssistant
-          ? 'Please use the Assistant Login tab for Teaching Assistant accounts.'
+          ? 'Please use the Mr. Haitham Hussein Team tab for team accounts.'
           : 'Please use the Teacher Login tab for Educator accounts.',
       });
     }
     clearAuthFailures(rateKey);
     const educatorToken = jwt.sign(
-      { role: 'educator', username: staff.username },
+      {
+        role: 'educator',
+        username: staff.username,
+        isAssistant: Boolean(staff.isAssistant),
+        fullName: staff.fullName,
+      },
       PORTAL_JWT_SECRET,
       { expiresIn: 7 * 24 * 3600 }
     );
@@ -6420,6 +6459,8 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       username: staff.username,
       domain: cleanDomain,
       linkedStudentIds: [],
+      isAssistant: Boolean(staff.isAssistant),
+      fullName: staff.fullName,
     });
     return res.json({
       success: true,
@@ -6443,13 +6484,6 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       error: 'Invalid Teacher username or password.',
     });
   }
-  if (cleanPortalMode === 'assistant') {
-    recordAuthFailure(rateKey);
-    return res.status(401).json({
-      success: false,
-      error: 'Invalid Assistant username or password.',
-    });
-  }
 
   const trimPass = String(password).trim();
   const trimDomain = cleanDomain.toLowerCase();
@@ -6462,12 +6496,34 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   );
   if (!match) {
     recordAuthFailure(rateKey);
-    return res.status(401).json({ success: false, error: 'Invalid domain, username, or password' });
+    return res.status(401).json({
+      success: false,
+      error:
+        cleanPortalMode === 'assistant'
+          ? 'Invalid Mr. Haitham Hussein Team username or password.'
+          : 'Invalid domain, username, or password',
+    });
+  }
+  if (cleanPortalMode === 'assistant' && !(match.role === 'teacher' && Boolean(match.isAssistant))) {
+    return res.status(403).json({
+      success: false,
+      error: 'This tab is for Mr. Haitham Hussein Team only. Please use the Student & Parent tab.',
+    });
+  }
+  if (cleanPortalMode === 'student' && match.role === 'teacher') {
+    return res.status(403).json({
+      success: false,
+      error: match.isAssistant
+        ? 'Please use the Mr. Haitham Hussein Team tab for team accounts.'
+        : 'Please use the Teacher Login tab for Educator accounts.',
+    });
   }
   if (match.status === 'pending') {
     return res.status(403).json({
       success: false,
-      error: "Your student registration is waiting for Mr. Haitham's approval before you can sign in.",
+      error: match.isAssistant
+        ? "Your team sign-up is waiting for Mr. Haitham's approval before you can sign in."
+        : "Your student registration is waiting for Mr. Haitham's approval before you can sign in.",
     });
   }
   if (match.status === 'paused') {
@@ -6491,12 +6547,23 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     username: match.username,
     domain: match.domain || cleanDomain,
     linkedStudentIds: linkedIds,
+    isAssistant: Boolean(match.isAssistant),
+    fullName: match.fullName,
   });
   const educatorToken =
     match.role === 'teacher'
-      ? jwt.sign({ role: 'educator', username: match.username }, PORTAL_JWT_SECRET, {
-          expiresIn: 7 * 24 * 3600,
-        })
+      ? jwt.sign(
+          {
+            role: 'educator',
+            username: match.username,
+            isAssistant: Boolean(match.isAssistant),
+            fullName: match.fullName,
+          },
+          PORTAL_JWT_SECRET,
+          {
+            expiresIn: 7 * 24 * 3600,
+          }
+        )
       : undefined;
   return res.json({
     success: true,
@@ -6509,11 +6576,11 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   });
 });
 
-// Public student self-registration endpoint (creates 'pending' student awaiting teacher approval)
+// Public self-registration endpoint (creates 'pending' student or team member awaiting teacher approval)
 app.post('/api/auth/register', (req: Request, res: Response) => {
   const rateKey = `register:${String(req.ip || 'local')}`;
   const rateCheck = checkAuthRateLimit(rateKey);
-  if (!rateCheck.allowed) {
+  if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
       error: `Too many registration requests. Please wait ${rateCheck.waitSec}s.`,
@@ -6522,6 +6589,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 
   const {
     domain = 'Mr.HaithamHusseinig',
+    role = 'student',
     fullName = '',
     username = '',
     password = '',
@@ -6533,24 +6601,33 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     phone = '',
   } = req.body || {};
 
+  const requestedRole = String(role || 'student').trim().toLowerCase();
+  const isTeamRegistration = requestedRole === 'assistant' || requestedRole === 'team';
   const cleanFullName = String(fullName || '').trim().slice(0, 120);
   const cleanEmail = String(email || '').trim().slice(0, 160);
   const cleanPhone = String(phone || '').trim().slice(0, 40);
   const cleanDomain = String(domain || 'Mr.HaithamHusseinig').trim() || 'Mr.HaithamHusseinig';
 
   if (cleanFullName.length < 2) {
-    return res.status(400).json({ success: false, error: 'Please enter the student full name.' });
+    return res.status(400).json({
+      success: false,
+      error: isTeamRegistration ? 'Please enter your full name.' : 'Please enter the student full name.',
+    });
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({
       success: false,
-      error: 'A valid parent email address is required.',
+      error: isTeamRegistration
+        ? 'A valid email address is required.'
+        : 'A valid parent email address is required.',
     });
   }
   if (cleanPhone.replace(/\D/g, '').length < 8) {
     return res.status(400).json({
       success: false,
-      error: 'A valid parent or student phone / WhatsApp number is required (at least 8 digits).',
+      error: isTeamRegistration
+        ? 'A valid phone / WhatsApp number is required (at least 8 digits).'
+        : 'A valid parent or student phone / WhatsApp number is required (at least 8 digits).',
     });
   }
 
@@ -6578,16 +6655,17 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       });
     }
   } else {
-    // Auto-generate a clean unique username when student registers without username/password fields
+    // Auto-generate a clean unique username when registering without username/password fields
+    const fallbackPrefix = isTeamRegistration ? 'team' : 'student';
     const baseSlug =
       cleanFullName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '.')
         .replace(/^\.+|\.+$/g, '')
-        .slice(0, 26) || `student.${Date.now().toString().slice(-5)}`;
+        .slice(0, 26) || `${fallbackPrefix}.${Date.now().toString().slice(-5)}`;
     const safeBase =
       baseSlug.length < 3 || ['teacher', 'assistant', 'admin'].includes(baseSlug)
-        ? `student.${baseSlug}`
+        ? `${fallbackPrefix}.${baseSlug}`
         : baseSlug;
     let candidate = safeBase;
     let suffix = 2;
@@ -6604,19 +6682,20 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
     }
   } else {
-    cleanPass = `Math${crypto.randomInt(1000, 9999)}`;
+    cleanPass = `${isTeamRegistration ? 'Team' : 'Math'}${crypto.randomInt(1000, 9999)}`;
   }
 
   const nextId = (state.directoryUsers || []).reduce((mx, u) => Math.max(mx, Number(u.id) || 0), 500) + 1;
-  const newStudent: DirectorySeatUser = {
+  const newAccount: DirectorySeatUser = {
     id: nextId,
     domain: cleanDomain,
     username: cleanUser,
     password: cleanPass,
     fullName: cleanFullName,
-    role: 'student',
-    grade: String(grade || 'Year 9').trim(),
-    section: String(section || 'A').trim(),
+    role: isTeamRegistration ? 'teacher' : 'student',
+    ...(isTeamRegistration ? { isAssistant: true } : {}),
+    grade: isTeamRegistration ? 'Mr. Haitham Hussein Team' : String(grade || 'Year 9').trim(),
+    section: isTeamRegistration ? 'Team' : String(section || 'A').trim(),
     status: 'pending',
     attendanceMode: 'on_campus',
     email: cleanEmail,
@@ -6624,32 +6703,37 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     createdAt: new Date().toISOString(),
   };
 
-  state.directoryUsers = [newStudent, ...(state.directoryUsers || [])];
+  state.directoryUsers = [newAccount, ...(state.directoryUsers || [])];
   state.parentEmails = state.parentEmails || {};
-  state.parentEmails[String(nextId)] = cleanEmail;
-
-  if (courseId && String(courseId).trim()) {
-    state.enrollments[String(nextId)] = {
-      studentId: nextId,
-      studentUsername: cleanUser,
-      studentName: cleanFullName,
-      grade: newStudent.grade,
-      section: newStudent.section,
-      courseId: String(courseId).trim(),
-      courseTitle: String(courseTitle || courseId).trim(),
-      status: 'pending',
-      requestedAt: new Date().toISOString(),
-    };
+  if (!isTeamRegistration) {
+    state.parentEmails[String(nextId)] = cleanEmail;
+    if (courseId && String(courseId).trim()) {
+      state.enrollments[String(nextId)] = {
+        studentId: nextId,
+        studentUsername: cleanUser,
+        studentName: cleanFullName,
+        grade: newAccount.grade,
+        section: newAccount.section,
+        courseId: String(courseId).trim(),
+        courseTitle: String(courseTitle || courseId).trim(),
+        status: 'pending',
+        requestedAt: new Date().toISOString(),
+      };
+    }
   }
 
   state.notifications = [
     {
       id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       recipientRole: 'teacher' as const,
-      courseId: courseId ? String(courseId) : undefined,
+      courseId: !isTeamRegistration && courseId ? String(courseId) : undefined,
       studentId: nextId,
-      title: `New Student Registration: ${cleanFullName}`,
-      message: `${cleanFullName} (@${cleanUser}) registered for ${courseTitle || grade} (Parent Email: ${cleanEmail}, Phone: ${cleanPhone}) and is awaiting your approval.`,
+      title: isTeamRegistration
+        ? `New Team Sign-Up: ${cleanFullName}`
+        : `New Student Registration: ${cleanFullName}`,
+      message: isTeamRegistration
+        ? `${cleanFullName} (@${cleanUser}) requested to join Mr. Haitham Hussein Team (Email: ${cleanEmail}, Phone: ${cleanPhone}) and is awaiting your approval.`
+        : `${cleanFullName} (@${cleanUser}) registered for ${courseTitle || grade} (Parent Email: ${cleanEmail}, Phone: ${cleanPhone}) and is awaiting your approval.`,
       type: 'assignment' as const,
       createdAt: new Date().toISOString(),
       readByUserIds: [] as number[],
@@ -6660,33 +6744,39 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   savePortalState(state);
   return res.json({
     success: true,
-    message:
-      "Registration submitted! Mr. Haitham will review your request and send login details once approved.",
+    message: isTeamRegistration
+      ? "Team sign-up submitted! Mr. Haitham will review your request and activate your team access."
+      : "Registration submitted! Mr. Haitham will review your request and send login details once approved.",
     student: {
       id: nextId,
       username: cleanUser,
       fullName: cleanFullName,
       email: cleanEmail,
       phone: cleanPhone,
+      role: newAccount.role,
+      isAssistant: Boolean(newAccount.isAssistant),
       status: 'pending',
     },
   });
 });
 
-// Educator approves a pending student registration (activates account + approves course enrollment if present)
+// Educator approves a pending registration (activates student or team member + approves course enrollment if student)
 app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const { courseId, courseTitle } = req.body || {};
   const state = loadPortalState();
   const idx = (state.directoryUsers || []).findIndex((u) => u.id === id);
   if (idx === -1) {
-    return res.status(404).json({ success: false, error: 'Student account not found.' });
+    return res.status(404).json({ success: false, error: 'Account registration not found.' });
   }
   const user = state.directoryUsers[idx];
+  const isTeamMember = user.role === 'teacher' && Boolean(user.isAssistant);
   state.directoryUsers[idx] = { ...user, status: 'active' };
   const existingEnr = state.enrollments[String(id)];
-  const resolvedCourseId = String(courseId || existingEnr?.courseId || '').trim();
-  const resolvedCourseTitle = String(courseTitle || existingEnr?.courseTitle || resolvedCourseId).trim();
+  const resolvedCourseId = isTeamMember ? '' : String(courseId || existingEnr?.courseId || '').trim();
+  const resolvedCourseTitle = isTeamMember
+    ? ''
+    : String(courseTitle || existingEnr?.courseTitle || resolvedCourseId).trim();
   if (resolvedCourseId) {
     state.enrollments[String(id)] = {
       studentId: id,
@@ -6704,9 +6794,13 @@ app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, (req: Reque
   recordAssistantActivity(
     state,
     req,
-    'Approved Student Registration',
+    isTeamMember ? 'Approved Team Registration' : 'Approved Student Registration',
     `${user.fullName} (@${user.username})`,
-    resolvedCourseTitle ? `Placed in ${resolvedCourseTitle}` : 'Account activated',
+    isTeamMember
+      ? 'Team member access activated'
+      : resolvedCourseTitle
+      ? `Placed in ${resolvedCourseTitle}`
+      : 'Account activated',
     resolvedCourseId || undefined
   );
   savePortalState(state);
@@ -6716,7 +6810,7 @@ app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, (req: Reque
 app.post('/api/educator/auth', (req: Request, res: Response) => {
   const rateKey = `educator:${String(req.ip || 'local')}`;
   const rateCheck = checkAuthRateLimit(rateKey);
-  if (!rateCheck.allowed) {
+  if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
       error: `Too many failed attempts. Please wait ${rateCheck.waitSec}s before trying again.`,
@@ -6967,7 +7061,7 @@ app.post('/api/directory/login', (req: Request, res: Response) => {
   const trimDomain = String(domain || 'Mr.HaithamHusseinig').trim().toLowerCase();
   const rateKey = `dirlogin:${String(req.ip || 'local')}:${trimUser}`;
   const rateCheck = checkAuthRateLimit(rateKey);
-  if (!rateCheck.allowed) {
+  if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
       error: `Too many failed sign-in attempts. Please wait ${rateCheck.waitSec}s before trying again.`,
@@ -7012,6 +7106,8 @@ app.post('/api/directory/login', (req: Request, res: Response) => {
     username: match.username,
     domain: match.domain || String(domain || 'Mr.HaithamHusseinig'),
     linkedStudentIds: linkedIds,
+    isAssistant: Boolean(match.isAssistant),
+    fullName: match.fullName,
   });
   return res.json({
     success: true,
@@ -7255,7 +7351,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
         new Set(['.pdf', '.txt', '.md']),
         MAX_UPLOAD_BYTES
       );
-      if (!keyCheck.ok) {
+      if (keyCheck.ok === false) {
         return res.status(400).json({ success: false, error: keyCheck.error });
       }
       try {
@@ -7298,7 +7394,7 @@ app.post('/api/assignments', requireEducatorAuth, async (req: Request, res: Resp
         new Set(['.pdf', '.png', '.jpg', '.jpeg']),
         MAX_UPLOAD_BYTES
       );
-      if (!wsDecoded.ok) {
+      if (wsDecoded.ok === false) {
         return res.status(400).json({ success: false, error: wsDecoded.error });
       }
       const storedWorksheetFile = `hw_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${wsDecoded.safeBase}${wsDecoded.ext}`;
@@ -8360,7 +8456,7 @@ app.get('/api/notifications', requirePortalAuth, (req: Request, res: Response) =
 
   let items = state.notifications || [];
   if (actor.role === 'teacher') {
-    const isAssistantActor = actor.userId === 2;
+    const isAssistantActor = actor.userId === 2 || Boolean(actor.isAssistant);
     items = items.filter((n) => {
       if (isAssistantActor) {
         return n.type === 'submission';
@@ -8494,7 +8590,7 @@ app.post('/api/lessons/upload', requireLeadTeacherAuth, (req: Request, res: Resp
       ALLOWED_UPLOAD_EXTENSIONS,
       MAX_UPLOAD_BYTES
     );
-    if (!decoded.ok) {
+    if (decoded.ok === false) {
       return res.status(400).json({ success: false, error: decoded.error });
     }
     const prefix = Boolean(isModelAnswer) ? 'lesson_key' : 'lesson_file';
@@ -9226,8 +9322,7 @@ app.all('/api/*', (req: Request, res: Response) => {
   });
 });
 
-// Serve frontend in dev or prod
-async function startServer() {
+export async function initPortalRuntime() {
   const pgState = await initPostgresStateStore<PortalState>(() => loadPortalState());
   if (pgState) {
     cachedPortalState = { ...loadPortalState(), ...pgState };
@@ -9236,6 +9331,11 @@ async function startServer() {
   void syncLocalMediaToS3(SUBMISSIONS_MEDIA_DIR).then((count) => {
     if (count > 0) console.log(`[S3] Synced ${count} local submission media file(s) to bucket.`);
   });
+}
+
+// Serve frontend in dev or prod
+async function startServer() {
+  await initPortalRuntime();
 
   const isProdRuntime =
     process.env.NODE_ENV === 'production' ||
@@ -9250,7 +9350,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(SERVER_DIRNAME, 'dist');
     app.use(
       '/assets',
       express.static(path.join(distDir, 'assets'), {
@@ -9321,7 +9421,12 @@ async function startServer() {
 export { app };
 export default app;
 
-if (!process.env.NETLIFY && !process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.NETLIFY_LOCAL) {
+if (
+  !process.env.NETLIFY &&
+  !process.env.AWS_LAMBDA_FUNCTION_NAME &&
+  !process.env.NETLIFY_LOCAL &&
+  process.env.NETLIFY_SERVER_ENTRY !== '1'
+) {
   startServer().catch((err) => {
     console.error('Failed to start server:', err);
     process.exit(1);
