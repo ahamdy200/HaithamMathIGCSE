@@ -5,6 +5,11 @@ import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
 import { CourseClassworkView } from '../components/classroom/CourseClassworkView';
 import { ClassroomMarksGrid } from '../components/classroom/ClassroomMarksGrid';
+import {
+  StudentPortfolioModal,
+  buildStudentPortfolioEntries,
+  summarizeStudentPortfolio,
+} from '../components/classroom/StudentPortfolioModal';
 import { QuizzesEssaysPanel } from '../components/QuizzesEssaysPanel';
 
 const StudentHomeworkPortal = lazy(() =>
@@ -13,7 +18,7 @@ const StudentHomeworkPortal = lazy(() =>
 import { apiUrl, safeParseJson } from '../utils/apiBase';
 import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educatorApi';
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
-import type { QuizDefinition, CourseMajorFolder, TeacherLessonRecord, ClassroomOverviewPayload } from '../types';
+import type { QuizDefinition, CourseMajorFolder, TeacherLessonRecord, ClassroomOverviewPayload, ClassroomRosterStudent } from '../types';
 
 type CourseTab = 'classwork' | 'people' | 'marks' | 'materials' | 'quizzes' | 'homework';
 
@@ -89,6 +94,7 @@ export function CoursePage({
   const [classroomLoading, setClassroomLoading] = useState<boolean>(true);
   const [courseFocusAssignmentId, setCourseFocusAssignmentId] = useState<string | null>(null);
   const [courseFocusSubmissionId, setCourseFocusSubmissionId] = useState<string | null>(null);
+  const [portfolioStudent, setPortfolioStudent] = useState<ClassroomRosterStudent | null>(null);
 
   // Video & Materials Integration state
   const [customVideos, setCustomVideos] = useState<CourseVideo[]>([]);
@@ -885,30 +891,65 @@ export function CoursePage({
               </div>
             ) : (
               <div className="divide-y divide-slate-100 border border-[#DCE5F0] rounded-xl overflow-hidden">
-                {classroomOverview.roster.map((stu) => (
-                  <div
-                    key={stu.studentId}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-[#FAF9F5] transition"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 h-8 rounded-full bg-[#EEF4FA] border border-[#DCE5F0] text-[#163252] flex items-center justify-center font-bold text-xs shrink-0">
-                        {stu.studentName.slice(0, 2).toUpperCase()}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs sm:text-sm font-bold text-[#13294B] truncate">
-                          {stu.studentName}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          @{stu.studentUsername}
-                          {stu.grade ? ` · ${stu.grade}` : ''}
-                        </p>
+                {classroomOverview.roster.map((stu) => {
+                  const portfolioStats = summarizeStudentPortfolio(
+                    buildStudentPortfolioEntries(stu.studentId, classroomOverview.items || [])
+                  );
+                  const gradeRow = (classroomOverview.gradebook?.rows || []).find(
+                    (r) => Number(r.studentId) === Number(stu.studentId)
+                  );
+
+                  return (
+                    <button
+                      key={stu.studentId}
+                      type="button"
+                      onClick={() => setPortfolioStudent(stu)}
+                      className="w-full text-left flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-[#FAF9F5] transition cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-full bg-[#EEF4FA] border border-[#DCE5F0] text-[#163252] flex items-center justify-center font-bold text-xs shrink-0">
+                          {stu.studentName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-bold text-[#13294B] truncate">
+                            {stu.studentName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            @{stu.studentUsername}
+                            {stu.grade ? ` · ${stu.grade}` : ''}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    {isTeacher && stu.email && (
-                      <span className="text-[11px] text-slate-500 font-mono">{stu.email}</span>
-                    )}
-                  </div>
-                ))}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {portfolioStats.total > 0 && (
+                          <>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              {portfolioStats.handedIn}/{portfolioStats.total} Handed In
+                            </span>
+                            {portfolioStats.missing > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                                {portfolioStats.missing} Missed
+                              </span>
+                            )}
+                            {gradeRow?.overallAvg !== null && gradeRow?.overallAvg !== undefined && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF4FA] text-[#163252] border border-[#C5D6E8]">
+                                {gradeRow.overallAvg}% Avg
+                              </span>
+                            )}
+                          </>
+                        )}
+                        {isTeacher && stu.email && (
+                          <span className="hidden md:inline text-[11px] text-slate-500 font-mono">
+                            {stu.email}
+                          </span>
+                        )}
+                        <span className="text-[11px] font-bold text-[#163252] inline-flex items-center gap-0.5 pl-1">
+                          Portfolio <ChevronRight size={13} />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2391,6 +2432,25 @@ export function CoursePage({
           </Suspense>
         </div>
       )}
+      <StudentPortfolioModal
+        student={portfolioStudent}
+        courseName={course.name}
+        items={classroomOverview?.items || []}
+        overallAvg={
+          portfolioStudent
+            ? (classroomOverview?.gradebook?.rows || []).find(
+                (r) => Number(r.studentId) === Number(portfolioStudent.studentId)
+              )?.overallAvg ?? null
+            : null
+        }
+        isTeacher={isTeacher}
+        onClose={() => setPortfolioStudent(null)}
+        onOpenSubmission={(assignmentId, submissionId) => {
+          setCourseFocusAssignmentId(assignmentId);
+          setCourseFocusSubmissionId(submissionId);
+          setActiveTab('homework');
+        }}
+      />
     </div>
   );
 }
