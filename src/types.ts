@@ -240,7 +240,7 @@ export interface PortalNotification {
   lessonId?: string;
   assignmentId?: string;
   quizId?: string;
-  targetView?: 'dashboard' | 'course' | 'homework-studio' | 'progress' | 'assistants-tracker';
+  targetView?: 'dashboard' | 'course' | 'homework-studio' | 'progress' | 'assistants-tracker' | 'admin-console';
   targetTab?: 'materials' | 'quizzes' | 'homework';
   targetSection?: 'lessons' | 'monthly-exams' | 'revisions' | 'past-papers';
   targetItemId?: string;

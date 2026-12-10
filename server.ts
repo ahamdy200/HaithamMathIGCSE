@@ -2374,7 +2374,7 @@ interface PortalNotification {
   lessonId?: string;
   assignmentId?: string;
   quizId?: string;
-  targetView?: 'dashboard' | 'course' | 'homework-studio' | 'progress' | 'assistants-tracker';
+  targetView?: 'dashboard' | 'course' | 'homework-studio' | 'progress' | 'assistants-tracker' | 'admin-console';
   targetTab?: 'materials' | 'quizzes' | 'homework';
   targetSection?: 'lessons' | 'monthly-exams' | 'revisions' | 'past-papers';
   targetItemId?: string;
@@ -6728,13 +6728,16 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       recipientRole: 'teacher' as const,
       courseId: !isTeamRegistration && courseId ? String(courseId) : undefined,
       studentId: nextId,
+      targetView: 'admin-console' as const,
+      targetItemId: String(nextId),
+      actionLabel: 'Review in Roster →',
       title: isTeamRegistration
         ? `New Team Sign-Up: ${cleanFullName}`
         : `New Student Registration: ${cleanFullName}`,
       message: isTeamRegistration
         ? `${cleanFullName} (@${cleanUser}) requested to join Mr. Haitham Hussein Team (Email: ${cleanEmail}, Phone: ${cleanPhone}) and is awaiting your approval.`
         : `${cleanFullName} (@${cleanUser}) registered for ${courseTitle || grade} (Parent Email: ${cleanEmail}, Phone: ${cleanPhone}) and is awaiting your approval.`,
-      type: 'assignment' as const,
+      type: 'report' as const,
       createdAt: new Date().toISOString(),
       readByUserIds: [] as number[],
     },

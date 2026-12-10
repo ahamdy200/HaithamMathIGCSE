@@ -512,6 +512,13 @@ export function Layout() {
       return;
     }
 
+    if (notif.targetView === 'admin-console') {
+      if (isLeadTeacher) {
+        handleSelectView('admin-console');
+      }
+      return;
+    }
+
     if (notif.type === 'submission') {
       if (notif.submissionId) setFocusSubmissionId(notif.submissionId);
       handleSelectView(isAssistant ? 'pending-homework' : 'homework-studio');

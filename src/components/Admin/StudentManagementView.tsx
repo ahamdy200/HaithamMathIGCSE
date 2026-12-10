@@ -147,6 +147,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
   const [pendingDeleteStudent, setPendingDeleteStudent] = useState<DirectorySeatUser | null>(null);
+  const [approvalBusyId, setApprovalBusyId] = useState<number | null>(null);
   const [bulkStatusVal, setBulkStatusVal] = useState<DirectoryEnrollmentStatus>('active');
   const [bulkModeVal, setBulkModeVal] = useState<DirectoryAttendanceMode>('on_campus');
   const [bulkGradeVal, setBulkGradeVal] = useState('');
@@ -198,7 +199,59 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
   }, [refreshAll]);
 
   const students = useMemo(() => allUsers.filter((u) => u.role === 'student'), [allUsers]);
+  const pendingAccounts = useMemo(
+    () =>
+      allUsers.filter(
+        (u) => u.status === 'pending' && (u.role === 'student' || (u.role === 'teacher' && Boolean(u.isAssistant)))
+      ),
+    [allUsers]
+  );
   const parentsCount = useMemo(() => allUsers.filter((u) => u.role === 'parent').length, [allUsers]);
+
+  const handleApprovePendingAccount = async (account: DirectorySeatUser) => {
+    setApprovalBusyId(account.id);
+    setNotice(null);
+    try {
+      const pendingEnr = enrollments.find((e) => e.studentId === account.id);
+      const res = await fetch(apiUrl(`/api/directory/users/${account.id}/approve`), {
+        method: 'POST',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          courseId: pendingEnr?.courseId || account.courseId,
+          courseTitle: pendingEnr?.courseTitle,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setNotice(`Approved & activated ${account.fullName} (@${account.username}).`);
+        await refreshAll();
+      } else {
+        setNotice(data?.error || 'Could not approve registration.');
+      }
+    } catch {
+      setNotice('Network error approving registration.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleDeclinePendingAccount = async (account: DirectorySeatUser) => {
+    setApprovalBusyId(account.id);
+    setNotice(null);
+    try {
+      const res = await deleteDirectoryUser(account.id);
+      if (res.success) {
+        setNotice(`Declined & removed pending registration for ${account.fullName}.`);
+        await refreshAll();
+      } else {
+        setNotice(res.error || 'Could not remove pending registration.');
+      }
+    } catch {
+      setNotice('Network error removing pending registration.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
 
   const enrollmentByStudentId = useMemo(() => {
     const map = new Map<number, CourseEnrollment>();
@@ -907,6 +960,81 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Pending Registrations Waiting for Approval */}
+          {pendingAccounts.length > 0 && (
+            <div className="bg-indigo-50/70 rounded-2xl border border-indigo-200 p-4 sm:p-5 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-indigo-950">
+                    Pending Registrations Waiting for Your Approval ({pendingAccounts.length})
+                  </h3>
+                  <p className="text-xs text-indigo-800/80">
+                    New students and team sign-ups appear here in the roster until you approve them.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {pendingAccounts.map((acc) => {
+                  const pendingEnr = enrollmentByStudentId.get(acc.id);
+                  const isTeamMember = acc.role === 'teacher' && Boolean(acc.isAssistant);
+                  return (
+                    <div
+                      key={acc.id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white border border-indigo-200/80"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {acc.fullName}{' '}
+                          <span className="ml-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700">
+                            @{acc.username}
+                          </span>
+                          {isTeamMember && (
+                            <span className="ml-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-700 text-white">
+                              Team Member
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          {isTeamMember ? (
+                            <>
+                              Role: <strong>Mr. Haitham Hussein Team</strong>
+                              {acc.email ? ` · Email: ${acc.email}` : ''}
+                            </>
+                          ) : (
+                            <>
+                              Requested Class: <strong>{pendingEnr?.courseTitle || acc.grade || 'IGCSE'}</strong>
+                              {acc.email ? ` · Parent Email: ${acc.email}` : ''}
+                            </>
+                          )}
+                          {acc.phone ? ` · Phone: ${acc.phone}` : ''}
+                          {acc.password ? ` · Temp Pass: ${acc.password}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={approvalBusyId === acc.id}
+                          onClick={() => void handleApprovePendingAccount(acc)}
+                          className="px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-xs font-bold transition disabled:opacity-60"
+                        >
+                          {approvalBusyId === acc.id ? 'Approving...' : 'Approve & Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={approvalBusyId === acc.id}
+                          onClick={() => void handleDeclinePendingAccount(acc)}
+                          className="px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 text-xs font-semibold transition disabled:opacity-60"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Roster Display */}
           {loading ? (

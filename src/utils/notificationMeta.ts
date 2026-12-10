@@ -62,6 +62,14 @@ const BADGE_MAP: Record<PortalNotificationType, NotificationBadgeStyle> = {
 export function getNotificationMeta(notif: PortalNotification): NotificationBadgeStyle & {
   actionLabel: string;
 } {
+  if (notif.targetView === 'admin-console') {
+    return {
+      label: 'Roster',
+      pillClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+      defaultActionLabel: 'Review in Roster →',
+      actionLabel: notif.actionLabel || 'Review in Roster →',
+    };
+  }
   const base = BADGE_MAP[notif.type] || BADGE_MAP.report;
   return {
     ...base,
