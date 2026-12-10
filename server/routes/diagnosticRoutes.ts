@@ -226,25 +226,8 @@ export function registerDiagnosticRoutes(app: Express, deps: DiagnosticRouteDeps
     session.evaluation = evaluation;
     savePortalState(state);
 
-    // Optional private educator email notification (never sent to student)
-    const educatorEmail = String(
-      process.env.EDUCATOR_NOTIFICATION_EMAIL || process.env.RESEND_REPLY_TO || 'Ahmed.amin22@yahoo.com'
-    ).trim();
-    const resendCfg = getResendConfig();
-    if (resendCfg && educatorEmail && !isPlaceholderEmail(educatorEmail)) {
-      void sendResendEmail({
-        to: educatorEmail,
-        subject: `[Private Diagnostic] ${session.studentName} · ${evaluation.percentage}% · ${evaluation.recommendedLevel}`,
-        html: `<div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;padding:20px;border:1px solid #d3dfec;border-radius:14px;color:#13294b;">
-          <p style="font-size:11px;font-weight:700;text-transform:uppercase;color:#2563eb;margin:0 0 6px;">Private Educator Diagnostic Report</p>
-          <h2 style="margin:0 0 10px;">${escapeHtml(session.studentName)} — ${escapeHtml(evaluation.trackTitle)}</h2>
-          <p style="font-size:14px;"><strong>Score:</strong> ${evaluation.earnedMarks} / ${evaluation.totalMarks} (${evaluation.percentage}%) · ${evaluation.correctCount}/${evaluation.totalQuestions} correct</p>
-          <p style="font-size:14px;"><strong>Recommended Placement:</strong> ${escapeHtml(evaluation.recommendedLevel)}</p>
-          <p style="font-size:12px;color:#475569;">Log into your Teacher Dashboard to inspect the full topic breakdown and question-by-question answers.</p>
-        </div>`,
-        text: `Private Diagnostic Report: ${session.studentName} (${evaluation.trackTitle}) scored ${evaluation.earnedMarks}/${evaluation.totalMarks} (${evaluation.percentage}%). Recommended Placement: ${evaluation.recommendedLevel}.`,
-      }).catch(() => {});
-    }
+    // Educator views all diagnostic results directly in the Teacher Dashboard;
+    // skip external educator email to preserve the 100/day Resend quota for parent emails.
 
     // Intentionally return NO score, NO answers, NO placement to the student.
     return res.json({

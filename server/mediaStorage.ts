@@ -12,13 +12,58 @@ function isNetlifyBlobsConfigured(): boolean {
   );
 }
 
-function getBlobsStoreSafe() {
+function getBlobsStoreSafe(storeName = 'submission-media') {
   if (!isNetlifyBlobsConfigured()) return null;
   try {
-    return getNetlifyBlobStore('submission-media');
+    return getNetlifyBlobStore(storeName);
   } catch {
     return null;
   }
+}
+
+export async function saveCourseMaterialFile(
+  mediaDir: string,
+  fileName: string,
+  buf: Buffer
+): Promise<void> {
+  fs.mkdirSync(mediaDir, { recursive: true });
+  fs.writeFileSync(path.join(mediaDir, fileName), buf);
+  const blobStore = getBlobsStoreSafe('course-materials');
+  if (blobStore) {
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    await blobStore.set(fileName, ab).catch((err: any) => {
+      console.warn(`[Netlify Blobs Material Upload Warning] ${fileName}:`, err?.message || err);
+    });
+  }
+}
+
+export async function loadCourseMaterialFile(
+  mediaDir: string,
+  fileName: string
+): Promise<Buffer | null> {
+  const localPath = path.resolve(mediaDir, fileName);
+  if (localPath.startsWith(path.resolve(mediaDir) + path.sep) && fs.existsSync(localPath)) {
+    return fs.readFileSync(localPath);
+  }
+  const blobStore = getBlobsStoreSafe('course-materials');
+  if (blobStore) {
+    try {
+      const ab = await blobStore.get(fileName, { type: 'arrayBuffer' });
+      if (ab && ab.byteLength > 0) {
+        const buf = Buffer.from(ab);
+        try {
+          fs.mkdirSync(mediaDir, { recursive: true });
+          fs.writeFileSync(localPath, buf);
+        } catch {
+          // ignore local /tmp cache write errors
+        }
+        return buf;
+      }
+    } catch {
+      // ignore blob read errors
+    }
+  }
+  return null;
 }
 
 export interface SubmissionMediaPayload {

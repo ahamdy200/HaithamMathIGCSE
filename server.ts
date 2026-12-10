@@ -34,8 +34,10 @@ import { registerSecurityAndCorsMiddleware } from './server/securityHeaders';
 import {
   computeDataStorageFootprint,
   deleteSubmissionMedia as removeCompressedMedia,
+  loadCourseMaterialFile,
   loadSubmissionMedia as readCompressedMedia,
   loadSubmissionMediaAsync as readCompressedMediaAsync,
+  saveCourseMaterialFile,
   saveSubmissionMedia as writeCompressedMedia,
   syncLocalMediaToS3,
 } from './server/mediaStorage';
@@ -3971,7 +3973,8 @@ async function sendAssignmentEmailViaResend(
   const html = buildAssignmentEmailHtml(assignmentRec, dueFormatted);
 
   const text = `New Homework Assigned: ${assignmentRec.title} (${assignmentRec.courseTitle})\nDue: ${dueFormatted}\nInstructions: ${assignmentRec.instructions || 'Complete all assigned questions neatly.'}\nPortal: ${portalUrl}`;
-  const dispatched = await dispatchPortalEmail({ to: toEmail.trim(), subject, html, text });
+  const defaultFrom =
+    process.env.RESEND_FROM_EMAIL?.trim() || 'Mr. Haitham Hussien <noreply@mr-haithamhussein.com>';
 
   const record: OutboxEmailRecord = {
     id: `mail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3980,13 +3983,12 @@ async function sendAssignmentEmailViaResend(
     studentId,
     studentName,
     to: toEmail.trim(),
-    from: dispatched.from,
+    from: defaultFrom,
     subject,
     html,
-    provider: dispatched.provider,
-    status: dispatched.status,
-    resendId: dispatched.resendId,
-    note: dispatched.note,
+    provider: 'local-preview',
+    status: 'logged_locally',
+    note: 'Skipped external email to preserve 100/day Resend quota (parents-only report emails enabled).',
   };
 
   state.outbox = [record, ...(state.outbox || [])].slice(0, 200);
@@ -5190,14 +5192,14 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     note: mailRecord.note,
   };
 
-  // Modular student/parent notification hook (uses Gmail SMTP when GMAIL_USER + GMAIL_APP_PASSWORD are set, else Resend placeholder)
+  // Parent-only email notification hook (never duplicates to student email to save 100/day Resend quota)
   const dirStudent = (state.directoryUsers || []).find((u) => Number(u.id) === Number(sub.studentId));
   const notificationHook = await notifyStudentHomeworkGraded(
     sub.studentId,
     sub.id,
     {
       studentName: sub.studentName,
-      studentEmail: dirStudent?.email || null,
+      studentEmail: null,
       parentEmail:
         parentEmail || dirStudent?.parentEmail || state.parentEmails?.[String(sub.studentId)] || null,
       lessonName: sub.assignment,
@@ -5946,13 +5948,17 @@ app.delete('/api/courses/:courseId/folders', requireLeadTeacherAuth, (req: Reque
   return res.json({ success: true, folders });
 });
 
-app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) => {
+app.get('/api/course-materials/file/:fileName', async (req: Request, res: Response) => {
   ensureDataDirs();
   const rawName = path.basename(decodeURIComponent(req.params.fileName || ''));
   const safeFile = rawName.replace(/["\\\r\n]/g, '_');
   const resolvedBase = path.resolve(COURSE_MATERIALS_DIR);
   const filePath = path.resolve(resolvedBase, rawName);
-  if (!rawName || !filePath.startsWith(resolvedBase + path.sep) || !fs.existsSync(filePath)) {
+  if (!rawName || !filePath.startsWith(resolvedBase + path.sep)) {
+    return res.status(404).send('Material file not found.');
+  }
+  const fileBuf = await loadCourseMaterialFile(COURSE_MATERIALS_DIR, rawName);
+  if (!fileBuf) {
     return res.status(404).send('Material file not found.');
   }
 
@@ -6004,7 +6010,7 @@ app.get('/api/course-materials/file/:fileName', (req: Request, res: Response) =>
   const forceDownload = req.query.download === '1' || req.query.download === 'true';
   res.setHeader('Content-Type', mime);
   res.setHeader('Content-Disposition', `${forceDownload ? 'attachment' : 'inline'}; filename="${safeFile}"`);
-  return res.sendFile(filePath);
+  return res.send(fileBuf);
 });
 
 app.get('/api/quizzes', requirePortalAuth, (req: Request, res: Response) => {
@@ -8584,39 +8590,95 @@ function sanitizeLessonForRole(lesson: any, isTeacher: boolean) {
   return rest;
 }
 
-app.post('/api/lessons/upload', requireLeadTeacherAuth, (req: Request, res: Response) => {
-  try {
-    ensureDataDirs();
-    const { fileBase64, fileName, isModelAnswer } = req.body || {};
-    if (!fileBase64 || typeof fileBase64 !== 'string') {
-      return res.status(400).json({ success: false, error: 'Please select a file to upload.' });
+app.post(
+  '/api/lessons/upload',
+  requireLeadTeacherAuth,
+  express.raw({ type: 'application/octet-stream', limit: '25mb' }),
+  async (req: Request, res: Response) => {
+    try {
+      ensureDataDirs();
+      const isModelAnswerHeader = req.header('X-Is-Model-Answer') === '1';
+      let buffer: Buffer;
+      let ext: string;
+      let safeBase: string;
+      let resolvedFileName: string;
+      let isModelAnswerFlag: boolean;
+
+      if (Buffer.isBuffer(req.body)) {
+        const rawHeaderName = req.header('X-File-Name')
+          ? decodeURIComponent(String(req.header('X-File-Name')))
+          : 'lesson_file.pdf';
+        buffer = req.body;
+        if (buffer.length === 0) {
+          return res.status(400).json({ success: false, error: 'Uploaded file appears empty.' });
+        }
+        if (buffer.length > MAX_UPLOAD_BYTES) {
+          return res.status(400).json({
+            success: false,
+            error: `Uploaded file exceeds the ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB limit.`,
+          });
+        }
+        const rawExt = path.extname(rawHeaderName).toLowerCase();
+        ext = rawExt || (buffer.subarray(0, 5).toString('ascii') === '%PDF-' ? '.pdf' : '');
+        if (!ext || !ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+          return res.status(400).json({
+            success: false,
+            error: `Unsupported file type (${rawExt || 'unknown'}).`,
+          });
+        }
+        if (!hasValidMagicBytes(buffer, ext)) {
+          return res.status(400).json({
+            success: false,
+            error: `File contents do not match the ${ext} file format.`,
+          });
+        }
+        safeBase =
+          rawHeaderName
+            .replace(/\.[^.]+$/, '')
+            .replace(/[^a-zA-Z0-9._-]+/g, '_')
+            .replace(/\.{2,}/g, '_')
+            .slice(0, 60) || 'file';
+        resolvedFileName = rawHeaderName;
+        isModelAnswerFlag = isModelAnswerHeader;
+      } else {
+        const { fileBase64, fileName, isModelAnswer } = req.body || {};
+        if (!fileBase64 || typeof fileBase64 !== 'string') {
+          return res.status(400).json({ success: false, error: 'Please select a file to upload.' });
+        }
+        const decoded = validateAndDecodeUploadBase64(
+          fileBase64,
+          String(fileName || 'lesson_file.pdf'),
+          ALLOWED_UPLOAD_EXTENSIONS,
+          MAX_UPLOAD_BYTES
+        );
+        if (decoded.ok === false) {
+          return res.status(400).json({ success: false, error: decoded.error });
+        }
+        buffer = decoded.buffer;
+        ext = decoded.ext;
+        safeBase = decoded.safeBase;
+        resolvedFileName = String(fileName || `${safeBase}${ext}`).trim();
+        isModelAnswerFlag = Boolean(isModelAnswer);
+      }
+
+      const prefix = isModelAnswerFlag ? 'lesson_key' : 'lesson_file';
+      const storedFileName = `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${safeBase}${ext}`;
+      await saveCourseMaterialFile(COURSE_MATERIALS_DIR, storedFileName, buffer);
+      const url = `/api/course-materials/file/${encodeURIComponent(storedFileName)}`;
+      return res.json({
+        success: true,
+        url,
+        fileName: resolvedFileName,
+        storedFileName,
+        size: formatFileSizeBytes(buffer.length),
+        isModelAnswer: isModelAnswerFlag,
+      });
+    } catch (err: any) {
+      console.error('Failed to upload lesson file:', err);
+      return res.status(500).json({ success: false, error: err?.message || 'Failed to upload file.' });
     }
-    const decoded = validateAndDecodeUploadBase64(
-      fileBase64,
-      String(fileName || 'lesson_file.pdf'),
-      ALLOWED_UPLOAD_EXTENSIONS,
-      MAX_UPLOAD_BYTES
-    );
-    if (decoded.ok === false) {
-      return res.status(400).json({ success: false, error: decoded.error });
-    }
-    const prefix = Boolean(isModelAnswer) ? 'lesson_key' : 'lesson_file';
-    const storedFileName = `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${decoded.safeBase}${decoded.ext}`;
-    fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedFileName), decoded.buffer);
-    const url = `/api/course-materials/file/${encodeURIComponent(storedFileName)}`;
-    return res.json({
-      success: true,
-      url,
-      fileName: String(fileName || `${decoded.safeBase}${decoded.ext}`).trim(),
-      storedFileName,
-      size: formatFileSizeBytes(decoded.buffer.length),
-      isModelAnswer: Boolean(isModelAnswer),
-    });
-  } catch (err: any) {
-    console.error('Failed to upload lesson file:', err);
-    return res.status(500).json({ success: false, error: err?.message || 'Failed to upload file.' });
   }
-});
+);
 
 app.get('/api/lessons', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;

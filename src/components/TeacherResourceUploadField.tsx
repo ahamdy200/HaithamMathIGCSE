@@ -55,30 +55,41 @@ export const FileOrLinkField: React.FC<FileOrLinkFieldProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 25 * 1024 * 1024) {
-      onError('File exceeds the 25 MB upload limit.');
+    if (file.size > 20 * 1024 * 1024) {
+      onError('File exceeds the 20 MB upload limit.');
       return;
     }
     setUploading(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
     try {
-      const fileBase64 = await readFileAsDataUrl(file);
+      const headers = new Headers(educatorAuthHeaders());
+      headers.set('Content-Type', 'application/octet-stream');
+      headers.set('X-File-Name', encodeURIComponent(file.name));
+      headers.set('X-Is-Model-Answer', isModelAnswer ? '1' : '0');
+
       const res = await fetch(apiUrl('/api/lessons/upload'), {
         method: 'POST',
-        headers: educatorAuthHeaders(),
-        body: JSON.stringify({
-          fileBase64,
-          fileName: file.name,
-          isModelAnswer,
-        }),
+        headers,
+        body: file,
+        signal: controller.signal,
       });
       const parsed = await safeParseJson<{ url?: string; fileName?: string; error?: string }>(res);
       if (!parsed.ok || !parsed.data?.url) {
+        if (res.status === 504 || res.status === 413) {
+          throw new Error('Upload timed out or file is too large for web upload. Please use a smaller/compressed PDF (under 6 MB).');
+        }
         throw new Error(parsed.error || parsed.data?.error || 'Upload failed.');
       }
       onChange(String(parsed.data.url), String(parsed.data.fileName || file.name));
     } catch (err: any) {
-      onError(err?.message || 'Could not upload file.');
+      if (err?.name === 'AbortError') {
+        onError('Upload timed out. Please check your connection or compress the PDF under 6 MB.');
+      } else {
+        onError(err?.message || 'Could not upload file.');
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       setUploading(false);
     }
   };
