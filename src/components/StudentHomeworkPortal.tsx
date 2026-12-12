@@ -910,7 +910,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       } else {
         loadAssignments();
       }
-    }, 8000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [isTeacher, loadAssignments, loadPortalNotifications, loadSubmissions]);
 

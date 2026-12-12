@@ -73,6 +73,14 @@ export async function initPostgresStateStore<T>(
       );
     `);
 
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS portal_files (
+        key TEXT PRIMARY KEY,
+        data BYTEA NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
     const existing = await db.query<{ state: T; updated_at: Date }>(
       'SELECT state, updated_at FROM portal_app_state WHERE key = $1 LIMIT 1',
       ['primary']
@@ -160,4 +168,65 @@ export function getPostgresStatus() {
     lastSavedAt: pgLastSavedAt,
     lastError: pgLastError,
   };
+}
+
+let filesTableEnsured = false;
+
+async function ensurePortalFilesTable(db: Pool): Promise<void> {
+  if (filesTableEnsured) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS portal_files (
+      key TEXT PRIMARY KEY,
+      data BYTEA NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  filesTableEnsured = true;
+}
+
+export async function savePostgresFile(key: string, data: Buffer): Promise<boolean> {
+  const db = getPool();
+  if (!db || !key) return false;
+  try {
+    await ensurePortalFilesTable(db);
+    await db.query(
+      `INSERT INTO portal_files (key, data, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      [key, data]
+    );
+    return true;
+  } catch (err: any) {
+    console.warn(`[Postgres File Save Warning] ${key}:`, err?.message || err);
+    return false;
+  }
+}
+
+export async function loadPostgresFile(key: string): Promise<Buffer | null> {
+  const db = getPool();
+  if (!db || !key) return null;
+  try {
+    await ensurePortalFilesTable(db);
+    const res = await db.query<{ data: Buffer }>(
+      'SELECT data FROM portal_files WHERE key = $1 LIMIT 1',
+      [key]
+    );
+    const row = res.rows[0];
+    if (!row?.data) return null;
+    return Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data);
+  } catch (err: any) {
+    console.warn(`[Postgres File Load Warning] ${key}:`, err?.message || err);
+    return null;
+  }
+}
+
+export async function deletePostgresFile(key: string): Promise<void> {
+  const db = getPool();
+  if (!db || !key) return;
+  try {
+    await ensurePortalFilesTable(db);
+    await db.query('DELETE FROM portal_files WHERE key = $1', [key]);
+  } catch {
+    // ignore delete errors
+  }
 }

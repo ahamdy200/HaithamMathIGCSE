@@ -264,7 +264,7 @@ export function Layout() {
       if (typeof document === 'undefined' || !document.hidden) {
         loadNotifications();
       }
-    }, 8000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [loadNotifications]);
 

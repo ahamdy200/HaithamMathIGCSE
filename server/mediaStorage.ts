@@ -2,6 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { getStore as getNetlifyBlobStore } from '@netlify/blobs';
+import {
+  isPostgresConfigured,
+  savePostgresFile,
+  loadPostgresFile,
+  deletePostgresFile,
+} from './db/postgresStore';
 
 function isNetlifyBlobsConfigured(): boolean {
   return Boolean(
@@ -34,6 +40,8 @@ export async function saveCourseMaterialFile(
     await blobStore.set(fileName, ab).catch((err: any) => {
       console.warn(`[Netlify Blobs Material Upload Warning] ${fileName}:`, err?.message || err);
     });
+  } else if (isPostgresConfigured()) {
+    await savePostgresFile(`course-materials/${fileName}`, buf);
   }
 }
 
@@ -61,6 +69,18 @@ export async function loadCourseMaterialFile(
       }
     } catch {
       // ignore blob read errors
+    }
+  }
+  if (isPostgresConfigured()) {
+    const pgBuf = await loadPostgresFile(`course-materials/${fileName}`);
+    if (pgBuf && pgBuf.length > 0) {
+      try {
+        fs.mkdirSync(mediaDir, { recursive: true });
+        fs.writeFileSync(localPath, pgBuf);
+      } catch {
+        // ignore local cache write errors
+      }
+      return pgBuf;
     }
   }
   return null;
@@ -217,6 +237,8 @@ export function saveSubmissionMedia(
       .catch((err) => {
         console.warn(`[S3 Media Upload Warning] ${safeId}:`, err?.message || err);
       });
+  } else if (!blobStore && isPostgresConfigured()) {
+    void savePostgresFile(s3KeyFor(safeId), compressed);
   }
 }
 
@@ -270,28 +292,52 @@ export async function loadSubmissionMediaAsync(
   }
 
   const s3 = isS3MediaConfigured() ? await getS3Client() : null;
-  if (!safeId || !s3) return null;
-
-  try {
-    const { GetObjectCommand } = s3.sdk;
-    const resp = await s3.client.send(
-      new GetObjectCommand({
-        Bucket: s3.bucket,
-        Key: s3KeyFor(safeId),
-      })
-    );
-    const bytes = await resp.Body?.transformToByteArray();
-    if (!bytes || bytes.length === 0) return null;
-    const buf = Buffer.from(bytes);
-    const raw =
-      buf[0] === 0x1f && buf[1] === 0x8b
-        ? zlib.gunzipSync(buf).toString('utf-8')
-        : buf.toString('utf-8');
-    const parsed = JSON.parse(raw) as SubmissionMediaPayload;
-    return parsed;
-  } catch {
-    return null;
+  if (safeId && s3) {
+    try {
+      const { GetObjectCommand } = s3.sdk;
+      const resp = await s3.client.send(
+        new GetObjectCommand({
+          Bucket: s3.bucket,
+          Key: s3KeyFor(safeId),
+        })
+      );
+      const bytes = await resp.Body?.transformToByteArray();
+      if (bytes && bytes.length > 0) {
+        const buf = Buffer.from(bytes);
+        const raw =
+          buf[0] === 0x1f && buf[1] === 0x8b
+            ? zlib.gunzipSync(buf).toString('utf-8')
+            : buf.toString('utf-8');
+        return JSON.parse(raw) as SubmissionMediaPayload;
+      }
+    } catch {
+      // fall through to Postgres
+    }
   }
+
+  if (safeId && isPostgresConfigured()) {
+    try {
+      const buf = await loadPostgresFile(s3KeyFor(safeId));
+      if (buf && buf.length > 0) {
+        const raw =
+          buf[0] === 0x1f && buf[1] === 0x8b
+            ? zlib.gunzipSync(buf).toString('utf-8')
+            : buf.toString('utf-8');
+        const parsed = JSON.parse(raw) as SubmissionMediaPayload;
+        try {
+          fs.mkdirSync(mediaDir, { recursive: true });
+          fs.writeFileSync(path.join(mediaDir, `${safeId}.json.gz`), buf);
+        } catch {
+          // ignore cache write errors
+        }
+        return parsed;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export function deleteSubmissionMedia(mediaDir: string, id: string): void {
@@ -320,6 +366,10 @@ export function deleteSubmissionMedia(mediaDir: string, id: string): void {
       .catch(() => {
         // ignore S3 delete errors
       });
+  }
+
+  if (!blobStore && !isS3MediaConfigured() && isPostgresConfigured()) {
+    void deletePostgresFile(s3KeyFor(safeId));
   }
 
   removeLocalMediaFiles(mediaDir, safeId);

@@ -316,7 +316,7 @@ export function DashboardPage({
       if (typeof document === 'undefined' || !document.hidden) {
         loadTeacherData();
       }
-    }, 10000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [loadTeacherData, loadParentData, isTeacher]);
 
@@ -352,7 +352,7 @@ export function DashboardPage({
       if (typeof document === 'undefined' || !document.hidden) {
         loadStudentAssignedWork();
       }
-    }, 10000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [loadStudentAssignedWork, isTeacher, enrollment?.status, enrollment?.courseId]);
 

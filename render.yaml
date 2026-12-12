@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: haitham-igcse-portal
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: APP_URL
+        value: https://mr-haithamhussein.com
+      - key: RESEND_FROM_EMAIL
+        value: "Mr. Haitham Hussien <noreply@mr-haithamhussein.com>"
+      - key: RESEND_REPLY_TO
+        value: Ahmed.amin22@yahoo.com
+      - key: EDUCATOR_NOTIFICATION_EMAIL
+        value: Ahmed.amin22@yahoo.com
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EDUCATOR_JWT_SECRET
+        generateValue: true
