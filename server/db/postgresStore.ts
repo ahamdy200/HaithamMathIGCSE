@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { attachDatabasePool } from '@neon/functions';
 
 let pool: Pool | null = null;
 let pgReady = false;
@@ -41,11 +42,12 @@ function getPool(): Pool | null {
       connectionString.includes('.railway.internal');
     pool = new Pool({
       connectionString,
-      max: 10,
+      max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
       ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),
     });
+    attachDatabasePool(pool);
     pool.on('error', (err) => {
       pgLastError = err?.message || 'Postgres pool error';
       console.warn('[Postgres Pool Error]', pgLastError);

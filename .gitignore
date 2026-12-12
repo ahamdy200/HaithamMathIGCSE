@@ -19,3 +19,4 @@ coverage/
 
 # Local Netlify folder
 .netlify
+.neon

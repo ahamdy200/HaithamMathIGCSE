@@ -30,7 +30,7 @@ jobs:
       - run: npm run build
         env:
           GITHUB_PAGES: "true"
-          VITE_API_BASE_URL: "https://haitham-math-api-production.up.railway.app"
+          VITE_API_BASE_URL: "https://br-fragrant-tree-bguvddvo-api.compute.c-9.eu-central-1.aws.neon.tech"
       - run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v3
         with:

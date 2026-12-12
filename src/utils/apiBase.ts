@@ -1,5 +1,6 @@
 const STORAGE_KEY = 'haitham_api_base_url';
-const DEFAULT_GITHUB_PAGES_API_BASE = 'https://haitham-math-api-production.up.railway.app';
+const DEFAULT_PRODUCTION_API_BASE =
+  'https://br-fragrant-tree-bguvddvo-api.compute.c-9.eu-central-1.aws.neon.tech';
 
 function normalizeBaseUrl(raw?: string | null): string {
   if (!raw) return '';
@@ -23,8 +24,12 @@ export function getApiBaseUrl(): string {
 
   try {
     const host = window.location.hostname;
-    if (host.endsWith('github.io')) {
-      return DEFAULT_GITHUB_PAGES_API_BASE;
+    if (
+      host.endsWith('github.io') ||
+      host === 'mr-haithamhussein.com' ||
+      host === 'www.mr-haithamhussein.com'
+    ) {
+      return DEFAULT_PRODUCTION_API_BASE;
     }
   } catch {
     // Ignore window access failures

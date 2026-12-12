@@ -61,7 +61,10 @@ export function registerSecurityAndCorsMiddleware(app: Express): void {
       res.header('Vary', 'Origin');
     }
     res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Educator-Token, Idempotency-Key');
+    res.header(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Educator-Token, Idempotency-Key, X-File-Name, X-Is-Model-Answer'
+    );
     res.header('Access-Control-Expose-Headers', 'X-Response-Time-Ms');
     if (req.method === 'OPTIONS') {
       if (origin && !isAllowedCorsOrigin(origin, allowedOriginSet)) {

@@ -478,9 +478,11 @@ const IS_NETLIFY_RUNTIME = Boolean(
     process.env.NETLIFY_BLOBS_CONTEXT
 );
 
+const IS_NEON_FUNCTION = process.env.NEON_FUNCTION_ENTRY === '1';
+
 const PORTAL_DATA_ROOT = path.resolve(
   process.env.PORTAL_DATA_DIR ||
-    (IS_NETLIFY_RUNTIME ? '/tmp/portal-data' : path.join(SERVER_DIRNAME, 'data'))
+    (IS_NETLIFY_RUNTIME || IS_NEON_FUNCTION ? '/tmp/portal-data' : path.join(SERVER_DIRNAME, 'data'))
 );
 const ACTIVE_MODEL_KEY_FILE = path.join(PORTAL_DATA_ROOT, 'active-model-key.json');
 
@@ -9747,7 +9749,8 @@ if (
   !process.env.NETLIFY &&
   !process.env.AWS_LAMBDA_FUNCTION_NAME &&
   !process.env.NETLIFY_LOCAL &&
-  process.env.NETLIFY_SERVER_ENTRY !== '1'
+  process.env.NETLIFY_SERVER_ENTRY !== '1' &&
+  process.env.NEON_FUNCTION_ENTRY !== '1'
 ) {
   startServer().catch((err) => {
     console.error('Failed to start server:', err);
