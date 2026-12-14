@@ -1,3 +1,4 @@
+// Neon Functions API entrypoint
 import type { AddressInfo } from 'net';
 
 process.env.NEON_FUNCTION_ENTRY = '1';
