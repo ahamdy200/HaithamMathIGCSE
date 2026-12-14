@@ -6897,6 +6897,22 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   }
 
   const state = loadPortalState();
+  const normalizedGrade = String(grade || 'Year 9').trim();
+  const normalizedName = cleanFullName.toLowerCase().replace(/\s+/g, ' ');
+  if (!isTeamRegistration) {
+    const duplicateStudent = (state.directoryUsers || []).some(
+      (u) =>
+        u.role === 'student' &&
+        String(u.fullName || '').trim().toLowerCase().replace(/\s+/g, ' ') === normalizedName &&
+        String(u.grade || '').trim().toLowerCase() === normalizedGrade.toLowerCase()
+    );
+    if (duplicateStudent) {
+      return res.status(409).json({
+        success: false,
+        error: `A student named "${cleanFullName}" is already registered in ${normalizedGrade}. Please sign in or contact Mr. Haitham's team.`,
+      });
+    }
+  }
   let cleanUser = String(username || '').trim();
   let cleanPass = String(password || '').trim();
 
