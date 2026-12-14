@@ -112,6 +112,18 @@ const ai = new GoogleGenAI({
 });
 
 // Health check endpoint
+app.post('/api/admin/reload-state', requireLeadTeacherAuth, async (_req: Request, res: Response) => {
+  await initPortalRuntime();
+  const state = loadPortalState();
+  return res.json({
+    success: true,
+    submissions: (state.submissions || []).length,
+    lessons: (state.lessons || []).length,
+    assignments: (state.assignments || []).length,
+    students: (state.directoryUsers || []).filter((u) => u.role === 'student').length,
+  });
+});
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
