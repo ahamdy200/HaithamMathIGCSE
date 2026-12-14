@@ -4655,7 +4655,7 @@ app.get('/api/enrollments', requirePortalAuth, (req: Request, res: Response) => 
     return res.status(403).json({ success: false, error: 'Educator authentication required.' });
   }
   const enrollments = Object.values(state.enrollments).sort((a, b) =>
-    b.requestedAt.localeCompare(a.requestedAt)
+    String(b.requestedAt || '').localeCompare(String(a.requestedAt || ''))
   );
   return res.json({ success: true, enrollments });
 });
