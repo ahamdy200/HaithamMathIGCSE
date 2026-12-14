@@ -6887,12 +6887,12 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
         : 'A valid parent email address is required.',
     });
   }
-  if (cleanPhone.replace(/\D/g, '').length < 8) {
+  if (!/^\+\d/.test(cleanPhone) || cleanPhone.replace(/\D/g, '').length < 8) {
     return res.status(400).json({
       success: false,
       error: isTeamRegistration
-        ? 'A valid phone / WhatsApp number is required (at least 8 digits).'
-        : 'A valid parent or student phone / WhatsApp number is required (at least 8 digits).',
+        ? 'A valid phone / WhatsApp number with country code (e.g. +20...) is required.'
+        : 'A valid parent or student phone / WhatsApp number with country code (e.g. +20...) is required.',
     });
   }
 

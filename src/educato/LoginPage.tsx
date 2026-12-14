@@ -168,8 +168,8 @@ export function LoginPage({
         setIsSubmitting(false);
         return;
       }
-      if (trimmedPhone.replace(/\D/g, '').length < 8) {
-        setError('Please enter a valid phone / WhatsApp number (at least 8 digits).');
+      if (!/^\+\d/.test(trimmedPhone) || trimmedPhone.replace(/\D/g, '').length < 8) {
+        setError('Please include the country code (e.g. +20 10...) with at least 8 digits.');
         setIsSubmitting(false);
         return;
       }
@@ -692,7 +692,7 @@ export function LoginPage({
                         </div>
                         <div>
                           <label htmlFor="reg-phone" className="block text-xs font-medium text-gray-700 mb-1">
-                            Phone / WhatsApp <span className="text-red-500">*</span>
+                            Phone / WhatsApp <span className="text-gray-500 font-normal">(country code)</span> <span className="text-red-500">*</span>
                           </label>
                           <input
                             id="reg-phone"
@@ -700,7 +700,7 @@ export function LoginPage({
                             value={regPhone}
                             onChange={(e) => setRegPhone(e.target.value)}
                             className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
-                            placeholder="+20 1..."
+                            placeholder="+20 1012345678"
                             autoComplete="tel"
                             required
                           />
