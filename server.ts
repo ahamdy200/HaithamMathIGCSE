@@ -4903,6 +4903,88 @@ app.post('/api/submissions', requirePortalAuth, async (req: Request, res: Respon
 });
 
 // GET homework submissions (authenticated: educators see inbox; students/parents see only their own records)
+app.get('/api/leaderboard', requirePortalAuth, (req: Request, res: Response) => {
+  const actor = (req as any).portalActor as PortalActor;
+  const state = loadPortalState();
+
+  let targetCourseId = req.query.courseId ? String(req.query.courseId).trim() : '';
+  if (actor.role === 'student' && actor.studentId) {
+    const enr = state.enrollments?.[String(actor.studentId)];
+    targetCourseId = enr?.courseId || targetCourseId;
+  }
+
+  // Current week window (Monday 00:00:00 UTC to Sunday 23:59:59 UTC)
+  const now = new Date();
+  const day = now.getUTCDay(); // 0=Sun, 1=Mon...
+  const diffToMon = (day + 6) % 7;
+  const weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - diffToMon, 0, 0, 0, 0));
+  const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000 - 1);
+
+  const byStudent = new Map<number, {
+    studentId: number;
+    studentName: string;
+    earnedMarks: number;
+    totalMarks: number;
+    homeworkMarks: number;
+    quizMarks: number;
+    examMarks: number;
+    itemsCount: number;
+  }>();
+
+  let resolvedCourseTitle = targetCourseId;
+  for (const sub of state.submissions || []) {
+    if (sub.status !== 'graded') continue;
+    if (targetCourseId && sub.courseId !== targetCourseId) continue;
+    const ts = new Date(sub.publishedAt || sub.submittedAt || 0).getTime();
+    if (!Number.isFinite(ts) || ts < weekStart.getTime() || ts > weekEnd.getTime()) continue;
+
+    if (sub.courseTitle) resolvedCourseTitle = sub.courseTitle;
+    const report = sub.publishedReport || sub.draftReport;
+    const earned = Number(report?.earnedMarks ?? 0);
+    const total = Number(report?.totalMarks ?? 0);
+    const kind = String(sub.assignmentKind || report?.assignmentKind || 'homework').toLowerCase();
+
+    const prev = byStudent.get(sub.studentId) || {
+      studentId: sub.studentId,
+      studentName: sub.studentName || `Student ${sub.studentId}`,
+      earnedMarks: 0,
+      totalMarks: 0,
+      homeworkMarks: 0,
+      quizMarks: 0,
+      examMarks: 0,
+      itemsCount: 0,
+    };
+    prev.earnedMarks += Number.isFinite(earned) ? earned : 0;
+    prev.totalMarks += Number.isFinite(total) ? total : 0;
+    if (kind === 'quiz') prev.quizMarks += earned;
+    else if (kind === 'monthly_exam' || kind === 'exam') prev.examMarks += earned;
+    else prev.homeworkMarks += earned;
+    prev.itemsCount += 1;
+    byStudent.set(sub.studentId, prev);
+  }
+
+  const ranked = Array.from(byStudent.values())
+    .map((entry) => ({
+      ...entry,
+      percentage: entry.totalMarks > 0 ? Math.round((entry.earnedMarks / entry.totalMarks) * 100) : 0,
+    }))
+    .sort((a, b) => b.earnedMarks - a.earnedMarks || b.percentage - a.percentage)
+    .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+
+  const myStats = actor.studentId ? ranked.find((r) => r.studentId === actor.studentId) || null : null;
+
+  return res.json({
+    success: true,
+    courseId: targetCourseId,
+    courseTitle: resolvedCourseTitle || 'Your Class',
+    weekStart: weekStart.toISOString(),
+    weekEnd: weekEnd.toISOString(),
+    winner: ranked[0] || null,
+    myStats,
+    topStudents: ranked.slice(0, 5),
+  });
+});
+
 app.get('/api/submissions', requirePortalAuth, (req: Request, res: Response) => {
   const actor = (req as any).portalActor as PortalActor;
   const state = loadPortalState();

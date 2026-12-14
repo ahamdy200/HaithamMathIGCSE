@@ -43,6 +43,7 @@ import {
   StudentAssignedWorkHub,
   buildStudentExamSummary,
 } from '../components/StudentAssignedWorkHub';
+import { WeeklyClassLeaderboard } from '../components/WeeklyClassLeaderboard';
 
 interface DashboardProps {
   enrollment: CourseEnrollment | null;
@@ -1926,6 +1927,9 @@ export function DashboardPage({
           </div>
         );
       })()}
+
+      {/* Weekly Class Leaderboard (Student Home Screen) */}
+      {!isTeacher && <WeeklyClassLeaderboard courseId={enrollment?.courseId} />}
 
       {/* Student Unified Assigned Work & Exams Hub */}
       {!isTeacher &&
