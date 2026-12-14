@@ -10,6 +10,9 @@ let pendingStateSnapshot: any = null;
 let writeInFlight: Promise<void> | null = null;
 
 function getPostgresUrl(): string {
+  if (process.env.NODE_ENV === 'test' || process.env.npm_lifecycle_event === 'test') {
+    return '';
+  }
   return String(process.env.NETLIFY_DB_URL || process.env.DATABASE_URL || '').trim();
 }
 
