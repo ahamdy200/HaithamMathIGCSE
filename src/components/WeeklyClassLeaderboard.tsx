@@ -26,14 +26,37 @@ interface LeaderboardResponse {
   topStudents: LeaderboardEntry[];
 }
 
-export const WeeklyClassLeaderboard: React.FC<{ courseId?: string }> = ({ courseId }) => {
+interface WeeklyClassLeaderboardProps {
+  courseId?: string;
+  isTeacher?: boolean;
+  courses?: Array<{ id: string; name: string }>;
+  headers?: Record<string, string>;
+}
+
+export const WeeklyClassLeaderboard: React.FC<WeeklyClassLeaderboardProps> = ({
+  courseId,
+  isTeacher = false,
+  courses = [],
+  headers,
+}) => {
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(
+    courseId || courses[0]?.id || 'year-6-checkpoint'
+  );
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (courseId) setSelectedCourseId(courseId);
+  }, [courseId]);
+
+  useEffect(() => {
     let active = true;
-    const qs = courseId ? `?courseId=${encodeURIComponent(courseId)}` : '';
-    fetch(apiUrl(`/api/leaderboard${qs}`), { credentials: 'include' })
+    const effectiveCourseId = isTeacher ? selectedCourseId : courseId;
+    const qs = effectiveCourseId ? `?courseId=${encodeURIComponent(effectiveCourseId)}` : '';
+    fetch(apiUrl(`/api/leaderboard${qs}`), {
+      credentials: 'include',
+      ...(headers ? { headers } : {}),
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((json: LeaderboardResponse | null) => {
         if (active && json?.success) setData(json);
@@ -45,7 +68,7 @@ export const WeeklyClassLeaderboard: React.FC<{ courseId?: string }> = ({ course
     return () => {
       active = false;
     };
-  }, [courseId]);
+  }, [courseId, selectedCourseId, isTeacher, headers]);
 
   if (loading || !data) return null;
 
@@ -70,6 +93,19 @@ export const WeeklyClassLeaderboard: React.FC<{ courseId?: string }> = ({ course
             </p>
           </div>
         </div>
+        {isTeacher && courses.length > 0 && (
+          <select
+            value={selectedCourseId}
+            onChange={(e) => setSelectedCourseId(e.target.value)}
+            className="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-semibold text-slate-800 outline-none"
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
         {myStats && (
           <div className="px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-semibold text-slate-800">
             Your Rank: <span className="text-amber-700">#{myStats.rank}</span> • {myStats.earnedMarks} / {myStats.totalMarks} pts

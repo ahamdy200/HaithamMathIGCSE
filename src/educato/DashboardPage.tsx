@@ -1928,8 +1928,13 @@ export function DashboardPage({
         );
       })()}
 
-      {/* Weekly Class Leaderboard (Student Home Screen) */}
-      {!isTeacher && <WeeklyClassLeaderboard courseId={enrollment?.courseId} />}
+      {/* Weekly Class Leaderboard (Students + Teacher Dashboard) */}
+      <WeeklyClassLeaderboard
+        courseId={enrollment?.courseId}
+        isTeacher={isTeacher}
+        courses={courses.map((c) => ({ id: c.id, name: c.name }))}
+        headers={getAuthHeaders()}
+      />
 
       {/* Student Unified Assigned Work & Exams Hub */}
       {!isTeacher &&
