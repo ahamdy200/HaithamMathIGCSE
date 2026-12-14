@@ -68,9 +68,17 @@ export const WeeklyClassLeaderboard: React.FC<WeeklyClassLeaderboardProps> = ({
     return () => {
       active = false;
     };
-  }, [courseId, selectedCourseId, isTeacher, headers]);
+  }, [courseId, selectedCourseId, isTeacher]);
 
-  if (loading || !data) return null;
+  if (loading) {
+    return (
+      <div className="bg-gradient-to-br from-amber-50 via-white to-yellow-50/70 border border-amber-200/80 rounded-2xl p-5 shadow-sm mb-6 text-xs text-slate-600">
+        Loading Weekly Class Leaderboard...
+      </div>
+    );
+  }
+
+  if (!data) return null;
 
   const { winner, myStats, topStudents, courseTitle } = data;
 
