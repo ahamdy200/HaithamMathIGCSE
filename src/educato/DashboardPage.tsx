@@ -935,6 +935,14 @@ export function DashboardPage({
         </div>
       </div>
 
+      {/* Weekly Class Leaderboard (Students + Teacher Dashboard) */}
+      <WeeklyClassLeaderboard
+        courseId={enrollment?.courseId}
+        isTeacher={isTeacher}
+        courses={courses.map((c) => ({ id: c.id, name: c.name }))}
+        headers={getAuthHeaders()}
+      />
+
       {/* Google Classroom-Style Classes Grid (Directly Below One-Line Bar) */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1927,14 +1935,6 @@ export function DashboardPage({
           </div>
         );
       })()}
-
-      {/* Weekly Class Leaderboard (Students + Teacher Dashboard) */}
-      <WeeklyClassLeaderboard
-        courseId={enrollment?.courseId}
-        isTeacher={isTeacher}
-        courses={courses.map((c) => ({ id: c.id, name: c.name }))}
-        headers={getAuthHeaders()}
-      />
 
       {/* Student Unified Assigned Work & Exams Hub */}
       {!isTeacher &&
