@@ -4908,8 +4908,8 @@ app.get('/api/leaderboard', requirePortalAuth, (req: Request, res: Response) => 
   const state = loadPortalState();
 
   let targetCourseId = req.query.courseId ? String(req.query.courseId).trim() : '';
-  if (actor.role === 'student' && actor.studentId) {
-    const enr = state.enrollments?.[String(actor.studentId)];
+  if (actor.role === 'student' && actor.userId) {
+    const enr = state.enrollments?.[String(actor.userId)];
     targetCourseId = enr?.courseId || targetCourseId;
   }
 
@@ -4971,7 +4971,7 @@ app.get('/api/leaderboard', requirePortalAuth, (req: Request, res: Response) => 
     .sort((a, b) => b.earnedMarks - a.earnedMarks || b.percentage - a.percentage)
     .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
 
-  const myStats = actor.studentId ? ranked.find((r) => r.studentId === actor.studentId) || null : null;
+  const myStats = actor.userId ? ranked.find((r) => r.studentId === actor.userId) || null : null;
 
   return res.json({
     success: true,

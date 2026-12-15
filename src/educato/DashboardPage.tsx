@@ -939,8 +939,8 @@ export function DashboardPage({
       <WeeklyClassLeaderboard
         courseId={enrollment?.courseId}
         isTeacher={isTeacher}
-        courses={courses.map((c) => ({ id: c.id, name: c.name }))}
-        headers={getAuthHeaders()}
+        courses={visibleCourses.map((c) => ({ id: c.id, name: c.name }))}
+        headers={educatorAuthHeaders()}
       />
 
       {/* Google Classroom-Style Classes Grid (Directly Below One-Line Bar) */}
