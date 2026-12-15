@@ -78,9 +78,10 @@ export const WeeklyClassLeaderboard: React.FC<WeeklyClassLeaderboardProps> = ({
     );
   }
 
-  if (!data) return null;
-
-  const { winner, myStats, topStudents, courseTitle } = data;
+  const winner = data?.winner || null;
+  const myStats = data?.myStats || null;
+  const topStudents = data?.topStudents || [];
+  const courseTitle = data?.courseTitle || courses.find((c) => c.id === selectedCourseId)?.name || 'Your Class';
 
   return (
     <div className="bg-gradient-to-br from-amber-50 via-white to-yellow-50/70 border border-amber-200/80 rounded-2xl p-5 shadow-sm mb-6">
