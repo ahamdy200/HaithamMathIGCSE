@@ -5542,8 +5542,11 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
   };
 
   // Parent-only email notification hook (never duplicates to student email to save 100/day Resend quota)
+  const skipParentEmail = Boolean(req.body?.skipParentEmail);
   const dirStudent = (state.directoryUsers || []).find((u) => Number(u.id) === Number(sub.studentId));
-  const notificationHook = await notifyStudentHomeworkGraded(
+  const notificationHook = skipParentEmail
+    ? { skipped: true, reason: 'Skipped by educator' }
+    : await notifyStudentHomeworkGraded(
     sub.studentId,
     sub.id,
     {

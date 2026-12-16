@@ -504,7 +504,7 @@ export const AssistantHomeworkGradingPage: React.FC<AssistantHomeworkGradingPage
     }
   };
 
-  const handleSubmitGraded = async () => {
+  const handleSubmitGraded = async (skipParentEmail = false) => {
     if (!detail) return;
     const report = buildReportPayload();
     if (!report) return;
@@ -521,6 +521,7 @@ export const AssistantHomeworkGradingPage: React.FC<AssistantHomeworkGradingPage
           overrideEarnedMarks: scoreCalc.earnedMarks,
           overrideTotalMarks: scoreCalc.totalMarks,
           lessonId: selectedLessonId || null,
+          skipParentEmail,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1195,7 +1196,15 @@ export const AssistantHomeworkGradingPage: React.FC<AssistantHomeworkGradingPage
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleSubmitGraded()}
+                      onClick={() => void handleSubmitGraded(true)}
+                      disabled={submitting || savingDraft}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-bold transition disabled:opacity-50"
+                    >
+                      {submitting ? 'Submitting...' : 'Submit Without Email'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSubmitGraded(false)}
                       disabled={submitting || savingDraft}
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
                     >
