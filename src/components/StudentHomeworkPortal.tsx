@@ -1507,7 +1507,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   };
 
   // Educator Inbox: Publish finalized report to student
-  const handlePublishToStudent = async () => {
+  const handlePublishToStudent = async (skipParentEmail = false) => {
     if (!selectedSubmissionDetail || !editableReport) return;
     setIsPublishingReport(true);
     try {
@@ -1520,6 +1520,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
           teacherNote: teacherNoteInput.trim(),
           gradingSystem,
           parentEmail: publishParentEmail.trim() || undefined,
+          skipParentEmail,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -3896,13 +3897,32 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                             </button>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={handlePublishToStudent}
-                            disabled={isPublishingReport}
-                            style={{ backgroundColor: '#059669', color: '#ffffff' }}
-                            className="px-6 py-3 rounded-xl hover:opacity-95 text-xs sm:text-sm font-bold shadow-sm flex items-center gap-2 transition disabled:opacity-50"
-                          >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handlePublishToStudent(true)}
+                              disabled={isPublishingReport}
+                              className="px-4 py-3 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs sm:text-sm font-bold flex items-center gap-2 transition disabled:opacity-50"
+                            >
+                              {isPublishingReport ? (
+                                <>
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                  <span>Approving...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  <span>Approve Without Email</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handlePublishToStudent(false)}
+                              disabled={isPublishingReport}
+                              style={{ backgroundColor: '#059669', color: '#ffffff' }}
+                              className="px-6 py-3 rounded-xl hover:opacity-95 text-xs sm:text-sm font-bold shadow-sm flex items-center gap-2 transition disabled:opacity-50"
+                            >
                             {isPublishingReport ? (
                               <>
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -3918,7 +3938,8 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                                 </span>
                               </>
                             )}
-                          </button>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}
