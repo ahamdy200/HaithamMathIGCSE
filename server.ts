@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import net from 'net';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -42,9 +42,12 @@ import {
   syncLocalMediaToS3,
 } from './server/mediaStorage';
 import {
+  checkPostgresRateLimit,
   enqueuePostgresStateSave,
+  flushPostgresWrites,
   getPostgresStatus,
   initPostgresStateStore,
+  refreshPostgresStateIfNewer,
 } from './server/db/postgresStore';
 import { registerEmailAndDemoRoutes } from './server/routes/emailAndDemoRoutes';
 import { registerDiagnosticRoutes } from './server/routes/diagnosticRoutes';
@@ -64,9 +67,42 @@ const app = express();
 app.set('trust proxy', 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(express.json({ limit: '80mb' }));
+const largeJsonParser = express.json({ limit: '80mb' });
+const standardJsonParser = express.json({ limit: '2mb' });
+const LARGE_JSON_PREFIXES = [
+  '/api/submissions',
+  '/api/assignments',
+  '/api/lessons',
+  '/api/course-materials',
+  '/api/grade',
+  '/api/ocr',
+  '/api/monthly-exams',
+  '/api/revisions',
+  '/api/past-papers',
+  '/api/diagnostic',
+];
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (LARGE_JSON_PREFIXES.some((prefix) => req.path.startsWith(prefix))) {
+    return largeJsonParser(req, res, next);
+  }
+  return standardJsonParser(req, res, next);
+});
 
 registerSecurityAndCorsMiddleware(app);
+
+// Keep warm serverless containers synced with Postgres (throttled to <= 1 check / 5s)
+app.use('/api/', async (_req: Request, _res: Response, next: NextFunction) => {
+  try {
+    const newer = await refreshPostgresStateIfNewer<PortalState>();
+    if (newer) {
+      cachedPortalState = { ...loadPortalState(), ...newer };
+      statsMemoCache.clear();
+    }
+  } catch {
+    // ignore sync errors
+  }
+  next();
+});
 
 // Return JSON (not HTML/text) for body-parser errors so the frontend shows a useful message
 app.use((err: any, _req: Request, res: Response, next: (err?: any) => void) => {
@@ -2109,6 +2145,7 @@ Return ONLY valid JSON:
               properties: {
                 questionNumber: { type: Type.INTEGER },
                 displayLabel: { type: Type.STRING },
+                maxMarks: { type: Type.INTEGER },
                 observedPage: { type: Type.INTEGER },
                 phase1Extraction: { type: Type.STRING },
                 studentWorkingFound: { type: Type.STRING },
@@ -2153,15 +2190,20 @@ Return ONLY valid JSON:
 
       const chunkResults = await Promise.all(
         questionChunks.map(async (chunk, cIdx) => {
-          const compactModelQuestions = chunk
-            .map(
-              (q) =>
-                `Q${q.questionNumber} (${q.displayLabel}) [${q.maxMarks} Marks]: ${q.prompt}\n  Reference Solution: ${q.modelSolution}`
-            )
-            .join('\n');
+          const compactModelQuestions =
+            chunk.length > 0
+              ? chunk
+                  .map(
+                    (q) =>
+                      `Q${q.questionNumber} (${q.displayLabel}) [${q.maxMarks} Marks]: ${q.prompt}\n  Reference Solution: ${q.modelSolution}`
+                  )
+                  .join('\n')
+              : 'No structured question list was pre-parsed from the key. Inspect ALL visible questions on the student pages and/or the Model Answer Key / Course Reference Sources below, assign sequential questionNumber (1, 2, 3...) and displayLabel (e.g. "Q1", "Q2(a)"), and set maxMarks (default 2-4 marks per question if not shown).';
 
           const chunkScopeNote =
-            questionChunks.length > 1
+            chunk.length === 0
+              ? 'AUTO-DETECT & GRADE ALL QUESTIONS visible in the student submission and reference key (at least 1 question).'
+              : questionChunks.length > 1
               ? `BATCH ${cIdx + 1} OF ${questionChunks.length}: Evaluate ONLY these ${chunk.length} questions (questionNumber ${chunk[0].questionNumber}..${chunk[chunk.length - 1].questionNumber}).`
               : `Evaluate ALL ${chunk.length} questions (questionNumber 1..${chunk.length}).`;
 
@@ -2260,50 +2302,92 @@ STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
           if (lbl) aiByLabel.set(lbl, aq);
         }
 
-        const mergedQuestions = baseReport.questions.map((bq) => {
-          const aq =
-            aiByNum.get(bq.questionNumber) ||
-            aiByLabel.get(String(bq.displayLabel || '').trim().toLowerCase());
-          if (!aq) return bq;
+        const mergedQuestions =
+          baseReport.questions.length > 0
+            ? baseReport.questions.map((bq) => {
+                const aq =
+                  aiByNum.get(bq.questionNumber) ||
+                  aiByLabel.get(String(bq.displayLabel || '').trim().toLowerCase());
+                if (!aq) return bq;
 
-          const aiEarned =
-            typeof aq.earnedMarks === 'number'
-              ? Math.max(0, Math.min(bq.maxMarks, Math.round(aq.earnedMarks)))
-              : bq.earnedMarks;
-          const finalEarned = aiEarned;
-          const finalStatus = finalEarned === bq.maxMarks ? ('correct' as const) : ('incorrect' as const);
-          const finalStatusLabel =
-            finalEarned === bq.maxMarks
-              ? ('CORRECT' as const)
-              : finalEarned > 0
-              ? (`PARTIAL (${finalEarned}/${bq.maxMarks})` as any)
-              : ('INCORRECT' as const);
+                const aiEarned =
+                  typeof aq.earnedMarks === 'number'
+                    ? Math.max(0, Math.min(bq.maxMarks, Math.round(aq.earnedMarks)))
+                    : bq.earnedMarks;
+                const finalEarned = aiEarned;
+                const finalStatus = finalEarned === bq.maxMarks ? ('correct' as const) : ('incorrect' as const);
+                const finalStatusLabel =
+                  finalEarned === bq.maxMarks
+                    ? ('CORRECT' as const)
+                    : finalEarned > 0
+                    ? (`PARTIAL (${finalEarned}/${bq.maxMarks})` as any)
+                    : ('INCORRECT' as const);
 
-          const pageTag =
-            aq.observedPage && Number(aq.observedPage) > 0 && hasVisualMedia
-              ? `[Page ${aq.observedPage}] `
-              : '';
+                const pageTag =
+                  aq.observedPage && Number(aq.observedPage) > 0 && hasVisualMedia
+                    ? `[Page ${aq.observedPage}] `
+                    : '';
 
-          const phase1Text = aq.phase1Extraction || aq.studentWorkingFound
-            ? `${pageTag}${aq.phase1Extraction || aq.studentWorkingFound}`
-            : bq.studentWorkingFound;
-          const phase2Text = aq.phase2ErrorAnalysis || aq.errorAnalysis || bq.errorAnalysis;
-          const phase3Text = aq.phase3Solution || bq.modelSolution;
+                const phase1Text =
+                  aq.phase1Extraction || aq.studentWorkingFound
+                    ? `${pageTag}${aq.phase1Extraction || aq.studentWorkingFound}`
+                    : bq.studentWorkingFound;
+                const phase2Text = aq.phase2ErrorAnalysis || aq.errorAnalysis || bq.errorAnalysis;
+                const phase3Text = aq.phase3Solution || bq.modelSolution;
 
-          return {
-            ...bq,
-            earnedMarks: finalEarned,
-            status: finalStatus,
-            statusLabel: finalStatusLabel,
-            studentWorkingFound: phase1Text,
-            phase1Extraction: phase1Text,
-            errorAnalysis: phase2Text,
-            phase2ErrorAnalysis: phase2Text,
-            modelSolution: phase3Text,
-            phase3Solution: phase3Text,
-            teacherFeedback: aq.teacherFeedback || bq.teacherFeedback,
-          };
-        });
+                return {
+                  ...bq,
+                  earnedMarks: finalEarned,
+                  status: finalStatus,
+                  statusLabel: finalStatusLabel,
+                  studentWorkingFound: phase1Text,
+                  phase1Extraction: phase1Text,
+                  errorAnalysis: phase2Text,
+                  phase2ErrorAnalysis: phase2Text,
+                  modelSolution: phase3Text,
+                  phase3Solution: phase3Text,
+                  teacherFeedback: aq.teacherFeedback || bq.teacherFeedback,
+                };
+              })
+            : aiParsed.questions.map((aq: any, idx: number) => {
+                const qNum = Number(aq.questionNumber) || idx + 1;
+                const maxM = Math.max(1, Number(aq.maxMarks) || 2);
+                const earned =
+                  typeof aq.earnedMarks === 'number'
+                    ? Math.max(0, Math.min(maxM, Math.round(aq.earnedMarks)))
+                    : 0;
+                const status = earned === maxM ? ('correct' as const) : ('incorrect' as const);
+                const statusLabel =
+                  earned === maxM
+                    ? ('CORRECT' as const)
+                    : earned > 0
+                    ? (`PARTIAL (${earned}/${maxM})` as any)
+                    : ('INCORRECT' as const);
+                const pageTag =
+                  aq.observedPage && Number(aq.observedPage) > 0 && hasVisualMedia
+                    ? `[Page ${aq.observedPage}] `
+                    : '';
+                const phase1Text = `${pageTag}${aq.phase1Extraction || aq.studentWorkingFound || 'Not attempted / Left blank'}`;
+                const phase2Text = aq.phase2ErrorAnalysis || aq.errorAnalysis || '';
+                const phase3Text = aq.phase3Solution || '';
+
+                return {
+                  questionNumber: qNum,
+                  displayLabel: String(aq.displayLabel || `Q${qNum}`),
+                  prompt: String(aq.displayLabel || `Question ${qNum}`),
+                  maxMarks: maxM,
+                  earnedMarks: earned,
+                  status,
+                  statusLabel,
+                  studentWorkingFound: phase1Text,
+                  phase1Extraction: phase1Text,
+                  errorAnalysis: phase2Text,
+                  phase2ErrorAnalysis: phase2Text,
+                  modelSolution: phase3Text,
+                  phase3Solution: phase3Text,
+                  teacherFeedback: aq.teacherFeedback || phase2Text,
+                };
+              });
 
         const totalMarks = mergedQuestions.reduce((s, q) => s + q.maxMarks, 0) || baseReport.totalMarks;
         const earnedMarks = mergedQuestions.reduce((s, q) => s + q.earnedMarks, 0);
@@ -3047,6 +3131,11 @@ function savePortalState(state: PortalState) {
   const tmpPath = `${PORTAL_STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(state), 'utf-8');
   fs.renameSync(tmpPath, PORTAL_STATE_FILE);
+}
+
+async function savePortalStateAndFlush(state: PortalState): Promise<void> {
+  savePortalState(state);
+  await flushPostgresWrites();
 }
 
 function saveSubmissionMedia(id: string, media: { pageImages?: any[]; fileBase64?: string | null; fileMimeType?: string | null }) {
@@ -4634,6 +4723,14 @@ function checkAuthRateLimit(key: string): { allowed: true } | { allowed: false; 
   return { allowed: true };
 }
 
+async function checkAuthRateLimitPersistent(
+  key: string
+): Promise<{ allowed: true } | { allowed: false; waitSec: number }> {
+  const pgResult = await checkPostgresRateLimit(key, 12, 10 * 60_000);
+  if (pgResult !== null) return pgResult;
+  return checkAuthRateLimit(key);
+}
+
 function recordAuthFailure(key: string) {
   const now = Date.now();
   const prev = authRateLimitMap.get(key);
@@ -4913,12 +5010,10 @@ app.get('/api/leaderboard', requirePortalAuth, (req: Request, res: Response) => 
     targetCourseId = enr?.courseId || targetCourseId;
   }
 
-  // Current week window (Monday 00:00:00 UTC to Sunday 23:59:59 UTC)
+  // Current calendar month window (1st 00:00:00 UTC to last day 23:59:59 UTC)
   const now = new Date();
-  const day = now.getUTCDay(); // 0=Sun, 1=Mon...
-  const diffToMon = (day + 6) % 7;
-  const weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - diffToMon, 0, 0, 0, 0));
-  const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000 - 1);
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
+  const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0, 0) - 1);
 
   const byStudent = new Map<number, {
     studentId: number;
@@ -4936,7 +5031,7 @@ app.get('/api/leaderboard', requirePortalAuth, (req: Request, res: Response) => 
     if (sub.status !== 'graded') continue;
     if (targetCourseId && sub.courseId !== targetCourseId) continue;
     const ts = new Date(sub.publishedAt || sub.submittedAt || 0).getTime();
-    if (!Number.isFinite(ts) || ts < weekStart.getTime() || ts > weekEnd.getTime()) continue;
+    if (!Number.isFinite(ts) || ts < monthStart.getTime() || ts > monthEnd.getTime()) continue;
 
     if (sub.courseTitle) resolvedCourseTitle = sub.courseTitle;
     const report = sub.publishedReport || sub.draftReport;
@@ -4977,8 +5072,9 @@ app.get('/api/leaderboard', requirePortalAuth, (req: Request, res: Response) => 
     success: true,
     courseId: targetCourseId,
     courseTitle: resolvedCourseTitle || 'Your Class',
-    weekStart: weekStart.toISOString(),
-    weekEnd: weekEnd.toISOString(),
+    monthStart: monthStart.toISOString(),
+    monthEnd: monthEnd.toISOString(),
+    monthLabel: monthStart.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
     winner: ranked[0] || null,
     myStats,
     topStudents: ranked.slice(0, 5),
@@ -5335,8 +5431,8 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
             sub.assignmentKind || 'homework',
             sub.monthlyExamId
           );
-          let resolvedKeyFileBase64 = modelKeyFileBase64 || grounded.modelKeyFileBase64;
-          if (!resolvedKeyFileBase64 && !(modelAnswerKey || grounded.modelAnswerKeyText || '').trim()) {
+          let resolvedKeyFileBase64 = grounded.modelKeyFileBase64 || modelKeyFileBase64;
+          if (!resolvedKeyFileBase64 && !(grounded.modelAnswerKeyText || modelAnswerKey || '').trim()) {
             const matchedLesson = findMatchingLessonForSubmission(state, sub);
             const lessonKeyUrl = matchedLesson?.homeworkModelAnswerUrl || matchedLesson?.quizModelAnswerUrl;
             const loadedBlobKey = lessonKeyUrl ? await readStoredMaterialFileAsBase64Async(lessonKeyUrl) : null;
@@ -5346,8 +5442,8 @@ app.post('/api/submissions/:id/draft-grade', requireEducatorAuth, async (req: Re
             studentName: sub.studentName,
             assignment: sub.assignment,
             submissionText: sub.submissionText,
-            modelAnswerKey: modelAnswerKey || grounded.modelAnswerKeyText,
-            modelAnswerTitle: modelAnswerTitle || grounded.modelAnswerTitle,
+            modelAnswerKey: grounded.modelAnswerKeyText || modelAnswerKey,
+            modelAnswerTitle: grounded.modelAnswerTitle || modelAnswerTitle,
             modelKeyFileBase64: resolvedKeyFileBase64,
             fileName: sub.fileName,
             fileBase64: media?.fileBase64 || null,
@@ -5606,7 +5702,7 @@ app.post('/api/submissions/:id/publish', requireEducatorAuth, async (req: Reques
     `${finalizedReport.earnedMarks}/${finalizedReport.totalMarks} (${finalizedReport.percentage}%) · ${sub.assignmentKind || 'homework'}`,
     sub.courseId
   );
-  savePortalState(state);
+  await savePortalStateAndFlush(state);
 
   return res.json({
     success: true,
@@ -6751,16 +6847,30 @@ function verifyStaffCredentials(username: string, password: string): {
   return null;
 }
 
+function hashDirectoryPassword(plain: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plain || '').trim(), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
 function verifyDirectoryUserPassword(user: DirectorySeatUser & { passwordHash?: string }, plain: string): boolean {
   const trimPass = String(plain || '').trim();
   if (!trimPass) return false;
   const stored = String(user.password || '');
+  if (stored.startsWith('scrypt$')) {
+    const parts = stored.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, hexHash] = parts;
+    const expected = Buffer.from(hexHash, 'hex');
+    const actual = crypto.scryptSync(trimPass, salt, 64);
+    return expected.length === actual.length && crypto.timingSafeEqual(actual, expected);
+  }
   const a = Buffer.from(trimPass);
   const b = Buffer.from(stored);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   const {
     domain = 'Mr.HaithamHusseinig',
     username = '',
@@ -6773,7 +6883,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       : '';
   const trimUser = String(username).trim().toLowerCase();
   const rateKey = `login:${String(req.ip || 'local')}:${trimUser}`;
-  const rateCheck = checkAuthRateLimit(rateKey);
+  const rateCheck = await checkAuthRateLimitPersistent(rateKey);
   if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
@@ -6939,9 +7049,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 });
 
 // Public self-registration endpoint (creates 'pending' student or team member awaiting teacher approval)
-app.post('/api/auth/register', (req: Request, res: Response) => {
+app.post('/api/auth/register', async (req: Request, res: Response) => {
   const rateKey = `register:${String(req.ip || 'local')}`;
-  const rateCheck = checkAuthRateLimit(rateKey);
+  const rateCheck = await checkAuthRateLimitPersistent(rateKey);
   if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
@@ -7122,7 +7232,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     ...(state.notifications || []),
   ].slice(0, 200);
 
-  savePortalState(state);
+  await savePortalStateAndFlush(state);
   return res.json({
     success: true,
     message: isTeamRegistration
@@ -7142,7 +7252,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 });
 
 // Educator approves a pending registration (activates student or team member + approves course enrollment if student)
-app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, (req: Request, res: Response) => {
+app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, async (req: Request, res: Response) => {
   const id = Number(req.params.id);
   const { courseId, courseTitle } = req.body || {};
   const state = loadPortalState();
@@ -7184,13 +7294,13 @@ app.post('/api/directory/users/:id/approve', requireLeadTeacherAuth, (req: Reque
       : 'Account activated',
     resolvedCourseId || undefined
   );
-  savePortalState(state);
+  await savePortalStateAndFlush(state);
   return res.json({ success: true, user: state.directoryUsers[idx], enrollment: state.enrollments[String(id)] || null });
 });
 
-app.post('/api/educator/auth', (req: Request, res: Response) => {
+app.post('/api/educator/auth', async (req: Request, res: Response) => {
   const rateKey = `educator:${String(req.ip || 'local')}`;
-  const rateCheck = checkAuthRateLimit(rateKey);
+  const rateCheck = await checkAuthRateLimitPersistent(rateKey);
   if (rateCheck.allowed === false) {
     return res.status(429).json({
       success: false,
@@ -7937,67 +8047,158 @@ app.delete('/api/assignments/:id', requireEducatorAuth, (req: Request, res: Resp
   return res.json({ success: true });
 });
 
-app.patch('/api/assignments/:id', requireLeadTeacherAuth, (req: Request, res: Response) => {
+app.get('/api/assignments/:id/model-key', requireEducatorAuth, (req: Request, res: Response) => {
   const state = loadPortalState();
-  const idx = (state.assignments || []).findIndex((a) => a.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ success: false, error: 'Assignment not found.' });
-  const prev = state.assignments[idx];
-  const b = req.body || {};
-  const nextStatus: 'published' | 'draft' =
-    b.status === 'draft' ? 'draft' : b.status === 'published' ? 'published' : prev.status || 'published';
-  const nextAttachments =
-    b.attachments !== undefined ? sanitizeClassroomAttachments(b.attachments) : prev.attachments;
-  const updated: HomeworkAssignmentRecord = {
-    ...prev,
-    title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
-    instructions: b.instructions !== undefined ? String(b.instructions).trim() : prev.instructions,
-    dueDate: b.dueDate !== undefined ? String(b.dueDate).trim() : prev.dueDate,
-    topicId: b.topicId !== undefined ? String(b.topicId || '').trim() || undefined : prev.topicId,
-    maxMarks: b.maxMarks !== undefined ? Math.max(0, Number(b.maxMarks) || 0) : prev.maxMarks,
-    gradingSystem:
-      b.gradingSystem === 'ib' || b.gradingSystem === 'marks' || b.gradingSystem === 'edexcel'
-        ? b.gradingSystem
-        : prev.gradingSystem,
-    status: nextStatus,
-    attachments: nextAttachments && nextAttachments.length > 0 ? nextAttachments : undefined,
-    worksheetPdfUrl:
+  const assignment = (state.assignments || []).find((a) => a.id === req.params.id);
+  if (!assignment) {
+    return res.status(404).json({ success: false, error: 'Assignment not found.' });
+  }
+  return res.json({
+    success: true,
+    id: assignment.id,
+    title: assignment.title,
+    modelAnswerKeyTitle: assignment.modelAnswerKeyTitle || '',
+    modelAnswerKeyText: assignment.modelAnswerKeyText || '',
+    hasCustomModelKey: Boolean(assignment.modelAnswerKeyText && assignment.modelAnswerKeyText.trim().length > 10),
+  });
+});
+
+app.patch('/api/assignments/:id', requireEducatorAuth, async (req: Request, res: Response) => {
+  try {
+    ensureDataDirs();
+    const state = loadPortalState();
+    const idx = (state.assignments || []).findIndex((a) => a.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ success: false, error: 'Assignment not found.' });
+    const prev = state.assignments[idx];
+    const b = req.body || {};
+    const nextStatus: 'published' | 'draft' =
+      b.status === 'draft' ? 'draft' : b.status === 'published' ? 'published' : prev.status || 'published';
+    const nextAttachments =
+      b.attachments !== undefined ? sanitizeClassroomAttachments(b.attachments) : prev.attachments;
+
+    let nextModelKeyText = prev.modelAnswerKeyText;
+    let nextModelKeyTitle = prev.modelAnswerKeyTitle;
+
+    if (b.clearModelKey === true) {
+      nextModelKeyText = undefined;
+      nextModelKeyTitle = undefined;
+    } else if (b.modelKeyFileBase64 && typeof b.modelKeyFileBase64 === 'string') {
+      const keyCheck = validateAndDecodeUploadBase64(
+        b.modelKeyFileBase64,
+        String(b.modelAnswerKeyTitle || 'assignment-key.pdf'),
+        new Set(['.pdf', '.txt', '.md']),
+        MAX_UPLOAD_BYTES
+      );
+      if (keyCheck.ok === false) {
+        return res.status(400).json({ success: false, error: keyCheck.error });
+      }
+      const extracted = await extractTextFromDocumentBase64(
+        b.modelKeyFileBase64,
+        keyCheck.ext === '.pdf' ? 'application/pdf' : 'text/plain'
+      );
+      if (!extracted || extracted.trim().length <= 10) {
+        return res.status(400).json({
+          success: false,
+          error: 'Could not extract readable text from the uploaded Model Answer Key. Try pasting the key text or uploading a clearer PDF.',
+        });
+      }
+      nextModelKeyText = extracted.trim();
+      nextModelKeyTitle = String(b.modelAnswerKeyTitle || b.title || prev.title).trim();
+    } else if (b.modelAnswerKeyText !== undefined) {
+      const trimmedKey = String(b.modelAnswerKeyText || '').trim();
+      nextModelKeyText = trimmedKey || undefined;
+      nextModelKeyTitle = trimmedKey
+        ? String(b.modelAnswerKeyTitle || prev.modelAnswerKeyTitle || prev.title).trim()
+        : undefined;
+    } else if (b.modelAnswerKeyTitle !== undefined && nextModelKeyText) {
+      nextModelKeyTitle = String(b.modelAnswerKeyTitle || '').trim() || nextModelKeyTitle;
+    }
+
+    let nextWorksheetUrl =
       b.worksheetPdfUrl !== undefined
         ? sanitizeResourceHref(b.worksheetPdfUrl) || undefined
         : b.attachments !== undefined
         ? nextAttachments?.[0]?.url || undefined
-        : prev.worksheetPdfUrl,
-    worksheetPdfName:
+        : prev.worksheetPdfUrl;
+    let nextWorksheetName =
       b.worksheetPdfName !== undefined
         ? String(b.worksheetPdfName || '').trim() || undefined
         : b.attachments !== undefined
         ? nextAttachments?.[0]?.name || undefined
-        : prev.worksheetPdfName,
-    modelAnswerKeyText:
-      b.modelAnswerKeyText !== undefined
-        ? String(b.modelAnswerKeyText || '').trim() || undefined
-        : prev.modelAnswerKeyText,
-  };
-  state.assignments[idx] = updated;
-  let notification: PortalNotification | null = null;
-  if (prev.status === 'draft' && nextStatus === 'published') {
-    const dueStr = updated.dueDate ? formatFriendlyDeadline(updated.dueDate) : 'No deadline specified';
-    notification = pushPortalNotification(state, {
-      recipientRole: 'all',
-      courseId: updated.courseId,
-      assignmentId: updated.id,
-      targetView: 'homework-studio',
-      targetItemId: updated.id,
-      actionLabel: 'Open Homework →',
-      title: `New Homework: ${updated.title}`,
-      message: `${updated.courseTitle} · Due: ${dueStr}${
-        updated.maxMarks ? ` · ${updated.maxMarks} marks` : ''
-      }${updated.instructions ? ` — ${updated.instructions}` : ''}`,
-      type: 'homework',
-      dueDate: updated.dueDate || undefined,
+        : prev.worksheetPdfName;
+    let nextWorksheetSize = prev.worksheetPdfSize;
+
+    if (b.worksheetFileBase64 && typeof b.worksheetFileBase64 === 'string') {
+      const wsDecoded = validateAndDecodeUploadBase64(
+        b.worksheetFileBase64,
+        String(b.worksheetFileName || `${b.title || prev.title}.pdf`),
+        new Set(['.pdf', '.png', '.jpg', '.jpeg']),
+        MAX_UPLOAD_BYTES
+      );
+      if (wsDecoded.ok === false) {
+        return res.status(400).json({ success: false, error: wsDecoded.error });
+      }
+      const storedWorksheetFile = `hw_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${wsDecoded.safeBase}${wsDecoded.ext}`;
+      fs.writeFileSync(path.join(COURSE_MATERIALS_DIR, storedWorksheetFile), wsDecoded.buffer);
+      nextWorksheetUrl = `/api/course-materials/file/${encodeURIComponent(storedWorksheetFile)}`;
+      nextWorksheetName = String(b.worksheetFileName || `${b.title || prev.title}${wsDecoded.ext}`);
+      nextWorksheetSize = formatFileSizeBytes(wsDecoded.buffer.length);
+    }
+
+    const updated: HomeworkAssignmentRecord = {
+      ...prev,
+      courseId: b.courseId !== undefined ? String(b.courseId).trim() || prev.courseId : prev.courseId,
+      courseTitle: b.courseTitle !== undefined ? String(b.courseTitle).trim() || prev.courseTitle : prev.courseTitle,
+      title: b.title !== undefined ? String(b.title).trim() || prev.title : prev.title,
+      instructions: b.instructions !== undefined ? String(b.instructions).trim() : prev.instructions,
+      dueDate: b.dueDate !== undefined ? String(b.dueDate).trim() : prev.dueDate,
+      topicId: b.topicId !== undefined ? String(b.topicId || '').trim() || undefined : prev.topicId,
+      maxMarks: b.maxMarks !== undefined ? Math.max(0, Number(b.maxMarks) || 0) : prev.maxMarks,
+      gradingSystem:
+        b.gradingSystem === 'ib' || b.gradingSystem === 'marks' || b.gradingSystem === 'edexcel'
+          ? b.gradingSystem
+          : prev.gradingSystem,
+      status: nextStatus,
+      attachments: nextAttachments && nextAttachments.length > 0 ? nextAttachments : undefined,
+      worksheetPdfUrl: nextWorksheetUrl,
+      worksheetPdfName: nextWorksheetName,
+      worksheetPdfSize: nextWorksheetSize,
+      modelAnswerKeyTitle: nextModelKeyTitle,
+      modelAnswerKeyText: nextModelKeyText,
+    };
+    state.assignments[idx] = updated;
+    let notification: PortalNotification | null = null;
+    if (prev.status === 'draft' && nextStatus === 'published') {
+      const dueStr = updated.dueDate ? formatFriendlyDeadline(updated.dueDate) : 'No deadline specified';
+      notification = pushPortalNotification(state, {
+        recipientRole: 'all',
+        courseId: updated.courseId,
+        assignmentId: updated.id,
+        targetView: 'homework-studio',
+        targetItemId: updated.id,
+        actionLabel: 'Open Homework →',
+        title: `New Homework: ${updated.title}`,
+        message: `${updated.courseTitle} · Due: ${dueStr}${
+          updated.maxMarks ? ` · ${updated.maxMarks} marks` : ''
+        }${updated.instructions ? ` — ${updated.instructions}` : ''}`,
+        type: 'homework',
+        dueDate: updated.dueDate || undefined,
+      });
+    }
+    savePortalState(state);
+    const { modelAnswerKeyText: _hidden, ...safeUpdated } = updated;
+    return res.json({
+      success: true,
+      assignment: {
+        ...safeUpdated,
+        hasCustomModelKey: Boolean(nextModelKeyText && nextModelKeyText.trim().length > 10),
+      },
+      notification,
     });
+  } catch (err: any) {
+    console.error('Error updating assignment:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to update assignment.' });
   }
-  savePortalState(state);
-  return res.json({ success: true, assignment: updated, notification });
 });
 
 function matchSubmissionToWorkItem(

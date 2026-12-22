@@ -3,6 +3,7 @@ import type { Express, Request, Response, NextFunction } from 'express';
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://mr-haithamhussein.com',
   'https://www.mr-haithamhussein.com',
+  'https://haitham-math.pages.dev',
   'https://haitham-ig.netlify.app',
   'https://main--haitham-ig.netlify.app',
   'https://ahamdy200.github.io',

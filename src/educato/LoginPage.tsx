@@ -67,6 +67,7 @@ export function LoginPage({
   const [regPhone, setRegPhone] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regConsent, setRegConsent] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -178,6 +179,23 @@ export function LoginPage({
         setIsSubmitting(false);
         return;
       }
+      if (!isTeamRegistering) {
+        if (!/^[a-zA-Z0-9._-]{3,40}$/.test(trimmedRegUser)) {
+          setError('Please choose a username (3-40 characters: letters, numbers, dot, underscore, or hyphen).');
+          setIsSubmitting(false);
+          return;
+        }
+        if (trimmedRegPass.length < 6) {
+          setError('Please choose a password of at least 6 characters.');
+          setIsSubmitting(false);
+          return;
+        }
+      }
+      if (!regConsent) {
+        setError('Please confirm parent/guardian consent and agree to the Privacy Policy and Terms.');
+        setIsSubmitting(false);
+        return;
+      }
       try {
         const selectedCourse = COURSES.find((c) => c.id === regCourseId);
         const res = await fetch(apiUrl('/api/auth/register'), {
@@ -203,6 +221,8 @@ export function LoginPage({
                   grade: selectedCourse?.name || 'Year 9',
                   email: trimmedEmail,
                   phone: trimmedPhone,
+                  username: trimmedRegUser,
+                  password: trimmedRegPass,
                 }
           ),
         });
@@ -706,38 +726,71 @@ export function LoginPage({
                           />
                         </div>
                       </div>
-                      {isTeamRegistering && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label htmlFor="reg-team-username" className="block text-xs font-medium text-gray-700 mb-1">
-                              Username <span className="text-gray-400 font-normal">(optional)</span>
-                            </label>
-                            <input
-                              id="reg-team-username"
-                              type="text"
-                              value={regUsername}
-                              onChange={(e) => setRegUsername(e.target.value)}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
-                              placeholder="e.g. sara.team"
-                              autoComplete="username"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="reg-team-password" className="block text-xs font-medium text-gray-700 mb-1">
-                              Password <span className="text-gray-400 font-normal">(optional, 6+ chars)</span>
-                            </label>
-                            <input
-                              id="reg-team-password"
-                              type="password"
-                              value={regPassword}
-                              onChange={(e) => setRegPassword(e.target.value)}
-                              className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
-                              placeholder="Choose password"
-                              autoComplete="new-password"
-                            />
-                          </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="reg-team-username" className="block text-xs font-medium text-gray-700 mb-1">
+                            Username{' '}
+                            {isTeamRegistering ? (
+                              <span className="text-gray-400 font-normal">(optional)</span>
+                            ) : (
+                              <span className="text-red-500">*</span>
+                            )}
+                          </label>
+                          <input
+                            id="reg-team-username"
+                            type="text"
+                            value={regUsername}
+                            onChange={(e) => setRegUsername(e.target.value)}
+                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            placeholder={isTeamRegistering ? 'e.g. sara.team' : 'e.g. ahmed.math'}
+                            autoComplete="username"
+                            required={!isTeamRegistering}
+                          />
                         </div>
-                      )}
+                        <div>
+                          <label htmlFor="reg-team-password" className="block text-xs font-medium text-gray-700 mb-1">
+                            Password{' '}
+                            {isTeamRegistering ? (
+                              <span className="text-gray-400 font-normal">(optional, 6+ chars)</span>
+                            ) : (
+                              <>
+                                <span className="text-gray-400 font-normal">(6+ chars)</span>{' '}
+                                <span className="text-red-500">*</span>
+                              </>
+                            )}
+                          </label>
+                          <input
+                            id="reg-team-password"
+                            type="password"
+                            value={regPassword}
+                            onChange={(e) => setRegPassword(e.target.value)}
+                            className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            placeholder="Choose password"
+                            autoComplete="new-password"
+                            required={!isTeamRegistering}
+                          />
+                        </div>
+                      </div>
+                      <label className="flex items-start gap-2 text-[11px] text-gray-600 cursor-pointer pt-1">
+                        <input
+                          type="checkbox"
+                          checked={regConsent}
+                          onChange={(e) => setRegConsent(e.target.checked)}
+                          className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          required
+                        />
+                        <span>
+                          I confirm parent/guardian consent and agree to the{' '}
+                          <a href="/privacy.html" target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">
+                            Privacy Policy
+                          </a>{' '}
+                          and{' '}
+                          <a href="/terms.html" target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">
+                            Terms of Service
+                          </a>
+                          .
+                        </span>
+                      </label>
                     </>
                   )}
 

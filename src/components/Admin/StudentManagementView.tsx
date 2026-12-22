@@ -325,12 +325,14 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
     setEditModalOpen(true);
   };
 
+  const isEditingHashedPassword = Boolean(editingStudent?.password?.startsWith('scrypt$'));
+
   const openEditStudent = (s: DirectorySeatUser) => {
     const enr = enrollmentByStudentId.get(s.id);
     setEditingStudent(s);
     setFName(s.fullName);
     setFUsername(s.username);
-    setFPassword(s.password);
+    setFPassword(s.password?.startsWith('scrypt$') ? '' : s.password);
     setFGrade(s.grade || 'Year 10');
     setFSection(s.section || 'A');
     setFStatus(s.status || 'active');
@@ -347,7 +349,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
 
   const handleSaveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fName.trim() || !fUsername.trim() || !fPassword.trim()) return;
+    if (!fName.trim() || !fUsername.trim() || (!fPassword.trim() && !isEditingHashedPassword)) return;
     setSavingStudent(true);
     try {
       const payload: Partial<DirectorySeatUser> = {
@@ -355,7 +357,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
         domain: 'Mr.HaithamHusseinig',
         fullName: fName.trim(),
         username: fUsername.trim(),
-        password: fPassword.trim(),
+        ...(fPassword.trim() ? { password: fPassword.trim() } : {}),
         grade: fGrade.trim(),
         section: fSection.trim(),
         status: fStatus,
@@ -547,7 +549,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
       return [
         s.fullName,
         s.username,
-        s.password,
+        s.password?.startsWith('scrypt$') ? '' : s.password,
         s.grade || '',
         s.section || '',
         s.status || 'active',
@@ -1008,7 +1010,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
                             </>
                           )}
                           {acc.phone ? ` · Phone: ${acc.phone}` : ''}
-                          {acc.password ? ` · Temp Pass: ${acc.password}` : ''}
+                          {acc.password && !acc.password.startsWith('scrypt$') ? ` · Password: ${acc.password}` : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -1227,7 +1229,7 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
             </div>
             <div className="space-y-2.5 text-xs bg-[#FAF9F5] rounded-2xl p-4 border border-[#E5E7EB]">
               <p><strong>Username:</strong> <span className="font-mono">{drawerStudent.username}</span></p>
-              <p><strong>Password:</strong> <span className="font-mono">{drawerStudent.password}</span></p>
+              <p><strong>Password:</strong> <span className="font-mono">{drawerStudent.password?.startsWith('scrypt$') ? 'Hidden (set by student — edit to reset)' : drawerStudent.password}</span></p>
               <p><strong>Status:</strong> {drawerStudent.status || 'active'}</p>
               <p><strong>Course:</strong> {enrollmentByStudentId.get(drawerStudent.id)?.courseTitle || 'Unplaced'}</p>
               <p><strong>Student Email:</strong> {drawerStudent.email || '—'}</p>
@@ -1290,8 +1292,17 @@ export const StudentManagementView: React.FC<StudentManagementViewProps> = ({
                   <input type="text" value={fUsername} onChange={(e) => setFUsername(e.target.value)} required className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB]" />
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Password *</label>
-                  <input type="text" value={fPassword} onChange={(e) => setFPassword(e.target.value)} required className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB]" />
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    {isEditingHashedPassword ? 'Password (leave blank to keep current)' : 'Password *'}
+                  </label>
+                  <input
+                    type="text"
+                    value={fPassword}
+                    onChange={(e) => setFPassword(e.target.value)}
+                    required={!isEditingHashedPassword}
+                    placeholder={isEditingHashedPassword ? 'Leave blank to keep current password' : undefined}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB]"
+                  />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Grade / Year</label>

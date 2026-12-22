@@ -1411,7 +1411,7 @@ export function DashboardPage({
                             </>
                           )}
                           {stu.phone ? ` · Phone: ${stu.phone}` : ''}
-                          {stu.password ? ` · Temp Pass: ${stu.password}` : ''}
+                          {stu.password && !stu.password.startsWith('scrypt$') ? ` · Password: ${stu.password}` : ''}
                         </p>
                       </div>
                     </div>

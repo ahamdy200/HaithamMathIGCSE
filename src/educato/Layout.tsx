@@ -22,6 +22,7 @@ const loadTeacherStudentsReportsPage = () => import('../components/TeacherStuden
 const loadTeacherAssistantsTrackerPage = () => import('../components/TeacherAssistantsTrackerPage');
 const loadTeacherRevisionsPage = () => import('../components/TeacherRevisionsPage');
 const loadTeacherPastPapersPage = () => import('../components/TeacherPastPapersPage');
+const loadTeacherAssignmentsPage = () => import('../components/TeacherAssignmentsPage');
 const loadAssistantHomeworkGradingPage = () =>
   import('../components/AssistantHomeworkGradingPage');
 
@@ -55,6 +56,9 @@ const TeacherRevisionsPage = lazy(() =>
 const TeacherPastPapersPage = lazy(() =>
   loadTeacherPastPapersPage().then((m) => ({ default: m.TeacherPastPapersPage }))
 );
+const TeacherAssignmentsPage = lazy(() =>
+  loadTeacherAssignmentsPage().then((m) => ({ default: m.TeacherAssignmentsPage }))
+);
 const AssistantHomeworkGradingPage = lazy(() =>
   loadAssistantHomeworkGradingPage().then((m) => ({
     default: m.AssistantHomeworkGradingPage,
@@ -73,6 +77,7 @@ function prefetchViewChunk(view: string) {
   else if (view === 'assistants-tracker') void loadTeacherAssistantsTrackerPage();
   else if (view === 'revisions') void loadTeacherRevisionsPage();
   else if (view === 'past-papers') void loadTeacherPastPapersPage();
+  else if (view === 'assignments') void loadTeacherAssignmentsPage();
   else if (view === 'pending-homework') void loadAssistantHomeworkGradingPage();
 }
 
@@ -943,6 +948,7 @@ export function Layout() {
                 {activeView === 'assistants-tracker' && isLeadTeacher && <TeacherAssistantsTrackerPage />}
                 {activeView === 'revisions' && isLeadTeacher && <TeacherRevisionsPage />}
                 {activeView === 'past-papers' && isLeadTeacher && <TeacherPastPapersPage />}
+                {activeView === 'assignments' && isLeadTeacher && <TeacherAssignmentsPage />}
                 {activeView === 'pending-homework' && isLeadTeacher && (
                   <AssistantHomeworkGradingPage
                     onQueueChanged={() => {

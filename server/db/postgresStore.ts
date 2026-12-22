@@ -5,6 +5,8 @@ let pool: Pool | null = null;
 let pgReady = false;
 let pgLastError: string | null = null;
 let pgLastSavedAt: string | null = null;
+let pgLastSyncedUpdatedAtMs = 0;
+let lastSyncCheckMs = 0;
 
 let pendingStateSnapshot: any = null;
 let writeInFlight: Promise<void> | null = null;
@@ -147,6 +149,7 @@ export function enqueuePostgresStateSave(state: unknown): void {
         pgReady = true;
         pgLastError = null;
         pgLastSavedAt = new Date().toISOString();
+        pgLastSyncedUpdatedAtMs = Date.now();
       } catch (err: any) {
         pgLastError = err?.message || 'Postgres write failed';
         console.warn('[Postgres Save Warning]', pgLastError);
@@ -233,5 +236,72 @@ export async function deletePostgresFile(key: string): Promise<void> {
     await db.query('DELETE FROM portal_files WHERE key = $1', [key]);
   } catch {
     // ignore delete errors
+  }
+}
+
+export async function refreshPostgresStateIfNewer<T>(): Promise<T | null> {
+  if (!isPostgresConfigured() || writeInFlight || pendingStateSnapshot !== null) return null;
+  const now = Date.now();
+  if (now - lastSyncCheckMs < 5000) return null;
+  lastSyncCheckMs = now;
+  const db = getPool();
+  if (!db) return null;
+  try {
+    const meta = await db.query<{ updated_at: Date }>(
+      'SELECT updated_at FROM portal_app_state WHERE key = $1 LIMIT 1',
+      ['primary']
+    );
+    const updatedMs = meta.rows[0]?.updated_at ? new Date(meta.rows[0].updated_at).getTime() : 0;
+    if (!updatedMs || updatedMs <= pgLastSyncedUpdatedAtMs) return null;
+    const rowRes = await db.query<{ state: T; updated_at: Date }>(
+      'SELECT state, updated_at FROM portal_app_state WHERE key = $1 LIMIT 1',
+      ['primary']
+    );
+    const row = rowRes.rows[0];
+    if (!row?.state) return null;
+    pgLastSyncedUpdatedAtMs = new Date(row.updated_at).getTime();
+    return row.state;
+  } catch {
+    return null;
+  }
+}
+
+let rateTableEnsured = false;
+
+export async function checkPostgresRateLimit(
+  key: string,
+  maxAttempts: number,
+  windowMs: number
+): Promise<{ allowed: true } | { allowed: false; waitSec: number } | null> {
+  const db = getPool();
+  if (!db || !key) return null;
+  try {
+    if (!rateTableEnsured) {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS portal_rate_limits (
+          key TEXT PRIMARY KEY,
+          count INT NOT NULL,
+          reset_at TIMESTAMPTZ NOT NULL
+        );
+      `);
+      rateTableEnsured = true;
+    }
+    const res = await db.query<{ count: number; reset_at: Date }>(
+      `INSERT INTO portal_rate_limits (key, count, reset_at)
+       VALUES ($1, 1, NOW() + ($2 || ' milliseconds')::interval)
+       ON CONFLICT (key) DO UPDATE SET
+         count = CASE WHEN portal_rate_limits.reset_at <= NOW() THEN 1 ELSE portal_rate_limits.count + 1 END,
+         reset_at = CASE WHEN portal_rate_limits.reset_at <= NOW() THEN NOW() + ($2 || ' milliseconds')::interval ELSE portal_rate_limits.reset_at END
+       RETURNING count, reset_at`,
+      [key, String(windowMs)]
+    );
+    const row = res.rows[0];
+    if (row && row.count > maxAttempts) {
+      const waitSec = Math.max(1, Math.ceil((new Date(row.reset_at).getTime() - Date.now()) / 1000));
+      return { allowed: false, waitSec };
+    }
+    return { allowed: true };
+  } catch {
+    return null;
   }
 }

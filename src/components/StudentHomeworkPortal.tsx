@@ -526,6 +526,14 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const [assignWorksheetName, setAssignWorksheetName] = useState<string>('');
   const [assignWorksheetUrl, setAssignWorksheetUrl] = useState<string>('');
   const [isSavingAssignment, setIsSavingAssignment] = useState<boolean>(false);
+  const [assignListCourseFilter, setAssignListCourseFilter] = useState<string>('all');
+  const [uploadingAssignmentKeyId, setUploadingAssignmentKeyId] = useState<string | null>(null);
+  const [editingAssignmentKeyId, setEditingAssignmentKeyId] = useState<string | null>(null);
+  const [editingAssignmentKeyTitle, setEditingAssignmentKeyTitle] = useState<string>('');
+  const [editingAssignmentKeyText, setEditingAssignmentKeyText] = useState<string>('');
+  const [loadingAssignmentKeyText, setLoadingAssignmentKeyText] = useState<boolean>(false);
+  const [savingAssignmentKeyText, setSavingAssignmentKeyText] = useState<boolean>(false);
+  const loadedSubmissionIdRef = useRef<string | null>(null);
   const [inboxCourseFilter, setInboxCourseFilter] = useState<string>('all');
   const [isModelKeyModalOpen, setIsModelKeyModalOpen] = useState(false);
   const [editingKeyTitle, setEditingKeyTitle] = useState('');
@@ -841,6 +849,90 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
     }
   };
 
+  const handleUploadAssignmentModelKeyFile = async (hw: HomeworkAssignmentRecord, file: File) => {
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('error', 'Model Answer Key file exceeds the 25 MB limit.');
+      return;
+    }
+    setUploadingAssignmentKeyId(hw.id);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Read failed')));
+        reader.onerror = () => reject(new Error('Could not read file'));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch(apiUrl(`/api/assignments/${hw.id}`), {
+        method: 'PATCH',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          modelKeyFileBase64: base64,
+          modelAnswerKeyTitle: file.name,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Could not upload model answer key.');
+      }
+      showToast('success', `Model Answer Key "${file.name}" saved for "${hw.title}".`);
+      await loadAssignments();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to upload model answer key.');
+    } finally {
+      setUploadingAssignmentKeyId(null);
+    }
+  };
+
+  const handleOpenInlineAssignmentKeyEditor = async (hw: HomeworkAssignmentRecord) => {
+    if (editingAssignmentKeyId === hw.id) {
+      setEditingAssignmentKeyId(null);
+      return;
+    }
+    setEditingAssignmentKeyId(hw.id);
+    setEditingAssignmentKeyTitle(hw.modelAnswerKeyTitle || hw.title);
+    setEditingAssignmentKeyText('');
+    setLoadingAssignmentKeyText(true);
+    try {
+      const res = await fetch(apiUrl(`/api/assignments/${hw.id}/model-key`), {
+        headers: educatorAuthHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setEditingAssignmentKeyTitle(data.modelAnswerKeyTitle || hw.title);
+        setEditingAssignmentKeyText(data.modelAnswerKeyText || '');
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingAssignmentKeyText(false);
+    }
+  };
+
+  const handleSaveInlineAssignmentKey = async (hw: HomeworkAssignmentRecord) => {
+    setSavingAssignmentKeyText(true);
+    try {
+      const res = await fetch(apiUrl(`/api/assignments/${hw.id}`), {
+        method: 'PATCH',
+        headers: educatorAuthHeaders(),
+        body: JSON.stringify({
+          modelAnswerKeyTitle: editingAssignmentKeyTitle.trim() || hw.title,
+          modelAnswerKeyText: editingAssignmentKeyText,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Could not save model answer key.');
+      }
+      showToast('success', `Model Answer Key updated for "${hw.title}".`);
+      setEditingAssignmentKeyId(null);
+      await loadAssignments();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to save model answer key.');
+    } finally {
+      setSavingAssignmentKeyText(false);
+    }
+  };
+
   // Load submissions list (teacher sees full inbox; student sees only their own submissions)
   const loadSubmissions = useCallback(
     async (selectIdAfter?: string, silent = false) => {
@@ -929,14 +1021,18 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const loadSubmissionDetail = useCallback(
     async (subId: string | null, silent = false) => {
       if (!subId) {
+        loadedSubmissionIdRef.current = null;
         setSelectedSubmissionDetail(null);
         setEditableReport(null);
         setTeacherNoteInput('');
         return;
       }
+      const isSameSubmission = loadedSubmissionIdRef.current === subId;
       if (!silent) {
         setLoadingDetail(true);
-        setShowStudentUploadedPages(false);
+        if (!isSameSubmission) {
+          setShowStudentUploadedPages(false);
+        }
       }
       try {
         const roleParam = isTeacher ? 'teacher' : isParent ? 'parent' : 'student';
@@ -964,10 +1060,18 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
             return sub;
           });
           if (isTeacher && sub) {
+            const switchingSubmission = loadedSubmissionIdRef.current !== sub.id;
+            loadedSubmissionIdRef.current = sub.id;
             const seedReport = sub.publishedReport || sub.draftReport || null;
-            if (!silent || seedReport) {
+            if (switchingSubmission || seedReport) {
               setEditableReport((prev) =>
-                silent && prev && prev.questions?.length ? prev : seedReport ? recalculateReportTotals(seedReport) : null
+                !switchingSubmission && prev && prev.questions?.length && !seedReport
+                  ? prev
+                  : silent && prev && prev.questions?.length
+                  ? prev
+                  : seedReport
+                  ? recalculateReportTotals(seedReport)
+                  : null
               );
             }
             if (!silent) {
@@ -1391,9 +1495,16 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
         throw new Error(data?.error || 'Could not create manual correction sheet.');
       }
       setEditableReport(recalculateReportTotals(data.report, gradingSystem));
+      if (data.submission) {
+        setSelectedSubmissionDetail((prev) => ({
+          ...(prev || {}),
+          ...data.submission,
+          pageImages: prev?.pageImages || data.submission.pageImages,
+        }));
+      }
       showToast('info', 'Manual correction sheet ready! Fill in marks & notes and click Approve & Send.');
-      await loadSubmissions(selectedSubmissionDetail.id);
-      await loadSubmissionDetail(selectedSubmissionDetail.id);
+      await loadSubmissions(selectedSubmissionDetail.id, true);
+      await loadSubmissionDetail(selectedSubmissionDetail.id, true);
     } catch (err: any) {
       showToast('error', err?.message || 'Could not create manual sheet.');
     } finally {
@@ -3232,100 +3343,224 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
               </form>
 
               <div className="lg:col-span-7 bg-white border border-[#d3dfec] rounded-2xl p-5 space-y-4 shadow-xs">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <h3 className="text-sm font-bold text-[#163252]">Active Homework by Group</h3>
                     <p className="text-[11px] text-slate-500">
-                      Each group receives its own homework dropdown menu, due dates, and instructions.
+                      Each assignment is listed separately — upload or edit a dedicated Model Answer Key for each homework.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={loadAssignments}
-                    className="text-xs font-semibold text-[#163252] hover:underline"
-                  >
-                    Refresh
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={assignListCourseFilter}
+                      onChange={(e) => setAssignListCourseFilter(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                    >
+                      <option value="all">All Groups ({groupAssignments.length})</option>
+                      {COURSES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={loadAssignments}
+                      className="text-xs font-semibold text-[#163252] hover:underline"
+                    >
+                      Refresh
+                    </button>
+                  </div>
                 </div>
 
-                {groupAssignments.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
-                    No group homework assigned yet. Use the form on the left to assign homework to any group.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {groupAssignments.map((hw) => (
-                      <div key={hw.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#dce6f0] text-[#163252] border border-[#c5d6e8] mr-2">
-                              {hw.courseTitle}
-                            </span>
-                            <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700">
-                              {hw.gradingSystem}
-                            </span>
-                            <h4 className="font-bold text-sm text-slate-900 mt-1">{hw.title}</h4>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {hw.dueDate && (
-                              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                                Due: {new Date(hw.dueDate).toLocaleString('en-GB')}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteGroupAssignment(hw.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-white"
-                              title="Delete assignment"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                        <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                          {hw.instructions}
-                        </p>
-                        {hw.worksheetPdfUrl && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
-                            <span className="text-[11px] font-semibold text-[#1B365D] truncate">
-                              Student PDF: {hw.worksheetPdfName || `${hw.title}.pdf`}
-                              {hw.worksheetPdfSize ? ` (${hw.worksheetPdfSize})` : ''}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              {sanitizeSafeHref(hw.worksheetPdfUrl) && (
-                                <>
-                                  <a
-                                    href={
-                                      hw.worksheetPdfUrl.startsWith('/api/')
-                                        ? `${apiUrl(hw.worksheetPdfUrl)}?download=1`
-                                        : sanitizeSafeHref(hw.worksheetPdfUrl) || '#'
-                                    }
-                                    download={hw.worksheetPdfName || `${hw.title}.pdf`}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-semibold transition"
-                                  >
-                                    <Download className="w-3 h-3" /> Download PDF
-                                  </a>
-                                  <a
-                                    href={
-                                      hw.worksheetPdfUrl.startsWith('/api/')
-                                        ? apiUrl(hw.worksheetPdfUrl)
-                                        : sanitizeSafeHref(hw.worksheetPdfUrl) || '#'
-                                    }
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1B365D] text-[11px] font-semibold transition"
-                                  >
-                                    <Eye className="w-3 h-3" /> Open
-                                  </a>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        )}
+                {(() => {
+                  const visibleAssignments =
+                    assignListCourseFilter === 'all'
+                      ? groupAssignments
+                      : groupAssignments.filter((a) => a.courseId === assignListCourseFilter);
+                  if (visibleAssignments.length === 0) {
+                    return (
+                      <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+                        No group homework assigned yet for this filter. Use the form on the left to assign homework to any group.
                       </div>
-                    ))}
-                  </div>
-                )}
+                    );
+                  }
+                  return (
+                    <div className="space-y-3">
+                      {visibleAssignments.map((hw) => {
+                        const isUploadingKey = uploadingAssignmentKeyId === hw.id;
+                        const isEditingKey = editingAssignmentKeyId === hw.id;
+                        return (
+                          <div key={hw.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#dce6f0] text-[#163252] border border-[#c5d6e8]">
+                                    {hw.courseTitle}
+                                  </span>
+                                  <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                                    {hw.gradingSystem}
+                                  </span>
+                                  {hw.hasCustomModelKey ? (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Model Key: {hw.modelAnswerKeyTitle || 'Attached'}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                      <AlertCircle className="w-3 h-3" />
+                                      No Dedicated Model Key
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="font-bold text-sm text-slate-900 mt-1.5">{hw.title}</h4>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {hw.dueDate && (
+                                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                                    Due: {new Date(hw.dueDate).toLocaleString('en-GB')}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteGroupAssignment(hw.id)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-white"
+                                  title="Delete assignment"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                              {hw.instructions}
+                            </p>
+                            {hw.worksheetPdfUrl && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                                <span className="text-[11px] font-semibold text-[#1B365D] truncate">
+                                  Student PDF: {hw.worksheetPdfName || `${hw.title}.pdf`}
+                                  {hw.worksheetPdfSize ? ` (${hw.worksheetPdfSize})` : ''}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {sanitizeSafeHref(hw.worksheetPdfUrl) && (
+                                    <>
+                                      <a
+                                        href={
+                                          hw.worksheetPdfUrl.startsWith('/api/')
+                                            ? `${apiUrl(hw.worksheetPdfUrl)}?download=1`
+                                            : sanitizeSafeHref(hw.worksheetPdfUrl) || '#'
+                                        }
+                                        download={hw.worksheetPdfName || `${hw.title}.pdf`}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[11px] font-semibold transition"
+                                      >
+                                        <Download className="w-3 h-3" /> Download PDF
+                                      </a>
+                                      <a
+                                        href={
+                                          hw.worksheetPdfUrl.startsWith('/api/')
+                                            ? apiUrl(hw.worksheetPdfUrl)
+                                            : sanitizeSafeHref(hw.worksheetPdfUrl) || '#'
+                                        }
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#1B365D] text-[11px] font-semibold transition"
+                                      >
+                                        <Eye className="w-3 h-3" /> Open
+                                      </a>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Per-Assignment Model Answer Key Controls */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                              <span className="text-[11px] font-semibold text-slate-600">
+                                {hw.hasCustomModelKey
+                                  ? `Dedicated Model Key: ${hw.modelAnswerKeyTitle || hw.title}`
+                                  : 'Attach a dedicated Model Answer Key for this homework:'}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#eef4fa] hover:bg-[#dce6f0] border border-[#c5d6e8] text-[#163252] text-[11px] font-bold cursor-pointer transition">
+                                  {isUploadingKey ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <UploadCloud className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    {isUploadingKey
+                                      ? 'Uploading...'
+                                      : hw.hasCustomModelKey
+                                      ? 'Replace Model Key PDF'
+                                      : 'Upload Model Key PDF'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept=".pdf,.txt,.md"
+                                    className="hidden"
+                                    disabled={isUploadingKey}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) void handleUploadAssignmentModelKeyFile(hw, f);
+                                    }}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenInlineAssignmentKeyEditor(hw)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{isEditingKey ? 'Close Key Editor' : hw.hasCustomModelKey ? 'View / Edit Key' : 'Paste Key Text'}</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {isEditingKey && (
+                              <div className="mt-2 p-3 rounded-xl bg-white border border-[#c5d6e8] space-y-2">
+                                <input
+                                  type="text"
+                                  value={editingAssignmentKeyTitle}
+                                  onChange={(e) => setEditingAssignmentKeyTitle(e.target.value)}
+                                  placeholder="Model Answer Key Title"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
+                                />
+                                {loadingAssignmentKeyText ? (
+                                  <div className="py-3 text-center text-[11px] text-slate-400">Loading model key...</div>
+                                ) : (
+                                  <textarea
+                                    rows={5}
+                                    value={editingAssignmentKeyText}
+                                    onChange={(e) => setEditingAssignmentKeyText(e.target.value)}
+                                    placeholder="Paste or edit the model answer key text for this assignment..."
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono"
+                                  />
+                                )}
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingAssignmentKeyId(null)}
+                                    className="px-3 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-600"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingAssignmentKeyText}
+                                    onClick={() => void handleSaveInlineAssignmentKey(hw)}
+                                    className="px-3 py-1 rounded-lg bg-[#163252] hover:bg-[#0f243d] text-white text-[11px] font-bold disabled:opacity-50"
+                                  >
+                                    {savingAssignmentKeyText ? 'Saving...' : 'Save Model Key'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
