@@ -119,31 +119,39 @@ export function Sidebar({
   if (isAssistant) {
     workspaceItems.push({
       kind: 'link',
-      id: 'pending-homework',
-      label: 'Pending Homework',
-      icon: Inbox,
-      isActive: activeView === 'pending-homework',
+      id: 'assignments',
+      label: 'Assignments',
+      tooltip: 'Assignments by Class & Correction',
+      icon: ClipboardList,
+      isActive: activeView === 'assignments',
       badgeText: pendingHomeworkCount > 0 ? `${pendingHomeworkCount} pending` : undefined,
       badgeTone: pendingHomeworkCount > 0 ? 'warning' : 'default',
       showDotWhenCollapsed: pendingHomeworkCount > 0,
-      onClick: () => onSelectView('pending-homework'),
-      onMouseEnter: () => onPrefetchView?.('pending-homework'),
-      onFocus: () => onPrefetchView?.('pending-homework'),
+      onClick: () => onSelectView('assignments'),
+      onMouseEnter: () => onPrefetchView?.('assignments'),
+      onFocus: () => onPrefetchView?.('assignments'),
     });
   } else if (isLeadTeacher) {
     workspaceItems.push(
       {
         kind: 'link',
-        id: 'pending-homework',
-        label: 'Pending Homework',
-        icon: Inbox,
-        isActive: activeView === 'pending-homework',
-        badgeText: pendingHomeworkCount > 0 ? `${pendingHomeworkCount} pending` : undefined,
-        badgeTone: pendingHomeworkCount > 0 ? 'warning' : 'default',
-        showDotWhenCollapsed: pendingHomeworkCount > 0,
-        onClick: () => onSelectView('pending-homework'),
-        onMouseEnter: () => onPrefetchView?.('pending-homework'),
-        onFocus: () => onPrefetchView?.('pending-homework'),
+        id: 'assignments',
+        label: 'Assignments',
+        tooltip: 'Assignments by Class, Model Keys & Correction',
+        icon: ClipboardList,
+        isActive: activeView === 'assignments',
+        badgeText:
+          pendingHomeworkCount > 0
+            ? `${pendingHomeworkCount} pending`
+            : unreadNotificationCount > 0
+            ? `${unreadNotificationCount} new`
+            : undefined,
+        badgeTone: pendingHomeworkCount > 0 ? 'warning' : unreadNotificationCount > 0 ? 'accent' : 'default',
+        showDotWhenCollapsed: pendingHomeworkCount > 0 || unreadNotificationCount > 0,
+        dotColorClass: pendingHomeworkCount > 0 ? undefined : 'bg-[#38BDF8]',
+        onClick: () => onSelectView('assignments'),
+        onMouseEnter: () => onPrefetchView?.('assignments'),
+        onFocus: () => onPrefetchView?.('assignments'),
       },
       {
         kind: 'link',
@@ -154,31 +162,6 @@ export function Sidebar({
         onClick: () => onSelectView('admin-console'),
         onMouseEnter: () => onPrefetchView?.('admin-console'),
         onFocus: () => onPrefetchView?.('admin-console'),
-      },
-      {
-        kind: 'link',
-        id: 'homework-studio',
-        label: 'Homework Checking',
-        icon: ClipboardCheck,
-        isActive: activeView === 'homework-studio',
-        badgeText: unreadNotificationCount > 0 ? `${unreadNotificationCount} new` : undefined,
-        badgeTone: unreadNotificationCount > 0 ? 'accent' : 'default',
-        showDotWhenCollapsed: unreadNotificationCount > 0,
-        dotColorClass: 'bg-[#38BDF8]',
-        onClick: () => onSelectView('homework-studio'),
-        onMouseEnter: () => onPrefetchView?.('homework-studio'),
-        onFocus: () => onPrefetchView?.('homework-studio'),
-      },
-      {
-        kind: 'link',
-        id: 'assignments',
-        label: 'All Assignments',
-        tooltip: 'All Assignments & Model Answers',
-        icon: ClipboardList,
-        isActive: activeView === 'assignments',
-        onClick: () => onSelectView('assignments'),
-        onMouseEnter: () => onPrefetchView?.('assignments'),
-        onFocus: () => onPrefetchView?.('assignments'),
       },
       {
         kind: 'group',
@@ -406,7 +389,7 @@ export function Sidebar({
         subtitle: 'SMART WAY',
         monogram: 'HH',
         logoSrc: HAITHAM_LOGO_SRC,
-        onHomeClick: () => onSelectView(isAssistant ? 'pending-homework' : 'dashboard'),
+        onHomeClick: () => onSelectView(isAssistant ? 'assignments' : 'dashboard'),
       }}
       sections={sections}
       footer={{

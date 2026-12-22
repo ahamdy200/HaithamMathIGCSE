@@ -895,10 +895,10 @@ export function DashboardPage({
             )}
             <button
               type="button"
-              onClick={() => onSelectView('homework-studio')}
+              onClick={() => onSelectView(isTeacher ? 'assignments' : 'homework-studio')}
               className="px-3.5 py-2 rounded-xl bg-white text-[#163252] hover:bg-sky-50 text-xs font-bold transition shadow-sm"
             >
-              {isTeacher ? 'Homework Checking' : 'Homework & Reports'}
+              {isTeacher ? 'Assignments' : 'Homework & Reports'}
             </button>
             {isTeacher ? (
               <button
@@ -1180,7 +1180,7 @@ export function DashboardPage({
               <p className="text-xs text-slate-500 mt-1">Math Classes &amp; Groups</p>
             </div>
             <div
-              onClick={() => onSelectView('homework-studio')}
+              onClick={() => onSelectView('assignments')}
               className="bg-white rounded-xl border border-[#E5E7EB] p-4 cursor-pointer hover:border-[#1B365D]/40 hover:shadow-sm transition"
             >
               {pendingSubmissionsCount === 0 ? (
@@ -1205,11 +1205,11 @@ export function DashboardPage({
               <p className="text-xs text-slate-500 mt-1">Course Approvals Waiting</p>
             </div>
             <div
-              onClick={() => onSelectView('homework-studio')}
+              onClick={() => onSelectView('assignments')}
               className="bg-white rounded-xl border border-[#E5E7EB] p-4 cursor-pointer hover:border-[#1B365D]/40 hover:shadow-sm transition"
             >
-              <p className="text-lg font-bold text-[#13294B]">Homework Checking</p>
-              <p className="text-xs text-slate-500 mt-1">AI Paper Review &amp; Marks &rarr;</p>
+              <p className="text-lg font-bold text-[#13294B]">Assignments</p>
+              <p className="text-xs text-slate-500 mt-1">Classes, Model Keys &amp; Marks &rarr;</p>
             </div>
           </div>
 

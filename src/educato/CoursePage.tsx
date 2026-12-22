@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { Folder, FolderOpen, FolderPlus, Home, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, FileText, Video, Upload, Trash2, CalendarClock, ClipboardList, Table2, Users } from 'lucide-react';
+import { Folder, FolderOpen, FolderPlus, Home, Pencil, Eye, EyeOff, ChevronDown, ChevronRight, Download, FileText, Video, Upload, Trash2, CalendarClock, ClipboardList, Table2, Users } from 'lucide-react';
 import { Course, CourseVideo, CourseMaterial, DEFAULT_COURSE_QUIZZES } from './courses';
 import { useAuth } from './AuthContext';
 import { LessonSketchSvg } from '../components/LessonSketchSvg';
@@ -1726,6 +1726,12 @@ export function CoursePage({
                         (m) => resolveMaterialMajorId(m) === major.id
                       );
                       const videosInMajor = visibleVideos.filter((v) => (v.majorFolderId || 'mf-1') === major.id);
+                      const homeworksInMajor = (classroomOverview?.items || []).filter(
+                        (item) =>
+                          item.kind === 'homework' &&
+                          (!simulatingStudent && isTeacher ? true : item.status !== 'draft') &&
+                          (item.topicId === major.id || (!item.topicId && /homework/i.test(major.name)))
+                      );
                       const rootMats = itemsInMajor.filter((m) => resolveMaterialSubId(m) === 'root');
                       const rootVideos = videosInMajor.filter((v) => !v.subFolderId || v.subFolderId === 'root');
                       const visibleSubs = simulatingStudent
@@ -1805,6 +1811,7 @@ export function CoursePage({
                                   </span>
                                   <span className="text-[11px] text-slate-400 font-medium shrink-0">
                                     {visibleSubs.length} subfolders &middot; {itemsInMajor.length} file{itemsInMajor.length === 1 ? '' : 's'}
+                                    {homeworksInMajor.length > 0 ? ` · ${homeworksInMajor.length} homework${homeworksInMajor.length === 1 ? '' : 's'}` : ''}
                                     {videosInMajor.length > 0 ? ` · ${videosInMajor.length} video${videosInMajor.length === 1 ? '' : 's'}` : ''}
                                   </span>
                                 </button>
@@ -1972,6 +1979,65 @@ export function CoursePage({
                                   </form>
                                 )}
                               {renderInlineActionForm(major.id, 'root', `Unit ${idx + 1}: ${major.name}`)}
+                              {homeworksInMajor.length > 0 && (
+                                <div className="space-y-1.5">
+                                  {homeworksInMajor.map((hw) => {
+                                    const pdfHref = (hw as any).worksheetPdfUrl || hw.attachments?.[0]?.url;
+                                    const pdfLabel = (hw as any).worksheetPdfName || hw.attachments?.[0]?.name || `${hw.title}.pdf`;
+                                    return (
+                                      <div
+                                        key={hw.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border border-[#C5D6E8] bg-[#EEF3F9]/60 hover:bg-[#EEF3F9] transition"
+                                      >
+                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#1B365D] text-white">
+                                              Homework
+                                            </span>
+                                            {hw.status === 'draft' && (
+                                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
+                                                Draft
+                                              </span>
+                                            )}
+                                            <span className="text-xs font-bold text-[#13294B] truncate">{hw.title}</span>
+                                          </div>
+                                          <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-2">
+                                            {hw.dueDate && (
+                                              <span>Due: {new Date(hw.dueDate).toLocaleString('en-GB')}</span>
+                                            )}
+                                            {hw.maxMarks ? <span>&middot; {hw.maxMarks} marks</span> : null}
+                                          </div>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                          {pdfHref && sanitizeSafeHref(pdfHref) && (
+                                            <a
+                                              href={
+                                                pdfHref.startsWith('/api/')
+                                                  ? `${apiUrl(pdfHref)}?download=1`
+                                                  : sanitizeSafeHref(pdfHref) || '#'
+                                              }
+                                              download={pdfLabel}
+                                              className="px-2.5 py-1 rounded-lg border border-[#C5D6E8] bg-white hover:bg-slate-50 text-[#1B365D] text-[10px] font-bold inline-flex items-center gap-1"
+                                            >
+                                              <Download className="w-3 h-3" /> PDF
+                                            </a>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setCourseFocusAssignmentId(hw.id);
+                                              setActiveTab('homework');
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-[#1B365D] hover:bg-[#13294B] text-white text-[10px] font-bold inline-flex items-center gap-1"
+                                          >
+                                            Open &amp; Submit &rarr;
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
                               {(rootVideos.length > 0 || rootMats.length > 0) && (
                                 <div className="space-y-1.5">
                                   {renderFolderItems(rootVideos, rootMats)}

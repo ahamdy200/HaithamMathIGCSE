@@ -102,7 +102,7 @@ function formatPortalHash(view: string, courseId: string | null): string {
 
 export function Layout() {
   const { user } = useAuth();
-  const initialDefaultView = user?.isAssistant ? 'pending-homework' : 'dashboard';
+  const initialDefaultView = user?.isAssistant ? 'assignments' : 'dashboard';
   const initialHashRoute = parsePortalHash(initialDefaultView);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(initialHashRoute.courseId);
   const [activeView, setActiveView] = useState(initialHashRoute.view);
@@ -526,7 +526,7 @@ export function Layout() {
 
     if (notif.type === 'submission') {
       if (notif.submissionId) setFocusSubmissionId(notif.submissionId);
-      handleSelectView(isAssistant ? 'pending-homework' : 'homework-studio');
+      handleSelectView(isTeacher ? 'assignments' : 'homework-studio');
       return;
     }
 
@@ -534,7 +534,7 @@ export function Layout() {
       const targetHwId = notif.assignmentId || notif.targetItemId || null;
       if (targetHwId) setFocusAssignmentId(targetHwId);
       if (isLeadTeacher || isApprovedStudent || isParent) {
-        handleSelectView('homework-studio');
+        handleSelectView(isTeacher ? 'assignments' : 'homework-studio');
       }
       return;
     }
@@ -601,7 +601,7 @@ export function Layout() {
       setFocusSubmissionId(notif.submissionId);
     }
     if (isLeadTeacher || isApprovedStudent || isParent) {
-      handleSelectView('homework-studio');
+      handleSelectView(isTeacher ? 'assignments' : 'homework-studio');
     }
   };
 
@@ -803,11 +803,7 @@ export function Layout() {
             }
           >
             {isAssistant ? (
-              <AssistantHomeworkGradingPage
-                onQueueChanged={() => {
-                  void loadNotifications();
-                }}
-              />
+              <TeacherAssignmentsPage />
             ) : (
               <>
                 {activeView === 'dashboard' && (
@@ -840,7 +836,7 @@ export function Layout() {
                     onSelectView={handleSelectView}
                     onOpenAssignmentInStudio={(hwId) => {
                       setFocusAssignmentId(hwId);
-                      handleSelectView('homework-studio');
+                      handleSelectView(isTeacher ? 'assignments' : 'homework-studio');
                     }}
                     onHoverTopicChange={setActiveLessonTopic}
                   />
@@ -948,7 +944,7 @@ export function Layout() {
                 {activeView === 'assistants-tracker' && isLeadTeacher && <TeacherAssistantsTrackerPage />}
                 {activeView === 'revisions' && isLeadTeacher && <TeacherRevisionsPage />}
                 {activeView === 'past-papers' && isLeadTeacher && <TeacherPastPapersPage />}
-                {activeView === 'assignments' && isLeadTeacher && <TeacherAssignmentsPage />}
+                {activeView === 'assignments' && isTeacher && <TeacherAssignmentsPage />}
                 {activeView === 'pending-homework' && isLeadTeacher && (
                   <AssistantHomeworkGradingPage
                     onQueueChanged={() => {
