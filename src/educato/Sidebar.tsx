@@ -68,8 +68,8 @@ export function Sidebar({
     activeView === 'monthly-exams-new' || activeView === 'monthly-exams-edit';
   const isCourseRoute = activeView === 'course';
 
-  const [lessonsOpen, setLessonsOpen] = useState(true);
-  const [monthlyExamsOpen, setMonthlyExamsOpen] = useState(true);
+  const [lessonsOpen, setLessonsOpen] = useState(false);
+  const [monthlyExamsOpen, setMonthlyExamsOpen] = useState(false);
   const [coursesOpen, setCoursesOpen] = useState(true);
 
   useEffect(() => {
