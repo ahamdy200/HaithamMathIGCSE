@@ -2450,7 +2450,43 @@ STRICT 3-PHASE PER-QUESTION PIPELINE RULES:
       throw err;
     }
 
-    const noMarksErr: any = new Error('Marking assistant returned no question marks. Please try again.');
+    if (baseReport.questions.length > 0) {
+      const fallbackQuestions = baseReport.questions.map((bq) => ({
+        ...bq,
+        earnedMarks: 0,
+        status: 'incorrect' as const,
+        statusLabel: 'PENDING' as any,
+        studentWorkingFound: bq.studentWorkingFound || 'Pending teacher review',
+        phase1Extraction: bq.studentWorkingFound || 'Pending teacher review',
+        errorAnalysis: 'Auto-marking returned an empty AI response — please review or click Re-Run Correction Draft.',
+        phase2ErrorAnalysis: 'Auto-marking returned an empty AI response — please review or click Re-Run Correction Draft.',
+        phase3Solution: bq.modelSolution,
+        teacherFeedback: 'Please review or click Re-Run Correction Draft.',
+      }));
+      const computedFallbackGrade = computeGradeForSystem(0, 0, baseReport.totalMarks, gradingSystem);
+      const fallbackReport = {
+        ...baseReport,
+        earnedMarks: 0,
+        percentage: 0,
+        grade: computedFallbackGrade.grade,
+        performanceLevel: 'Needs Review (AI Response Empty)',
+        gradingSystem,
+        assignmentKind,
+        generalFeedback: 'Automated marking returned no question marks; pre-loaded the Model Answer Key questions for review.',
+        diagnosticReview: 'Click Re-Run Correction Draft or enter marks manually below.',
+        questions: fallbackQuestions,
+        executionTimeMs: Date.now() - startTime,
+      };
+      return {
+        report: fallbackReport,
+        gradingMeta: { model: 'Model Key Fallback', precisionMode, pageCount: 0 },
+        executionTimeMs: Date.now() - startTime,
+      };
+    }
+
+    const noMarksErr: any = new Error(
+      'Could not detect questions from the uploaded pages. Please attach a Model Answer Key to this assignment or open Manual Correction Sheet.'
+    );
     noMarksErr.statusCode = 502;
     throw noMarksErr;
   } finally {
