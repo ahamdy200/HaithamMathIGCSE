@@ -47,6 +47,7 @@ import { educatorAuthHeaders, openEducatorProtectedUrl } from '../utils/educator
 import { portalAuthHeaders, sanitizeSafeHref } from '../utils/portalAuth';
 import { computeGradeForSystem, recalculateReportTotals } from '../utils/gradingRules';
 import type { RenderedPageImage } from '../utils/pdfPageRenderer';
+import { downloadStudentSubmissionPdf } from '../utils/submissionPdfDownload';
 import { readStored, writeStored, removeStored } from '../utils/safeStorage';
 import {
   EMPTY_MODEL_ANSWER_KEY,
@@ -87,6 +88,7 @@ interface StoredSubmission {
   submissionText: string;
   fileName?: string | null;
   fileMimeType?: string | null;
+  fileBase64?: string | null;
   pageCount: number;
   status: 'pending' | 'graded';
   submittedAt: string;
@@ -577,6 +579,7 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
   const [gradingSystem, setGradingSystem] = useState<GradingSystem>('edexcel');
   const [publishParentEmail, setPublishParentEmail] = useState('');
   const [isGeneratingDraft, setIsGeneratingDraft] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isPublishingReport, setIsPublishingReport] = useState(false);
   const [editableReport, setEditableReport] = useState<HomeworkGradingReport | null>(null);
   const [teacherNoteInput, setTeacherNoteInput] = useState('');
@@ -1480,6 +1483,25 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
       reader.readAsText(file);
     }
   };
+
+  const handleDownloadStudentPdf = useCallback(async () => {
+    if (!selectedSubmissionDetail) return;
+    setIsDownloadingPdf(true);
+    try {
+      await downloadStudentSubmissionPdf({
+        studentName: selectedSubmissionDetail.studentName,
+        assignment: selectedSubmissionDetail.assignment,
+        fileName: selectedSubmissionDetail.fileName,
+        fileMimeType: selectedSubmissionDetail.fileMimeType,
+        fileBase64: selectedSubmissionDetail.fileBase64,
+        pageImages: selectedSubmissionDetail.pageImages,
+      });
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not download student PDF.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  }, [selectedSubmissionDetail, showToast]);
 
   const handleCreateManualDraft = async () => {
     if (!selectedSubmissionDetail) return;
@@ -3759,6 +3781,23 @@ export const StudentHomeworkPortal: React.FC<StudentHomeworkPortalProps> = ({
                           >
                             Manual Sheet
                           </button>
+                          {(Boolean(selectedSubmissionDetail.fileBase64) ||
+                            (selectedSubmissionDetail.pageImages && selectedSubmissionDetail.pageImages.length > 0)) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadStudentPdf()}
+                              disabled={isDownloadingPdf}
+                              title="Download student's submitted pages as a PDF for external correction"
+                              className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                            >
+                              {isDownloadingPdf ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              <span>Download PDF</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 

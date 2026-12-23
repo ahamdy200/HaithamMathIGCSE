@@ -42,6 +42,7 @@ import type {
   QuestionGrading,
 } from '../types';
 import type { RenderedPageImage } from '../utils/pdfPageRenderer';
+import { downloadStudentSubmissionPdf } from '../utils/submissionPdfDownload';
 
 interface StoredSubmissionSummary {
   id: string;
@@ -54,6 +55,8 @@ interface StoredSubmissionSummary {
   assignment: string;
   submissionText: string;
   fileName?: string | null;
+  fileMimeType?: string | null;
+  fileBase64?: string | null;
   pageCount: number;
   status: 'pending' | 'graded';
   submittedAt: string;
@@ -148,6 +151,7 @@ export const TeacherAssignmentsPage: React.FC = () => {
   const [teacherNoteInput, setTeacherNoteInput] = useState('');
   const [publishParentEmail, setPublishParentEmail] = useState('');
   const [isGeneratingDraft, setIsGeneratingDraft] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isPublishingReport, setIsPublishingReport] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const loadedSubIdRef = useRef<string | null>(null);
@@ -646,6 +650,25 @@ export const TeacherAssignmentsPage: React.FC = () => {
       setIsGeneratingDraft(false);
     }
   };
+
+  const handleDownloadStudentPdf = useCallback(async () => {
+    if (!selectedSubmissionDetail) return;
+    setIsDownloadingPdf(true);
+    try {
+      await downloadStudentSubmissionPdf({
+        studentName: selectedSubmissionDetail.studentName,
+        assignment: selectedSubmissionDetail.assignment,
+        fileName: selectedSubmissionDetail.fileName,
+        fileMimeType: selectedSubmissionDetail.fileMimeType,
+        fileBase64: selectedSubmissionDetail.fileBase64,
+        pageImages: selectedSubmissionDetail.pageImages,
+      });
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not download student PDF.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  }, [selectedSubmissionDetail, showToast]);
 
   const handleCreateManualDraft = async () => {
     if (!selectedSubmissionDetail) return;
@@ -1584,6 +1607,23 @@ export const TeacherAssignmentsPage: React.FC = () => {
                         >
                           Manual Sheet
                         </button>
+                        {(Boolean(selectedSubmissionDetail.fileBase64) ||
+                          (selectedSubmissionDetail.pageImages && selectedSubmissionDetail.pageImages.length > 0)) && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadStudentPdf()}
+                            disabled={isDownloadingPdf}
+                            title="Download student's submitted pages as a PDF for external correction"
+                            className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            {isDownloadingPdf ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            <span>Download PDF</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
